@@ -5204,7 +5204,7 @@ dependency; an install button/instructions UI is tracked separately (#1387).
 | Piece | What it is |
 | --- | --- |
 | `src/manifest.webmanifest` | The web app manifest: `id`, `start_url` and `scope` of `/`, `display: "standalone"`, `name`/`short_name` "Restockroo", the theme/background colours below, and the four icons below |
-| `src/assets/brand/restockroo-symbol.svg` | The vector source of the kangaroo-and-box symbol (redrawn from the original `restockroo-symbol.png`, issue #1386; that PNG and `restockroo-logo.png` are unchanged) |
+| `src/assets/brand/restockroo-symbol.svg` | The vector source of the kangaroo-and-box symbol: the outline of the original `restockroo-symbol.png` traced into two `<path>`s in the same 81×96 frame (issue #1386, decision D1; that PNG and `restockroo-logo.png` are unchanged) |
 | `src/assets/icons/icon-192-any.png`, `icon-512-any.png` | `purpose: "any"` icons, exported from the SVG |
 | `src/assets/icons/icon-192-maskable.png`, `icon-512-maskable.png` | `purpose: "maskable"` icons, exported from the SVG with the symbol kept inside the safe zone |
 | `src/assets/icons/apple-touch-icon-180.png` | The 180 px icon iOS uses for the home-screen tile, referenced from `index.html` |
@@ -5215,10 +5215,17 @@ dependency; an install button/instructions UI is tracked separately (#1387).
 
 `theme_color` and the HTML `theme-color` are both the app's primary teal, `#0F766E` (the `rr.teal`
 token in `tailwind.config.js`); `background_color` is white, `#FFFFFF` — decision D2 of issue #1386.
-Do not use any other colour for either. `src/app/architecture/pwa-install-assets.guard.spec.ts`
-reads the manifest, every icon's real PNG header, `angular.json`, `index.html` and
-`staticwebapp.config.json` directly, so a future edit that breaks one of them fails there rather
-than only being caught by a manual phone install. Whether a missing manifest actually 404s on the
+Do not use any other colour for either. The *artwork* keeps the two colours of the original symbol
+instead, because decision D1 requires the redraw to keep its shape and colours: the body is
+`#02635D` and the parcel is `#A8E7DA`, both sampled from `restockroo-symbol.png`. The `any` icons
+and the favicon are drawn on a transparent background; the maskable icons and the Apple touch icon
+are drawn on an opaque white background, the maskable ones at half the canvas height so the whole
+symbol stays inside the maskable safe zone. Regenerate every icon from the SVG, never by hand, if
+the artwork ever changes. `src/app/architecture/pwa-install-assets.guard.spec.ts`
+reads the manifest, every icon's real PNG header and pixels, the SVG, `angular.json`, `index.html`
+and `staticwebapp.config.json` directly, so a future edit that breaks one of them — including an
+icon that loses its transparent or opaque background, or leaves the maskable safe zone — fails
+there rather than only being caught by a manual phone install. Whether a missing manifest actually 404s on the
 deployed Static Web App, and real-device install on iPhone Safari and Android Chrome, are the
 manual checks in issue #1389.
 
