@@ -5194,6 +5194,34 @@ flowchart TD
     Client --> API["Backend API"]
 ```
 
+### Installable app (PWA) (issue #1386)
+
+Restockroo can be added to a phone or desktop home screen and opened in its own window, with no
+change to how the site works in an ordinary browser tab. This is static install metadata only —
+there is no service worker, no caching, no offline behaviour, and `@angular/service-worker` is not a
+dependency; an install button/instructions UI is tracked separately (#1387).
+
+| Piece | What it is |
+| --- | --- |
+| `src/manifest.webmanifest` | The web app manifest: `id`, `start_url` and `scope` of `/`, `display: "standalone"`, `name`/`short_name` "Restockroo", the theme/background colours below, and the four icons below |
+| `src/assets/brand/restockroo-symbol.svg` | The vector source of the kangaroo-and-box symbol (redrawn from the original `restockroo-symbol.png`, issue #1386; that PNG and `restockroo-logo.png` are unchanged) |
+| `src/assets/icons/icon-192-any.png`, `icon-512-any.png` | `purpose: "any"` icons, exported from the SVG |
+| `src/assets/icons/icon-192-maskable.png`, `icon-512-maskable.png` | `purpose: "maskable"` icons, exported from the SVG with the symbol kept inside the safe zone |
+| `src/assets/icons/apple-touch-icon-180.png` | The 180 px icon iOS uses for the home-screen tile, referenced from `index.html` |
+| `src/favicon.ico` | The real favicon (16 and 32 px), replacing the previous 1-byte placeholder |
+| `index.html` | The manifest `<link>`, `theme-color`, the Apple touch icon link, `apple-mobile-web-app-capable`/`mobile-web-app-capable`, `apple-mobile-web-app-title`, and `viewport-fit=cover` |
+| `angular.json` build assets | `src/manifest.webmanifest` is listed explicitly; `src/assets` is listed as a glob with `ignore: ["**/*.ts"]` so a stray source file can never ship as a static asset |
+| `src/staticwebapp.config.json` | A `mimeTypes` entry for `.webmanifest` (`application/manifest+json`), and `.webmanifest` added to `navigationFallback.exclude` alongside the pre-existing extensions, so a missing manifest 404s instead of serving `index.html` |
+
+`theme_color` and the HTML `theme-color` are both the app's primary teal, `#0F766E` (the `rr.teal`
+token in `tailwind.config.js`); `background_color` is white, `#FFFFFF` — decision D2 of issue #1386.
+Do not use any other colour for either. `src/app/architecture/pwa-install-assets.guard.spec.ts`
+reads the manifest, every icon's real PNG header, `angular.json`, `index.html` and
+`staticwebapp.config.json` directly, so a future edit that breaks one of them fails there rather
+than only being caught by a manual phone install. Whether a missing manifest actually 404s on the
+deployed Static Web App, and real-device install on iPhone Safari and Android Chrome, are the
+manual checks in issue #1389.
+
 ### Application shell and navigation (issue #391)
 
 The shell is a left sidebar plus a slim header, and it is the only navigation system in the

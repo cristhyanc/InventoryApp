@@ -575,6 +575,20 @@ catalogue itself, `Business plans (Free, Starter and Pro)` below, is unaffected 
 presentation is off while plan enforcement and billing stay off. Reintroducing pricing on the page is
 tracked separately, for whenever paid plans actually launch.
 
+## Installing Restockroo on a phone or computer
+
+Restockroo is installable (issue #1386): it has a web app manifest, app icons and the metadata
+needed to add it to a home screen or desktop and open it in its own window, with the same sign-in,
+data and behaviour as the ordinary website. There is no offline support yet and no install
+button/prompt in the app — this is the browser's own "Add to Home Screen"/"Install" feature; the
+in-app install UI is tracked separately (#1387).
+
+- **iPhone or iPad (Safari)**: open the site in Safari, tap **Share**, then **Add to Home Screen**.
+- **Android (Chrome)**: open the site in Chrome, tap the menu (⋮), then **Install app** (or **Add to
+  Home screen**).
+- **Desktop (Chrome or Edge)**: open the site, then use the install icon in the address bar (or the
+  browser menu's **Install Restockroo…** / **Apps → Install this site as an app**).
+
 ## The dashboard and the menu
 
 Signed in, `/` is the **Dashboard** in the Restockroo design (issue #972). It changes how the page
