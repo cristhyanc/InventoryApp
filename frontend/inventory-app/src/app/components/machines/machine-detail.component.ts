@@ -1,4 +1,4 @@
-import { Component, ElementRef, OnDestroy, OnInit, QueryList, ViewChildren } from '@angular/core';
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, QueryList, ViewChild, ViewChildren } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink, ActivatedRoute, Router } from '@angular/router';
 import { BehaviorSubject, catchError, map, Observable, of, Subscription, switchMap, tap } from 'rxjs';
@@ -11,6 +11,11 @@ import { NayaxStatusBannerComponent } from '../shared/nayax-status-banner/nayax-
 import { SupportSessionService } from '../../support-session/support-session.service';
 import { AccessService } from '../../access/access.service';
 import { Machine, Product } from '../../models/models';
+import { PendingWorkGuarded } from '../pick-list/pick-list-leave.guard';
+
+/** The one sentence a departure asks while a Sync Restock decision is in progress (issue #1392). */
+export const MACHINE_DETAIL_UNSAVED_LEAVE_WARNING =
+  'You have unsaved Sync Restock decisions. Leave this page and discard them?';
 
 /**
  * The two content tabs of the machine-details page (issue #768), in the order the owner asked for
@@ -38,7 +43,7 @@ export type MachineProductsState = 'not-requested' | 'loading' | 'loaded' | 'fai
   ],
   templateUrl: './machine-detail.component.html'
 })
-export class MachineDetailComponent implements OnInit, OnDestroy {
+export class MachineDetailComponent implements OnInit, OnDestroy, PendingWorkGuarded {
   readonly machine$: Observable<Machine | null>;
 
   /**
@@ -82,7 +87,10 @@ export class MachineDetailComponent implements OnInit, OnDestroy {
    */
   canViewFinancials = true;
 
-  @ViewChildren('tabButton') private tabButtons?: QueryList<ElementRef<HTMLButtonElement>>;
+  @ViewChildren('tabButton') private readonly tabButtons?: QueryList<ElementRef<HTMLButtonElement>>;
+
+  /** The Sync Restock section, asked directly for its own unsaved decisions (issue #1392). */
+  @ViewChild(MachineRestockSyncComponent) private readonly restockSync?: MachineRestockSyncComponent;
 
   private machineId: number | null = null;
 
@@ -306,5 +314,29 @@ export class MachineDetailComponent implements OnInit, OnDestroy {
   private cancelProductsRead(): void {
     this.productsSubscription?.unsubscribe();
     this.productsSubscription = undefined;
+  }
+
+  /** Whether leaving now would lose a Sync Restock decision in progress on this machine. */
+  get hasUnsavedChanges(): boolean {
+    return !!this.restockSync?.hasUnsavedSyncRestockWork;
+  }
+
+  /** The departure warning that applies right now, or `null` when leaving loses nothing. */
+  leaveWarning(): string | null {
+    return this.hasUnsavedChanges ? MACHINE_DETAIL_UNSAVED_LEAVE_WARNING : null;
+  }
+
+  /** The route's `canDeactivate` answer: leave freely, or only once the operator confirms. */
+  confirmLeave(): boolean {
+    const warning = this.leaveWarning();
+    return warning === null || window.confirm(warning);
+  }
+
+  /** Asks the browser to confirm a reload or a closed tab while there is work to lose. */
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (this.leaveWarning() !== null) {
+      event.preventDefault();
+    }
   }
 }

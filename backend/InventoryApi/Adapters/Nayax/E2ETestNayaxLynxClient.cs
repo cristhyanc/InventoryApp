@@ -28,12 +28,13 @@ namespace InventoryApi.Adapters.Nayax;
 /// <para>Every read first asks <see cref="INayaxRequestCredentialProvider"/> for the business's
 /// credential, exactly as the real client's credential handler does before any request
 /// (issue #1276). That provider is the production one, unchanged: a business with no stored
-/// connection - which is every seeded E2E business - is refused with
+/// connection - Business B of the E2E fixture - is refused with
 /// <see cref="NayaxNotConnectedException"/>, so the pages that read the fleet show the same
 /// not-connected state production shows such a business (the Dashboard's provider panels locked,
-/// reorder in storage-only mode) instead of a connected business with an empty fleet. The
-/// credential it returns, if a connection were ever stored, is never sent anywhere: this host
-/// still has no HTTP client.</para>
+/// reorder in storage-only mode) instead of a connected business with an empty fleet. Business A,
+/// which the fixture gives a synthetic Ready connection, passes the gate and reads the empty
+/// fleet. The credential the provider returns is never sent anywhere: this host still has no HTTP
+/// client.</para>
 ///
 /// It is only ever registered behind <c>InventoryApi.Auth.E2ETesting.E2ETestEnvironment</c>; see
 /// <c>Program.cs</c>.

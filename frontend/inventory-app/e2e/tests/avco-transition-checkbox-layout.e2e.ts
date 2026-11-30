@@ -16,16 +16,11 @@ import { actors, expect, test } from '../fixtures/harness';
  * check restores the checkbox to unchecked before moving on.
  *
  * `businessAOwner` is used because this page is provider-locked (issue #869): with no usable
- * Nayax connection it shows the connection-required page instead. Neither seeded E2E business
- * stores Nayax credentials, so the connection status read should answer `NotConfigured` - except
- * that, on this host, `GET /api/settings/nayax-connection/status` itself 500s, because the
- * dedicated E2E environment registers no `INayaxConnectionCheckRunner` (it skips
- * `AddNayaxLynxClient` entirely, the one place that service is registered, the same way it swaps in
- * `E2ETestNayaxLynxClient`). A failed status read is `unknown`, and `unknown` fails open
- * (`providerFeatureOffered`), which is what lets this page open for a seeded business with no real
- * connection at all. If that 500 is ever fixed without also seeding a usable connection, this file
- * starts failing with the connection-required page in its place, which is the correct signal to
- * open a follow-up issue for seeding one rather than editing this file's expectations.
+ * Nayax connection it shows the connection-required page instead. Business A is the suite's
+ * connected business - the E2E fixture stores a synthetic `Ready` connection for it, which this
+ * host can never use to reach Nayax because it registers no Nayax HTTP client - so the
+ * connection status read answers `Ready` and this page opens. Business B has no connection and
+ * is what `business-without-nayax-pages.e2e.ts` uses for the locked states.
  */
 const desktopViewport = { width: 1440, height: 900 };
 const narrowViewport = { width: 390, height: 844 };
