@@ -34,8 +34,9 @@ export const FULL_RUN = Object.freeze({
 });
 export const SAMPLE_RUN = Object.freeze({ maxTurns: 40, maxBudgetUsd: 1 });
 // A session stopped by a Claude limit: the run's own turn or budget cap, a Console spend limit, or
-// the owner's subscription session or weekly limit ("You've hit your session limit · resets 3:45pm").
-export const CLAUDE_LIMIT = /enforced_spend_limit_reached|specified API usage limits|error_max_budget_usd|error_max_turns|hit your (?:session|weekly|usage) limit|usage limit reached/i;
+// the owner's subscription session, weekly or model-family limit. The collector runs Sonnet, so the
+// documented "You've hit your Sonnet limit · resets 3:45pm" stops it as surely as the session limit.
+export const CLAUDE_LIMIT = /enforced_spend_limit_reached|specified API usage limits|error_max_budget_usd|error_max_turns|hit your (?:session|weekly|usage|sonnet|opus) limit|usage limit reached/i;
 
 /** The given searches of an issued run, with only the matching inputs those searches need. */
 export function selectWork(work, searches) {

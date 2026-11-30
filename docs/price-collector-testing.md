@@ -49,8 +49,9 @@ a repository variable; see [Daily schedule](#daily-schedule).
    Restockroo password, bearer token or client secret is stored.
 6. Set the Apify account monthly usage limit and keep overage disabled. Claude usage counts against
    the subscription's session and weekly limits, shared with the agent pipeline and the owner's own
-   use; a session stopped by such a limit is reported as `claude_limit`, and the searches no batch
-   reached become `not_searched`. The collector guards calls, items and pages; it does not enforce an Apify dollar cap.
+   use; a session stopped by such a limit (session, weekly, or the Sonnet model limit, since the
+   collector runs Sonnet) is reported as `claude_limit`, and the searches no batch reached become
+   `not_searched`. The collector guards calls, items and pages; it does not enforce an Apify dollar cap.
    Keep the existing repository runner-mode and isolation variables unchanged. In self-hosted mode,
    this job is refused unless a human has already verified reset/ephemeral runner isolation.
 7. Review and merge the feature PR into `develop`. The workflow runs only from reviewed **main** or
@@ -80,8 +81,8 @@ In GitHub → Actions → **Price collector** → Run workflow:
 5. Leave **stop_after_minutes** blank and approve the environment job.
 
 The sample allows at most **12 Apify calls**, at most **5 returned items** per call (Dromb still 1),
-and **1 internal page**. Claude runs with at most **40 turns**, a **US$1 Claude budget** (the CLI's list-price estimate;
-on the subscription nothing is billed per run), and a
+and **1 internal page**. Claude runs with at most **40 turns**, a **US$1 Claude budget threshold** (checked against the
+CLI's client-side estimate, which spend can pass; on the subscription nothing is billed per run), and a
 **14-minute internal deadline**. The Claude step's 130-minute timeout is only a backstop; the job has
 160 minutes, and finalisation has its own 15-minute step. Supplier calls can cost money even if no matching product is found.
 Incomplete searches remain `truncated`; a successful actor run alone is not proof of completeness.
@@ -168,9 +169,11 @@ Tick **full_run** to see what a real run costs before the daily schedule is swit
 scheduled run is always a full run. It ignores **sample_size**, keeps the production limits in
 `apify-limits.json` (up to 600 actor calls, full page sizes and up to 3 pages per search, except Kmart and BIG W) and gives
 Claude every issued search, at most 576, in batches of about 24 (3 products of 8 searches). Each
-batch is a fresh Claude session with 120 turns and a US$1 budget, so no session's context grows with
-the whole catalogue and one run uses at most an estimated US$24 of Claude (the CLI's list-price
-estimate, drawn from the subscription's limits rather than billed). One product's searches always stay
+batch is a fresh Claude session with 120 turns and a US$1 `--max-budget-usd` threshold, so no
+session's context grows with the whole catalogue. A run has at most 24 batches. The threshold is
+checked against the CLI's client-side cost estimate, which spend can pass, so 24 x US$1 is the
+configured estimate threshold, not a guaranteed ceiling; on the subscription nothing is billed per
+run, and the usage counts against the subscription's limits. One product's searches always stay
 in the same batch, because its match file can be written only once. The whole Claude phase has 120
 minutes; the run stops at the
 first batch that does not complete, and every search no batch reached becomes `not_searched`.

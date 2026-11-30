@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -56,9 +56,32 @@ test('Claude inherits neither collector nor GitHub/OIDC credentials or arbitrary
 });
 
 test('a subscription session or weekly limit is reported as a Claude limit, not a failed search', () => {
-  for (const text of ["You've hit your session limit · resets 3:45pm", "You've hit your weekly limit", 'Claude AI usage limit reached',
+  for (const text of ["You've hit your session limit · resets 3:45pm", "You've hit your weekly limit", "You've hit your Sonnet limit · resets 3:45pm",
+    "You've hit your Opus limit · resets 3:45pm", 'Claude AI usage limit reached',
     '{"subtype":"error_max_turns"}', '{"subtype":"error_max_budget_usd"}']) assert.match(text, CLAUDE_LIMIT, text);
   for (const text of ['JB Metro answered HTTP 403', 'the search was limited to 5 results']) assert.doesNotMatch(text, CLAUDE_LIMIT, text);
+});
+
+test('a session that ends on the subscription\'s Sonnet limit resolves to claude_limit and keeps the file it finished', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'collector-sonnet-limit-'));
+  try {
+    const sandbox = join(dir, 'sandbox');
+    mkdirSync(join(sandbox, 'scripts/price-collector'), { recursive: true });
+    mkdirSync(join(sandbox, 'price-collector-out'));
+    writeFileSync(join(sandbox, 'scripts/price-collector/prompt.md'), 'test prompt');
+    // A stand-in CLI: no network and no paid call. It finishes one search, then ends the session the
+    // way the CLI does when the model-family quota runs out: a terminal stream-json error result.
+    const fake = join(dir, 'fake-claude');
+    writeFileSync(fake, `#!/usr/bin/env node\nconst fs = require('node:fs');
+fs.writeFileSync('price-collector-out/1.json', JSON.stringify({runId:41,workItemId:1,supplierPresetId:3,outcome:'no_matches',rows:[]}));
+console.log(JSON.stringify({type:'system',subtype:'init'}));
+console.log(JSON.stringify({type:'result',subtype:'success',is_error:true,num_turns:3,total_cost_usd:0.02,result:"You've hit your Sonnet limit · resets 3:45pm"}));
+process.exit(1);\n`, { mode: 0o700 });
+    const status = await launchClaude({ executable: fake, sandbox, env: { PATH: process.env.PATH, PRICE_COLLECTOR_STATE_DIR: dir }, timeoutMs: 30000 });
+    assert.deepEqual(status, { status: 'claude_limit', costUsd: 0.02, turns: 3, subtype: 'success' });
+    // The finished file stays for finalisation; searches no session reached become not_searched there.
+    assert.ok(existsSync(join(sandbox, 'price-collector-out', '1.json')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('Claude is launched only by absolute path', async () => {
