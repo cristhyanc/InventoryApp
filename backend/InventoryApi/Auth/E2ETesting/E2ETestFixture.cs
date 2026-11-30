@@ -1,7 +1,10 @@
 using Inventory.Application.Tenancy;
+using Inventory.Domain.Nayax;
+using Inventory.Domain.Providers;
 using Inventory.Domain.Tenancy;
 using Inventory.Infrastructure.Data;
 using Inventory.Infrastructure.Models;
+using Inventory.Infrastructure.Nayax;
 using Microsoft.EntityFrameworkCore;
 
 namespace InventoryApi.Auth.E2ETesting;
@@ -82,6 +85,15 @@ public static class E2ETestFixture
     public const decimal UncostedSaleAmount = 5.50m;
 
     private const long SeededMachineId = 460001;
+
+    /// <summary>
+    /// Business A's synthetic Nayax operator id and access token: obviously synthetic values that
+    /// no Nayax account has, stored only so the connected state exists (see
+    /// <see cref="SeedBusinessANayaxConnectionAsync"/>).
+    /// </summary>
+    private const string SyntheticNayaxOperatorId = "e2e-synthetic-operator";
+
+    private const string SyntheticNayaxAccessToken = "e2e-synthetic-token-not-a-nayax-credential";
     private const long UncostedSaleTransactionIdA = 4600001;
 
     /// <summary>
@@ -121,12 +133,15 @@ public static class E2ETestFixture
         }
 
         await SeedBusinessAAsync(options, businessAId, cancellationToken);
+        await SeedBusinessANayaxConnectionAsync(
+            options, services.GetRequiredService<INayaxTokenProtector>(), businessAId, cancellationToken);
         await SeedBusinessBAsync(options, businessBId, cancellationToken);
 
         // No Entra identifier, connection string or file path is logged - only that the fixture
         // is in place, which is what an operator looking at an E2E run needs to know.
         logger.LogInformation(
-            "E2E test fixture ready: two synthetic businesses with memberships and catalogue data.");
+            "E2E test fixture ready: two synthetic businesses with memberships and catalogue data, "
+                + "one with a synthetic Nayax connection.");
     }
 
     /// <summary>
@@ -246,6 +261,63 @@ public static class E2ETestFixture
         });
 
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Business A's synthetic, usable Nayax connection: the browser suite's connected business.
+    /// Business B stores none, and is the suite's business with no Nayax connection (issue #1276).
+    ///
+    /// <para>Since issue #1276 the E2E host answers the connection status for real, and its fleet
+    /// double asks the production credential provider before every read, so a business with no
+    /// stored connection sees every provider-locked page locked. The journeys that test a
+    /// provider page itself (the AVCO transition layout, the Pick List products dropdown) need a
+    /// business that has one. This row is that connection: <c>Ready</c>, with no machine checks
+    /// pending, a synthetic operator id and a synthetic token encrypted with the host's own
+    /// <see cref="INayaxTokenProtector"/> (in this host, the per-process key of
+    /// <see cref="E2ETestNayaxTokenProtection"/>). Nothing can ever send that token anywhere: this
+    /// host registers no Nayax HTTP client, and its fleet double answers an empty fleet.</para>
+    ///
+    /// <para>The business records Nayax as its sales provider, exactly as storing a connection
+    /// through the application does.</para>
+    /// </summary>
+    private static async Task SeedBusinessANayaxConnectionAsync(
+        DbContextOptions<AppDbContext> options,
+        INayaxTokenProtector protector,
+        int businessId,
+        CancellationToken cancellationToken)
+    {
+        await using (var db = new AppDbContext(options))
+        {
+            await db.Businesses
+                .Where(business => business.Id == businessId && business.SalesProvider == null)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(business => business.SalesProvider, ExternalProvider.Nayax),
+                    cancellationToken);
+        }
+
+        await using var scoped = ScopedContext(options, businessId);
+
+        if (await scoped.BusinessNayaxConnections.AnyAsync(cancellationToken))
+        {
+            return;
+        }
+
+        var token = protector.Protect(SyntheticNayaxAccessToken, BusinessId.From(businessId));
+
+        scoped.BusinessNayaxConnections.Add(new BusinessNayaxConnection
+        {
+            OperatorId = SyntheticNayaxOperatorId,
+            AccessTokenCiphertext = token.Ciphertext,
+            EncryptionKeyId = token.KeyId,
+            Status = NayaxConnectionStatus.Ready,
+            CredentialRevision = 1,
+            LastTestedAtUtc = SeededAtUtc,
+            MachineChecksPending = false,
+            AccountSeries = 1,
+            UpdatedAtUtc = SeededAtUtc,
+        });
+
+        await scoped.SaveChangesAsync(cancellationToken);
     }
 
     private static async Task SeedBusinessBAsync(
