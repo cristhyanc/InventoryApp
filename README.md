@@ -611,8 +611,17 @@ changed, and every "Unavailable" still means unavailable, never zero.
   few of them, links straight to **Import products**, and disappears once they are linked or created
   there. An **Owner** and a **Manager** see it; it counts only products sold in the last 30 days, so
   an old one-off sale of something you do not stock does not nag for ever, and it is not shown at all
-  if Nayax is not connected or during a support session. Its count is the number of alerts actually
-  shown, and the panel is hidden when there is none. It is two columns on a wide screen and one on a
+  if Nayax is not connected or during a support session. A newly connected business also sees
+  **"Import your Nayax sales history"** (issue #1354): syncing only brings in recent sales, so it asks
+  you to import your sales file from Nayax Core, with **Import sales** (opens Admin → Imports) and
+  **Don't remind me**. It goes away for good once a sales file import (the normal upload or a
+  background history import) fully succeeds, or once an **Owner** or **Manager** presses **Don't
+  remind me**, which dismisses it for the whole business; other devices stop showing it the next time
+  the Dashboard loads. A background history import counts once its costs have been worked out, which
+  happens on the next sync or hourly check after it finishes. It is not shown if Nayax is not
+  connected, if your plan does not include the sales file import, if the Imports menu entry is
+  switched off for you, or during a support session. Its count
+  is the number of alerts actually shown, and the panel is hidden when there is none. It is two columns on a wide screen and one on a
   phone, and it offers only the two existing actions, **Open pick list** and **View needs ordering**.
   The reminder keeps its 14-day window and its link that opens Sync Restock from the oldest pending
   date.

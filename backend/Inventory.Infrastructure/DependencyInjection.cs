@@ -523,6 +523,7 @@ public static class InfrastructureServiceCollectionExtensions
         // The Dashboard's unimported-provider-product read (issue #1352): stored sales and stored
         // products of the caller's own business, through the central query filters.
         services.AddScoped<IUnimportedProviderProductReader, EfUnimportedProviderProductReader>();
+        services.AddScoped<ISalesHistoryReminderStore, EfSalesHistoryReminderStore>();
         services.AddScoped<INayaxSalesImportStore, EfNayaxSalesImportStore>();
         // The uploaded sales import's own write-locked transaction (issue #1300). Scoped like every
         // other adapter here: it opens BEGIN IMMEDIATE on the request's own AppDbContext, which is

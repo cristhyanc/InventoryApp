@@ -2,7 +2,6 @@ using System.Globalization;
 using Inventory.Domain.Nayax;
 using Inventory.Domain.Tenancy;
 using Inventory.Infrastructure.Data;
-using Inventory.Infrastructure.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -53,15 +52,7 @@ public class AddConnectedMachineSnapshotsMigrationTests
                 "AccountSeries",
                 await MigrationSchemaProbe.ColumnNamesAsync(connection, ConnectionTable));
 
-            before.Businesses.Add(new Business
-            {
-                Id = 1,
-                Name = "Vending Co",
-                TimeZoneId = "Australia/Sydney",
-                Status = BusinessStatus.Active,
-                CreatedAtUtc = Created,
-            });
-            await before.SaveChangesAsync();
+            await MigrationBusinessSeed.InsertAsync(connection, 1, "Vending Co", BusinessStatus.Active, Created);
 
             // The connection is inserted over the connection rather than through the EF model: the
             // model describes the schema *after* this migration, so a DbSet write here would name the

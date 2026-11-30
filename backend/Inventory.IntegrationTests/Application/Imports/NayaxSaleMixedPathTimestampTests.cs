@@ -273,7 +273,8 @@ public class NayaxSaleMixedPathTimestampTests
             new EfNayaxSalesImportTransactions(db),
             TestCostingUseCases.CostSale(db, costRebuild),
             costRebuild,
-            IdentityLinks());
+            IdentityLinks(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
     }
 
     /// <summary>

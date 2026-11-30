@@ -234,7 +234,8 @@ public class NayaxSalesFileLimitTests
             new EfNayaxSalesImportTransactions(db),
             TestCostingUseCases.CostSale(db, rebuild),
             rebuild,
-            InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself());
+            InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
     }
 
     private static NayaxSalesFileInput Csv(string content) =>

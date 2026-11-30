@@ -120,7 +120,8 @@ public class NayaxSalesImportWriteLockHoldTests
             transactions,
             TestCostingUseCases.CostSale(db, rebuild),
             rebuild,
-            new EfNayaxProductLinkStore(db));
+            new EfNayaxProductLinkStore(db),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
     }
 
     /// <summary>

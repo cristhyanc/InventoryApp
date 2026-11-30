@@ -1,7 +1,6 @@
 using Inventory.Domain.Subscriptions;
 using Inventory.Domain.Tenancy;
 using Inventory.Infrastructure.Data;
-using Inventory.Infrastructure.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -60,15 +59,7 @@ public class AddPlanGrantRevisionAndAuditMigrationTests
                 "Revision",
                 await MigrationSchemaProbe.ColumnNamesAsync(connection, "BusinessPlanGrants"));
 
-            before.Businesses.Add(new Business
-            {
-                Id = 1,
-                Name = "Vending Co",
-                TimeZoneId = "Australia/Sydney",
-                Status = BusinessStatus.Active,
-                CreatedAtUtc = Created,
-            });
-            await before.SaveChangesAsync();
+            await MigrationBusinessSeed.InsertAsync(connection, 1, "Vending Co", BusinessStatus.Active, Created);
 
             // Written through raw SQL rather than the model, because the model this test runs against
             // already has the revision column the previous schema does not.

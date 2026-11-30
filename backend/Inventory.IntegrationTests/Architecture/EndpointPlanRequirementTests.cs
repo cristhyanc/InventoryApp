@@ -356,6 +356,12 @@ public class EndpointPlanRequirementTests
         new("SaleCostingController.Backfill", PlanRequirementKind.None), // POST api/sale-costing/backfill
         new("SaleCostingController.DryRunNayaxCostBackfill", PlanRequirementKind.None), // POST api/sale-costing/nayax-cost-backfill/dry-run
 
+        // The Dashboard's sales history reminder (issue #1354). A plan without the sales file import
+        // is answered "not shown" rather than refused, and dismissing a reminder is allowed on any
+        // plan, so neither declares a plan requirement.
+        new("SalesHistoryReminderController.Dismiss", PlanRequirementKind.None), // POST api/imports/sales-history-reminder/dismiss
+        new("SalesHistoryReminderController.Get", PlanRequirementKind.None), // GET api/imports/sales-history-reminder
+
         // The effective-dated processing-fee rates are stored configuration and make no Nayax call.
         new("SettingsController.Get", PlanRequirementKind.None), // GET api/settings/nayax-processing-fee-rates
         new("SettingsController.Save", PlanRequirementKind.None), // POST api/settings/nayax-processing-fee-rates

@@ -47,7 +47,8 @@ public class NayaxTransactionStatusTests
             // recorded for data that already existed, so these status cases keep asserting the same
             // matches while the import resolves the row's remote id through the link lookup
             // (issue #745).
-            InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself());
+            InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
 
         await import.Handle(File("TransactionID,TransactionStatusId,MachineID,SettlementValue,MachineAuthorizationTime\n1,55,10,5,2/9/2026 2:30:00 PM"));
         await import.Handle(File("TransactionID,TransactionStatusId,MachineID,SettlementValue,MachineAuthorizationTime\n1,12,10,5,2/9/2026 2:30:00 PM"));

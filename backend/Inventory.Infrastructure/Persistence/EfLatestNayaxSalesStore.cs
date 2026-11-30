@@ -176,6 +176,28 @@ public sealed partial class EfLatestNayaxSalesStore : ILatestNayaxSalesStore
     public async Task<InventoryCostRebuildDrainResult> RebuildInventoryCostsAsync(
         CancellationToken cancellationToken)
     {
+        var drained = await DrainPendingRebuildsAsync(cancellationToken);
+
+        // A drain is what finishes a background sales history import's cost work, so this is where
+        // that import becomes the business's first fully successful one (issue #1354) - see
+        // FirstSalesImportSettlement. It is evidence about the reminder, not part of costing: the
+        // drain's costs are already committed, and a failure here changes none of them. The job row
+        // it reads stays durable, so the next drain, job or reminder read settles it instead.
+        try
+        {
+            await FirstSalesImportSettlement.TrySettleAsync(_db, _clock.UtcNow, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Deliberately not rethrown: see above.
+        }
+
+        return drained;
+    }
+
+    private async Task<InventoryCostRebuildDrainResult> DrainPendingRebuildsAsync(
+        CancellationToken cancellationToken)
+    {
         // Oldest work first, so a product that has been waiting since yesterday is not starved by
         // today's sales. Read as plain values rather than as tracked rows, deliberately: a replay
         // takes as long as the product's history, and a row tracked across it is both a stale
