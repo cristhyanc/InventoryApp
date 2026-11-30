@@ -9,9 +9,9 @@ import { actors, expect, test } from '../fixtures/harness';
  * assert what is rendered and when, but "reads correctly at 390px" is only checkable against real
  * laid-out boxes with the application's compiled Tailwind CSS.
  *
- * The E2E fixture's businesses have no usable Nayax connection, so the server would answer that
- * the reminder is not eligible. The reminder read is therefore answered in the browser with an
- * eligible state - the one thing this test stubs - and everything else is the real application:
+ * The reminder read is answered in the browser with an eligible state - the one thing this test
+ * stubs - so the layout check does not depend on the fixture's Nayax connection, plan or recorded
+ * facts, and does not change when another test records one. Everything else is the real application:
  * the real Dashboard, the real access answer and capability gate, the real alert component and
  * its real styles. It **writes nothing**: "Don't remind me" is never pressed.
  */
