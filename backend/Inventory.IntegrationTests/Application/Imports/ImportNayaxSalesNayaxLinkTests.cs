@@ -208,7 +208,8 @@ public class ImportNayaxSalesNayaxLinkTests : IDisposable
             new EfNayaxSalesImportTransactions(db),
             TestCostingUseCases.CostSale(db, rebuild),
             rebuild,
-            new EfNayaxProductLinkStore(db));
+            new EfNayaxProductLinkStore(db),
+            new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
 
     private static NayaxSalesFileInput Csv(string content) =>
         new("sales.csv", () => new MemoryStream(Encoding.UTF8.GetBytes(content)));

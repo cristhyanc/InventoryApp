@@ -10,6 +10,9 @@ import { MachineService } from '../../services/machine.service';
 import { NayaxSaleReviewService } from '../../services/nayax-sale-review.service';
 import { InventoryCostAttentionService } from '../../services/inventory-cost-attention.service';
 import { CatalogueReviewAttentionService } from '../../services/catalogue-review-attention.service';
+import { RolePreviewService } from '../../role-preview/role-preview.service';
+import { PlatformDiagnosticsAccessService } from '../../services/platform-diagnostics-access.service';
+import { SalesHistoryReminderService } from '../../services/sales-history-reminder.service';
 import { ProviderAvailabilityService } from '../../provider/provider-availability.service';
 import { SiteService } from '../../services/site.service';
 import { NayaxSalesSyncService } from '../../services/nayax-sales-sync.service';
@@ -164,6 +167,9 @@ async function render(doubles: Doubles = {}): Promise<Rendered> {
       { provide: InventoryCostAttentionService, useValue: { list: () => of([]) } },
       // Issue #1352's alert owns its own gates; stubbed here with nothing waiting.
       { provide: CatalogueReviewAttentionService, useValue: { read: () => of({ unimportedProductCount: 0, examples: [] }) } },
+      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: false, firstSalesImportAtUtc: null, firstSalesImportBy: null, dismissedAtUtc: null, dismissedBy: null }), dismiss: () => of(undefined) } },
+      { provide: PlatformDiagnosticsAccessService, useValue: { granted$: of(false) } },
+      { provide: RolePreviewService, useValue: { active$: of(false) } },
       { provide: ProviderAvailabilityService, useValue: { featureOffered: () => of(true) } },
       { provide: SiteService, useValue: { getAll: () => of([]) } },
       {
@@ -175,7 +181,7 @@ async function render(doubles: Doubles = {}): Promise<Rendered> {
       { provide: DashboardService, useValue: { getSummary: () => of(SUMMARY) } },
       { provide: ProductPurchaseCostService, useValue: { getSummariesBatched: getSummaries } },
       { provide: CheapestSupplierService, useValue: { getSummary: () => of({ displayBasis: 'ExGst', products: [] }) } },
-      { provide: AccessService, useValue: { allows: () => doubles.financials ?? of(true) } },
+      { provide: AccessService, useValue: { access$: of({ status: 'unread' }), allows: () => doubles.financials ?? of(true) } },
       { provide: BusinessSettingsService, useValue: { get: () => of(null) } }
     ]
   }).compileComponents();

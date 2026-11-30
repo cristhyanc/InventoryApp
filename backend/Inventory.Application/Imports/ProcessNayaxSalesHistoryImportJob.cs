@@ -116,6 +116,7 @@ public sealed class ProcessNayaxSalesHistoryImportJob
     private readonly INayaxSalesImportTransactions _transactions;
     private readonly ISalesDateRangeStatistics _statistics;
     private readonly IClock _clock;
+    private readonly IFirstSalesImportRecorder _firstImport;
 
     public ProcessNayaxSalesHistoryImportJob(
         INayaxSalesHistoryImportJobStore jobs,
@@ -126,7 +127,8 @@ public sealed class ProcessNayaxSalesHistoryImportJob
         IPendingInventoryCostRebuildStore rebuilds,
         INayaxSalesImportTransactions transactions,
         ISalesDateRangeStatistics statistics,
-        IClock clock)
+        IClock clock,
+        IFirstSalesImportRecorder firstImport)
     {
         _jobs = jobs;
         _reader = reader;
@@ -137,6 +139,7 @@ public sealed class ProcessNayaxSalesHistoryImportJob
         _transactions = transactions;
         _statistics = statistics;
         _clock = clock;
+        _firstImport = firstImport;
     }
 
     /// <summary>
@@ -217,6 +220,21 @@ public sealed class ProcessNayaxSalesHistoryImportJob
         // The history is imported and recorded as such before this, and nothing below can change
         // either (issue #1287). See the refresh paragraph on this type.
         var statistics = await _statistics.CollectIfStaleAsync(cancellationToken);
+
+        // The job is recorded as finished, but its cost replays are only staged: the history is not
+        // this business's first fully successful sales file import (issue #1354) until the drain has
+        // run and saved them. So this only asks for a settlement, which credits the job - to the
+        // member who submitted it, never to a worker - if its cost work is already done, and does
+        // nothing otherwise; the drain that finishes it settles it then. The Completed row is the
+        // durable evidence, so a failure or a stop here loses nothing, and it cannot fail the import.
+        try
+        {
+            await _firstImport.SettleCompletedHistoryImportAsync(cancellationToken);
+        }
+        catch (Exception exception) when (NotCancellation(exception, cancellationToken))
+        {
+            // Deliberately not rethrown: see above.
+        }
 
         return new NayaxSalesHistoryImportJobRunResult(
             NayaxSalesHistoryImportJobRunOutcome.Finished,

@@ -547,6 +547,9 @@ public static class ApplicationServiceCollectionExtensions
         // sales, so it is scoped like every other read here.
         services.AddScoped<GetUnimportedProviderProductAttention>();
         services.AddScoped<ImportNayaxSales>();
+        services.AddScoped<IFirstSalesImportRecorder, FirstSalesImportRecorder>();
+        services.AddScoped<GetSalesHistoryReminder>();
+        services.AddScoped<DismissSalesHistoryReminder>();
         // The uploaded sales history of issue #1304: the upload, the status read, and the one job the
         // background worker runs in a scope resolved to that job's own business.
         services.AddScoped<UploadNayaxSalesHistory>();

@@ -20,6 +20,9 @@ import {
   CatalogueReviewAttentionService,
   UnimportedProviderProductAttention
 } from '../../services/catalogue-review-attention.service';
+import { RolePreviewService } from '../../role-preview/role-preview.service';
+import { PlatformDiagnosticsAccessService } from '../../services/platform-diagnostics-access.service';
+import { SalesHistoryReminderService } from '../../services/sales-history-reminder.service';
 import { ProviderAvailabilityService } from '../../provider/provider-availability.service';
 import { NayaxSalesSyncService } from '../../services/nayax-sales-sync.service';
 import { ProductPurchaseCostService } from '../../services/product-purchase-cost.service';
@@ -147,6 +150,7 @@ interface Options {
   machines?: Machine[];
   sites?: Site[];
   unimportedProducts?: Observable<UnimportedProviderProductAttention>;
+  salesHistoryShown?: boolean;
 }
 
 async function render(options: Options = {}): Promise<{ fixture: ComponentFixture<DashboardComponent>; host: HTMLElement }> {
@@ -171,6 +175,9 @@ async function render(options: Options = {}): Promise<{ fixture: ComponentFixtur
       { provide: NayaxSalesSyncService, useValue: { syncLatest: () => of({ wasRecentlySynced: false, lastSyncedAtUtc: null }) } },
       { provide: NayaxSaleReviewService, useValue: { summary: () => of({ needsReviewCount: 0, notCountedCount: 0 }) } },
       { provide: InventoryCostAttentionService, useValue: { list: () => of([]) } },
+      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: options.salesHistoryShown ?? false, firstSalesImportAtUtc: null, firstSalesImportBy: null, dismissedAtUtc: null, dismissedBy: null }), dismiss: () => of(undefined) } },
+      { provide: PlatformDiagnosticsAccessService, useValue: { granted$: of(false) } },
+      { provide: RolePreviewService, useValue: { active$: of(false) } },
       {
         provide: CatalogueReviewAttentionService,
         useValue: { read: () => options.unimportedProducts ?? of(NOTHING_UNIMPORTED) }
@@ -182,7 +189,7 @@ async function render(options: Options = {}): Promise<{ fixture: ComponentFixtur
       { provide: CheapestSupplierService, useValue: { getSummary: () => of({ displayBasis: 'ExGst', products: [] }) } },
       {
         provide: AccessService,
-        useValue: { allows: (capability: string) => of(capability === 'Dashboard.ViewFinancials' ? financials : true) }
+        useValue: { access$: of({ status: 'unread' }), allows: (capability: string) => of(capability === 'Dashboard.ViewFinancials' ? financials : true) }
       },
       { provide: BusinessSettingsService, useValue: { get: () => of(null) } },
       { provide: BusinessTimeZoneService, useValue: { timeZoneId: 'Australia/Sydney' } }
@@ -265,6 +272,24 @@ describe('Dashboard Needs attention (issue #972)', () => {
       '/products/import'
     );
     expect(host.querySelector('[data-testid="needs-attention-count"]')?.textContent?.trim()).toBe('1 item');
+  });
+
+  /** Issue #1354's sales history reminder is one more tile in the panel, counted once. */
+  it('puts the sales history reminder inside the panel and counts it once', async () => {
+    const { host } = await render({ summary: QUIET_SUMMARY, salesHistoryShown: true });
+    const tile = panel(host).querySelector('[data-testid="sales-history-reminder"]');
+
+    expect(panel(host).hidden).toBe(false);
+    expect(tile?.textContent).toContain('Import your Nayax sales history');
+    expect(tile?.querySelector('[data-testid="sales-history-reminder-link"]')?.getAttribute('href')).toBe('/admin/imports');
+    expect(host.querySelector('[data-testid="needs-attention-count"]')?.textContent?.trim()).toBe('1 item');
+  });
+
+  it('counts no sales history reminder while the server says it is not shown', async () => {
+    const { host } = await render({ summary: QUIET_SUMMARY, salesHistoryShown: false });
+
+    expect(panel(host).hidden).toBe(true);
+    expect(panel(host).querySelector('[data-testid="sales-history-reminder"]')).toBeNull();
   });
 
   it('counts no unimported-product alert while every selling product is imported', async () => {

@@ -179,6 +179,7 @@ public sealed class NayaxImportTenantIsolationTests : IDisposable
             // The real link table over the same business-scoped context, so the identity resolution
             // issue #745 added is as tenant-scoped here as the existing-transaction lookup these
             // tests are about.
-            new EfNayaxProductLinkStore(db));
+            new EfNayaxProductLinkStore(db),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
     }
 }

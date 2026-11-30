@@ -47,14 +47,7 @@ public class AddBusinessSubscriptionsMigrationTests
             Assert.DoesNotContain("BusinessPlanGrants", tables);
             Assert.DoesNotContain("SubscriptionGrandfatherings", tables);
 
-            before.Businesses.Add(new Business
-            {
-                Name = "Vending Co",
-                TimeZoneId = "Australia/Sydney",
-                Status = BusinessStatus.Active,
-                CreatedAtUtc = Created,
-            });
-            await before.SaveChangesAsync();
+            await MigrationBusinessSeed.InsertAsync(connection, 1, "Vending Co", BusinessStatus.Active, Created);
         }
 
         await using (var after = TestAppDbContext.Unrestricted(options))
@@ -74,7 +67,10 @@ public class AddBusinessSubscriptionsMigrationTests
 
             // And the business itself is exactly as it was: no plan column, no status change, no
             // decision instant invented.
-            var business = await after.Businesses.AsNoTracking().SingleAsync();
+            var business = await after.Businesses
+                .AsNoTracking()
+                .Select(row => new { row.Name, row.Status, row.CreatedAtUtc, row.DecidedAtUtc })
+                .SingleAsync();
             Assert.Equal("Vending Co", business.Name);
             Assert.Equal(BusinessStatus.Active, business.Status);
             Assert.Equal(Created, business.CreatedAtUtc);
@@ -97,15 +93,7 @@ public class AddBusinessSubscriptionsMigrationTests
         await using var db = TestAppDbContext.Unrestricted(options);
         await db.GetService<IMigrator>().MigrateAsync(TargetMigration);
 
-        db.Businesses.Add(new Business
-        {
-            Id = 1,
-            Name = "Vending Co",
-            TimeZoneId = "Australia/Sydney",
-            Status = BusinessStatus.Active,
-            CreatedAtUtc = Created,
-        });
-        await db.SaveChangesAsync();
+        await MigrationBusinessSeed.InsertAsync(connection, 1, "Vending Co", BusinessStatus.Active, Created);
 
         // The two subscription rows and the grants below are inserted with SQL rather than through
         // the EF model, because the model describes the schema *after* every migration - since issue

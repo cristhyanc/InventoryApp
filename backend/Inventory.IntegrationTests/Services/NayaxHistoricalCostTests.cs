@@ -569,7 +569,8 @@ public class NayaxHistoricalCostTests
             new EfNayaxSalesImportTransactions(db),
             TestCostingUseCases.CostSale(db),
             new Mock<IRebuildProductCost>().Object,
-            IdentityLinks());
+            IdentityLinks(),
+            new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
 
     /// <summary>
     /// The links issue #732's backfill recorded for data that already existed - every Nayax product
