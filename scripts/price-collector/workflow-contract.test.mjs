@@ -26,6 +26,16 @@ test('a write token, a second or unpinned artifact, a missing run log or a non-a
   ]) assert.throws(() => verifyCollectorWorkflow(changed));
 });
 
+test('Claude runs on the owner\'s subscription token, never a Console API key', () => {
+  const subscription = '          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n';
+  assert.ok(workflow.includes(subscription));
+  for (const changed of [
+    workflow.replace(subscription, ''),
+    workflow.replace(subscription, '          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}\n'),
+    workflow.replace(subscription, subscription + '          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}\n'),
+  ]) assert.throws(() => verifyCollectorWorkflow(changed), /subscription/);
+});
+
 test('production is main only, in its own environment with its own API setting, and an unknown target is refused', () => {
   for (const changed of [
     // The credentialed job would accept production from develop.
