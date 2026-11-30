@@ -45,6 +45,33 @@ public interface ISalesHistoryReminderStore
         ActorIdentity importedBy, DateTime importedAtUtc, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Credits a finished background sales history import (issue #1304) as the first fully
+    /// successful one, once its cost work is durably done, unless a first import is already recorded.
+    /// Answers whether this call is the one that recorded it.
+    ///
+    /// <para><strong>What "durably done" means here.</strong> A history job stages its cost replays
+    /// as pending rebuild rows and leaves them to the existing drain, so a job recorded Completed has
+    /// committed its sales but not necessarily its costs. The job is credited only once no pending
+    /// rebuild of the business recorded at or before the job's finish instant remains: a pending row
+    /// is removed only in the transaction that saves its rebuilt costs, and a row recorded after the
+    /// finish instant cannot hold the job's work, so that is exactly "every replay the job staged has
+    /// been run and saved". It is deliberately conservative: an older replay of another product that
+    /// is still pending, or keeps failing, holds the credit back too.</para>
+    ///
+    /// <para><strong>Its evidence is durable already.</strong> The Completed job row, its counts and
+    /// its stored submitter are what is credited, so nothing is lost if the process stops between the
+    /// job's completion and this call: whichever call comes next - the next drain, the next job, or
+    /// the next read of the reminder - credits it. The earliest such job is the one credited, with its
+    /// own submitter; a job whose submitter cannot be read is passed over, never credited to anybody
+    /// else. The instant recorded is <paramref name="settledAtUtc"/>, the moment the success was
+    /// confirmed.</para>
+    ///
+    /// <para>A read-only support session records nothing and is not refused: this is called from
+    /// reads and drains, which must not fail for it.</para>
+    /// </summary>
+    Task<bool> SettleCompletedHistoryImportAsync(DateTime settledAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Records that the reminder was dismissed for the whole business, unless it already is.
     /// Answers whether this call is the one that recorded it.
     /// </summary>

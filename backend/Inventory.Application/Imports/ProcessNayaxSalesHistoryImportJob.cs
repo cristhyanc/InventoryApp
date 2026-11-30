@@ -221,13 +221,20 @@ public sealed class ProcessNayaxSalesHistoryImportJob
         // either (issue #1287). See the refresh paragraph on this type.
         var statistics = await _statistics.CollectIfStaleAsync(cancellationToken);
 
-        // The job is recorded as finished, every batch's sales and pending cost rebuilds are
-        // committed, so a history that imported or updated at least one row is this business's
-        // first fully successful sales file import (issue #1354) - credited to the member who
-        // submitted the job, never to a worker. An accepted, queued, requeued or failed job never
-        // reaches here. The write is set-once, so a later import changes nothing.
-        if ((progress.Created > 0 || progress.Updated > 0) && claim.UploadedBy is { } uploadedBy)
-            await _firstImport.RecordAsync(uploadedBy, cancellationToken);
+        // The job is recorded as finished, but its cost replays are only staged: the history is not
+        // this business's first fully successful sales file import (issue #1354) until the drain has
+        // run and saved them. So this only asks for a settlement, which credits the job - to the
+        // member who submitted it, never to a worker - if its cost work is already done, and does
+        // nothing otherwise; the drain that finishes it settles it then. The Completed row is the
+        // durable evidence, so a failure or a stop here loses nothing, and it cannot fail the import.
+        try
+        {
+            await _firstImport.SettleCompletedHistoryImportAsync(cancellationToken);
+        }
+        catch (Exception exception) when (NotCancellation(exception, cancellationToken))
+        {
+            // Deliberately not rethrown: see above.
+        }
 
         return new NayaxSalesHistoryImportJobRunResult(
             NayaxSalesHistoryImportJobRunOutcome.Finished,

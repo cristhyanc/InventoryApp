@@ -88,6 +88,11 @@ public sealed class EfSalesHistoryReminderStore : ISalesHistoryReminderStore
     }
 
     /// <inheritdoc />
+    public Task<bool> SettleCompletedHistoryImportAsync(
+        DateTime settledAtUtc, CancellationToken cancellationToken) =>
+        FirstSalesImportSettlement.TrySettleAsync(_db, settledAtUtc, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<bool> DismissAsync(
         ActorIdentity dismissedBy, DateTime dismissedAtUtc, CancellationToken cancellationToken)
     {

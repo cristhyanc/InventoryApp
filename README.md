@@ -612,8 +612,10 @@ changed, and every "Unavailable" still means unavailable, never zero.
   **Don't remind me**. It goes away for good once a sales file import (the normal upload or a
   background history import) fully succeeds, or once an **Owner** or **Manager** presses **Don't
   remind me**, which dismisses it for the whole business; other devices stop showing it the next time
-  the Dashboard loads. It is not shown if Nayax is not connected, if your plan does not include the
-  sales file import, if the Imports menu entry is switched off, or during a support session. Its count
+  the Dashboard loads. A background history import counts once its costs have been worked out, which
+  happens on the next sync or hourly check after it finishes. It is not shown if Nayax is not
+  connected, if your plan does not include the sales file import, if the Imports menu entry is
+  switched off for you, or during a support session. Its count
   is the number of alerts actually shown, and the panel is hidden when there is none. It is two columns on a wide screen and one on a
   phone, and it offers only the two existing actions, **Open pick list** and **View needs ordering**.
   The reminder keeps its 14-day window and its link that opens Sync Restock from the oldest pending

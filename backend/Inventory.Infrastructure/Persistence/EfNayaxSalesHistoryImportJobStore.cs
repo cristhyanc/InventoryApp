@@ -1,6 +1,5 @@
 using Inventory.Application.Imports;
 using Inventory.Domain.Imports;
-using Inventory.Domain.Tenancy;
 using Inventory.Infrastructure.Data;
 using Inventory.Infrastructure.Models;
 using Microsoft.EntityFrameworkCore;
@@ -139,13 +138,7 @@ public sealed class EfNayaxSalesHistoryImportJobStore : INayaxSalesHistoryImport
             row.Attempts,
             file,
             new NayaxSalesHistoryImportProgress(
-                row.RowsRead, row.Created, row.Updated, row.Skipped, row.Invalid, row.KeptStoredValues),
-            // The submitting member (issue #1354), read back from the identity the upload stored, so
-            // a finished job's first-import fact is credited to them and never to the worker. A
-            // stored pair that no longer parses is left null and credits nobody.
-            ActorIdentity.TryCreate(row.UploadedByDirectoryTenantId, row.UploadedByObjectId, out var uploadedBy)
-                ? uploadedBy
-                : null));
+                row.RowsRead, row.Created, row.Updated, row.Skipped, row.Invalid, row.KeptStoredValues)));
     }
 
     /// <inheritdoc />

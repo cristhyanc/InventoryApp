@@ -1,5 +1,6 @@
 using System.Text;
 using Inventory.Application.Costing;
+using Inventory.Application.SalesSync;
 using Inventory.Application.Imports;
 using Inventory.Application.SupportSessions;
 using Inventory.Domain.Nayax;
@@ -11,6 +12,7 @@ using InventoryApi.Tests.Application.Nayax;
 using InventoryApi.Tests.Application.Subscriptions;
 using InventoryApi.Tests.Application.Tenancy;
 using InventoryApi.Tests.Application.Time;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace InventoryApi.Tests.Application.Imports;
@@ -29,6 +31,9 @@ namespace InventoryApi.Tests.Application.Imports;
 public sealed class SalesHistoryReminderTests
 {
     private static readonly DateTime ImportedAt = new(2026, 11, 20, 1, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>When the inventory-cost drain runs in the background-job cases: after the job finishes.</summary>
+    private static readonly DateTime DrainedAt = new(2026, 11, 19, 4, 0, 0, DateTimeKind.Utc);
 
     private static readonly ActorIdentity Owner = Identity("aaaaaaaa-0000-0000-0000-000000000001");
 
@@ -145,11 +150,13 @@ public sealed class SalesHistoryReminderTests
     // ---- The background history import ----------------------------------------------------------
 
     /// <summary>
-    /// A finished background job that imported rows is a fully successful import, credited to the
-    /// member who submitted it - the identity the upload stored - at the instant it finished.
+    /// A finished history job has committed its sales but only <em>staged</em> its cost replays, so
+    /// it is not yet a fully successful import: the fact stays empty while those replays are pending.
+    /// The drain that runs and saves them is what credits it - to the job's submitter, at the drain's
+    /// instant.
     /// </summary>
     [Fact]
-    public async Task A_finished_history_job_records_its_submitter()
+    public async Task A_finished_history_job_is_credited_only_once_the_drain_has_saved_its_costs()
     {
         await using var fixture = await NayaxSalesHistoryImportFixture.CreateAsync();
         var jobId = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(5));
@@ -160,14 +167,164 @@ public sealed class SalesHistoryReminderTests
             Assert.Equal(NayaxSalesHistoryImportJobRunOutcome.Finished, result.Outcome);
         }
 
+        Assert.NotEmpty(await fixture.PendingRebuildsAsync());
+        Assert.Equal(SalesHistoryReminderFacts.None, await FactsAsync(fixture));
+
+        // Reading the reminder while the replays are pending neither records it nor hides it.
+        await using (var db = fixture.Context())
+            Assert.True((await Eligibility(db).Handle(CancellationToken.None)).Shown);
+        Assert.Equal(SalesHistoryReminderFacts.None, await FactsAsync(fixture));
+
+        await using (var db = fixture.Context())
+        {
+            var drained = await DrainAsync(db, DrainedAt);
+            Assert.Empty(drained.StillPendingProductIds);
+        }
+
+        Assert.Empty(await fixture.PendingRebuildsAsync());
+        var facts = await FactsAsync(fixture);
+        Assert.Equal(DrainedAt, facts.FirstSalesImportAtUtc);
+        Assert.Equal(NayaxSalesHistoryImportFixture.Actor(), facts.FirstSalesImportBy);
+    }
+
+    /// <summary>
+    /// A drain whose replay fails keeps the pending rows - the job's costs are not saved - so the job
+    /// is not credited and the reminder stays. A later drain that succeeds credits it.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_cost_drain_leaves_the_fact_absent_until_a_drain_succeeds()
+    {
+        await using var fixture = await NayaxSalesHistoryImportFixture.CreateAsync();
+        var jobId = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(5));
+
+        await using (var db = fixture.Context())
+            await fixture.Process(db).Handle(jobId, CancellationToken.None);
+
+        await using (var db = fixture.Context())
+        {
+            var drained = await DrainAsync(db, DrainedAt, new FailingRebuild());
+            Assert.NotEmpty(drained.StillPendingProductIds);
+        }
+
+        Assert.NotEmpty(await fixture.PendingRebuildsAsync());
+        Assert.Equal(SalesHistoryReminderFacts.None, await FactsAsync(fixture));
+
+        await using (var db = fixture.Context())
+            Assert.True((await Eligibility(db).Handle(CancellationToken.None)).Shown);
+
+        await using (var db = fixture.Context())
+            await DrainAsync(db, DrainedAt.AddHours(1));
+
+        var facts = await FactsAsync(fixture);
+        Assert.Equal(DrainedAt.AddHours(1), facts.FirstSalesImportAtUtc);
+        Assert.Equal(NayaxSalesHistoryImportFixture.Actor(), facts.FirstSalesImportBy);
+    }
+
+    /// <summary>
+    /// A job whose cost work is already done when it finishes - its staged replays drained by
+    /// another writer while it ran - is credited by the job itself, at its own finish.
+    /// </summary>
+    [Fact]
+    public async Task A_job_finishing_with_no_cost_work_outstanding_credits_itself()
+    {
+        await using var fixture = await NayaxSalesHistoryImportFixture.CreateAsync();
+        var jobId = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(5));
+
+        await using (var db = fixture.Context())
+        {
+            var drainingCompletion = new DrainBeforeCompleteJobStore(
+                NayaxSalesHistoryImportFixture.Jobs(db),
+                async () =>
+                {
+                    await using var other = fixture.Context();
+                    Assert.Empty((await DrainAsync(other, DrainedAt)).StillPendingProductIds);
+                });
+
+            await Process(fixture, db, drainingCompletion).Handle(jobId, CancellationToken.None);
+        }
+
         var facts = await FactsAsync(fixture);
         Assert.Equal(NayaxSalesHistoryImportFixture.RunAt, facts.FirstSalesImportAtUtc);
         Assert.Equal(NayaxSalesHistoryImportFixture.Actor(), facts.FirstSalesImportBy);
     }
 
     /// <summary>
+    /// The process stops after the job is recorded Completed and its costs are drained, but before
+    /// anything credited it - here, the settlement itself failed. The Completed job is the durable
+    /// evidence, so a new scope's read of the reminder credits it, to the stored submitter.
+    /// </summary>
+    [Fact]
+    public async Task An_interruption_after_completion_is_recovered_by_a_new_scope()
+    {
+        await using var fixture = await NayaxSalesHistoryImportFixture.CreateAsync();
+        var jobId = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(5));
+
+        await using (var db = fixture.Context())
+        {
+            var result = await Process(fixture, db, firstImport: new ThrowingFirstSalesImportRecorder())
+                .Handle(jobId, CancellationToken.None);
+            Assert.Equal(NayaxSalesHistoryImportJobRunOutcome.Finished, result.Outcome);
+        }
+
+        await MarkCostWorkDrainedAsync(fixture);
+        Assert.Empty(await fixture.PendingRebuildsAsync());
+        Assert.Equal(SalesHistoryReminderFacts.None, await FactsAsync(fixture));
+
+        // A rerun of the job cannot repair it - the job is final - and does not need to.
+        await using (var db = fixture.Context())
+        {
+            var rerun = await fixture.Process(db).Handle(jobId, CancellationToken.None);
+            Assert.Equal(NayaxSalesHistoryImportJobRunOutcome.NothingToDo, rerun.Outcome);
+        }
+
+        await using (var db = fixture.Context())
+        {
+            var state = await Eligibility(db, clockAt: DrainedAt).Handle(CancellationToken.None);
+            Assert.False(state.Shown);
+            Assert.Equal(DrainedAt, state.FirstSalesImportAtUtc);
+        }
+
+        Assert.Equal(NayaxSalesHistoryImportFixture.Actor(), (await FactsAsync(fixture)).FirstSalesImportBy);
+    }
+
+    /// <summary>
+    /// Once credited, every later settlement - another drain, another finished job by another member,
+    /// another read - keeps the first actor and instant.
+    /// </summary>
+    [Fact]
+    public async Task Repeated_completions_keep_the_first_actor_and_instant()
+    {
+        await using var fixture = await NayaxSalesHistoryImportFixture.CreateAsync();
+        var first = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(5));
+
+        await using (var db = fixture.Context())
+            await fixture.Process(db).Handle(first, CancellationToken.None);
+        await using (var db = fixture.Context())
+            await DrainAsync(db, DrainedAt);
+
+        var second = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(6));
+        await SetSubmitterAsync(fixture, second, Manager);
+
+        await using (var db = fixture.Context())
+            await fixture.Process(db).Handle(second, CancellationToken.None);
+        await using (var db = fixture.Context())
+            await DrainAsync(db, DrainedAt.AddDays(1));
+        await using (var db = fixture.Context())
+        {
+            Assert.False(await new EfSalesHistoryReminderStore(db)
+                .SettleCompletedHistoryImportAsync(DrainedAt.AddDays(2), CancellationToken.None));
+            await Eligibility(db, clockAt: DrainedAt.AddDays(3)).Handle(CancellationToken.None);
+        }
+
+        var facts = await FactsAsync(fixture);
+        Assert.Equal(DrainedAt, facts.FirstSalesImportAtUtc);
+        Assert.Equal(NayaxSalesHistoryImportFixture.Actor(), facts.FirstSalesImportBy);
+    }
+
+    /// <summary>
     /// An accepted job is not a success, and neither is one requeued after a failed batch: nothing is
-    /// recorded until the retry finishes it, and then the submitter is credited once.
+    /// recorded until the retry finishes it and its costs are drained, and then the submitter is
+    /// credited once.
     /// </summary>
     [Fact]
     public async Task A_queued_or_requeued_history_job_records_nothing_until_its_retry_finishes()
@@ -186,6 +343,9 @@ public sealed class SalesHistoryReminderTests
             Assert.Equal(NayaxSalesHistoryImportJobRunOutcome.Requeued, result.Outcome);
         }
 
+        // Nothing a drain finds can credit a job that has not finished.
+        await using (var db = fixture.Context())
+            await DrainAsync(db, DrainedAt);
         Assert.Equal(SalesHistoryReminderFacts.None, await FactsAsync(fixture));
 
         await using (var db = fixture.Context())
@@ -194,10 +354,13 @@ public sealed class SalesHistoryReminderTests
             Assert.Equal(NayaxSalesHistoryImportJobRunOutcome.Finished, result.Outcome);
         }
 
+        await using (var db = fixture.Context())
+            await DrainAsync(db, DrainedAt.AddHours(1));
+
         Assert.Equal(NayaxSalesHistoryImportFixture.Actor(), (await FactsAsync(fixture)).FirstSalesImportBy);
     }
 
-    /// <summary>A job that finishes having skipped every row imported nothing, so it records nothing.</summary>
+    /// <summary>A job that finishes having skipped every row imported nothing, so nothing ever credits it.</summary>
     [Fact]
     public async Task A_history_job_that_skipped_every_row_records_nothing()
     {
@@ -210,6 +373,30 @@ public sealed class SalesHistoryReminderTests
             Assert.Equal(NayaxSalesHistoryImportJobRunOutcome.Finished, result.Outcome);
             Assert.Equal(4, result.Progress.Skipped);
         }
+
+        await using (var db = fixture.Context())
+            await DrainAsync(db, DrainedAt);
+
+        Assert.Equal(SalesHistoryReminderFacts.None, await FactsAsync(fixture));
+    }
+
+    /// <summary>
+    /// A read-only support session's read of the reminder settles nothing, even when a finished job's
+    /// costs are drained: it writes nothing at all.
+    /// </summary>
+    [Fact]
+    public async Task A_support_session_read_settles_nothing()
+    {
+        await using var fixture = await NayaxSalesHistoryImportFixture.CreateAsync();
+        var jobId = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(5));
+
+        await using (var db = fixture.Context())
+            await Process(fixture, db, firstImport: new ThrowingFirstSalesImportRecorder())
+                .Handle(jobId, CancellationToken.None);
+        await MarkCostWorkDrainedAsync(fixture);
+
+        await using (var db = TestAppDbContext.SupportSession(fixture.Options, NayaxSalesHistoryImportFixture.BusinessA))
+            await Eligibility(db).Handle(CancellationToken.None);
 
         Assert.Equal(SalesHistoryReminderFacts.None, await FactsAsync(fixture));
     }
@@ -351,7 +538,7 @@ public sealed class SalesHistoryReminderTests
         var state = await Eligibility(db, plan: TestCurrentPlan.On(Inventory.Domain.Subscriptions.SubscriptionPlan.Pro))
             .Handle(CancellationToken.None);
 
-        Assert.Equal(new SalesHistoryReminderState(true, null, null), state);
+        Assert.Equal(new SalesHistoryReminderState(true, null, null, null, null), state);
     }
 
     /// <summary>Each of the four conditions on its own turns the server's answer off.</summary>
@@ -385,6 +572,11 @@ public sealed class SalesHistoryReminderTests
         Assert.False(state.Shown);
         Assert.Equal(scenario == "first-import-recorded" ? (DateTime?)ImportedAt : null, state.FirstSalesImportAtUtc);
         Assert.Equal(scenario == "dismissed" ? (DateTime?)ImportedAt : null, state.DismissedAtUtc);
+
+        // The recorded facts are answered with who recorded them, as the issue asks.
+        var owner = new SalesHistoryReminderActor(Owner.DirectoryTenantId, Owner.ObjectId);
+        Assert.Equal(scenario == "first-import-recorded" ? owner : null, state.FirstSalesImportBy);
+        Assert.Equal(scenario == "dismissed" ? owner : null, state.DismissedBy);
     }
 
     // ---- Helpers ---------------------------------------------------------------------------------
@@ -413,13 +605,76 @@ public sealed class SalesHistoryReminderTests
         new(new EfSalesHistoryReminderStore(db), FakeAuthenticatedActorAccessor.Identified(actor), new FakeClock(at));
 
     private static GetSalesHistoryReminder Eligibility(
-        AppDbContext db, bool connected = true, Inventory.Application.Subscriptions.CurrentPlan? plan = null) =>
+        AppDbContext db,
+        bool connected = true,
+        Inventory.Application.Subscriptions.CurrentPlan? plan = null,
+        DateTime? clockAt = null) =>
         new(
             new EfSalesHistoryReminderStore(db),
             connected
                 ? new FakeNayaxConnectionStore("operator-1", "token", NayaxConnectionStatus.Ready)
                 : new FakeNayaxConnectionStore(),
-            plan ?? TestCurrentPlan.Unrestricted());
+            plan ?? TestCurrentPlan.Unrestricted(),
+            new FakeClock(clockAt ?? ImportedAt));
+
+    /// <summary>The real inventory-cost drain over <paramref name="db"/>, with its clock at <paramref name="at"/>.</summary>
+    private static Task<InventoryCostRebuildDrainResult> DrainAsync(
+        AppDbContext db, DateTime at, IRebuildProductCost? rebuild = null)
+    {
+        var replay = rebuild ?? TestCostingUseCases.Rebuild(db);
+
+        return new EfLatestNayaxSalesStore(
+                db,
+                TestCostingUseCases.CostSale(db, replay),
+                replay,
+                new EfNayaxProductLinkStore(db),
+                new FakeClock(at))
+            .RebuildInventoryCostsAsync(CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Stands in for a drain that ran and saved the job's cost replays but whose settlement never
+    /// ran - the process stopped first. It removes the pending rows, which is the only thing the
+    /// credit waits on; the costs themselves are not the subject of these cases.
+    /// </summary>
+    private static async Task MarkCostWorkDrainedAsync(NayaxSalesHistoryImportFixture fixture)
+    {
+        await using var db = fixture.Unrestricted();
+        await db.PendingInventoryCostRebuilds.IgnoreQueryFilters().ExecuteDeleteAsync();
+    }
+
+    /// <summary>The real job processor, with its job store and first-import recorder replaceable.</summary>
+    private static ProcessNayaxSalesHistoryImportJob Process(
+        NayaxSalesHistoryImportFixture fixture,
+        AppDbContext db,
+        INayaxSalesHistoryImportJobStore? jobs = null,
+        IFirstSalesImportRecorder? firstImport = null) =>
+        new(
+            jobs ?? NayaxSalesHistoryImportFixture.Jobs(db),
+            NayaxSalesHistoryImportFixture.Reader(),
+            new EfNayaxSalesImportStore(db),
+            new NayaxSalesHistoryBatchCosting(
+                TestCostingUseCases.SaleCostingStore(db, fixture.Clock), new EfInventoryCostLedgerStore(db)),
+            new EfNayaxProductLinkStore(db),
+            new EfPendingInventoryCostRebuildStore(db, fixture.Clock),
+            new EfNayaxSalesImportTransactions(db),
+            new SqliteSalesDateRangeStatistics(db),
+            fixture.Clock,
+            firstImport ?? new FirstSalesImportRecorder(
+                new EfSalesHistoryReminderStore(db), FakeAuthenticatedActorAccessor.NotAuthenticated(), fixture.Clock));
+
+    /// <summary>Makes <paramref name="member"/> the stored submitter of job <paramref name="jobId"/>.</summary>
+    private static async Task SetSubmitterAsync(
+        NayaxSalesHistoryImportFixture fixture, int jobId, ActorIdentity member)
+    {
+        await using var db = fixture.Unrestricted();
+        await db.NayaxSalesHistoryImportJobs
+            .IgnoreQueryFilters()
+            .Where(job => job.Id == jobId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(job => job.UploadedByDirectoryTenantId, member.DirectoryTenantId)
+                .SetProperty(job => job.UploadedByObjectId, member.ObjectId));
+    }
 
     private static async Task<SalesHistoryReminderFacts> FactsAsync(
         NayaxSalesHistoryImportFixture fixture, int businessId = NayaxSalesHistoryImportFixture.BusinessA)
@@ -511,5 +766,52 @@ public sealed class SalesHistoryReminderTests
         public Task<decimal?> GetLatestPurchaseUnitCostBeforeAsync(
             long productId, DateTime saleTime, long? saleTransactionId = null, CancellationToken cancellationToken = default) =>
             Task.FromResult<decimal?>(null);
+    }
+
+    /// <summary>
+    /// The real job store, except that another writer's drain runs and saves the job's staged cost
+    /// replays just before the job is recorded Completed.
+    /// </summary>
+    private sealed class DrainBeforeCompleteJobStore(
+        INayaxSalesHistoryImportJobStore inner, Func<Task> drain) : INayaxSalesHistoryImportJobStore
+    {
+        public Task<NayaxSalesHistoryImportJobCreateResult> CreateAsync(
+            NewNayaxSalesHistoryImportJob job, CancellationToken cancellationToken) =>
+            inner.CreateAsync(job, cancellationToken);
+
+        public Task<IReadOnlyList<NayaxSalesHistoryImportJobSummary>> ListRecentAsync(
+            int limit, CancellationToken cancellationToken) =>
+            inner.ListRecentAsync(limit, cancellationToken);
+
+        public Task<NayaxSalesHistoryImportJobClaimResult> ClaimAsync(
+            int jobId, int maxAttempts, CancellationToken cancellationToken) =>
+            inner.ClaimAsync(jobId, maxAttempts, cancellationToken);
+
+        public Task SaveProgressAsync(
+            int jobId, NayaxSalesHistoryImportProgress progress, CancellationToken cancellationToken) =>
+            inner.SaveProgressAsync(jobId, progress, cancellationToken);
+
+        public async Task CompleteAsync(int jobId, DateTime finishedAtUtc, CancellationToken cancellationToken)
+        {
+            await drain();
+            await inner.CompleteAsync(jobId, finishedAtUtc, cancellationToken);
+        }
+
+        public Task FailAsync(
+            int jobId, string reason, DateTime finishedAtUtc, CancellationToken cancellationToken) =>
+            inner.FailAsync(jobId, reason, finishedAtUtc, cancellationToken);
+
+        public Task RequeueAsync(int jobId, string reason, CancellationToken cancellationToken) =>
+            inner.RequeueAsync(jobId, reason, cancellationToken);
+    }
+
+    /// <summary>A recorder whose settlement fails, as a database refusing the write would.</summary>
+    private sealed class ThrowingFirstSalesImportRecorder : IFirstSalesImportRecorder
+    {
+        public Task RecordForCurrentActorAsync(CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Fictional failure writing the first-import fact.");
+
+        public Task SettleCompletedHistoryImportAsync(CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Fictional failure writing the first-import fact.");
     }
 }

@@ -2,6 +2,9 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Observable, of, throwError } from 'rxjs';
 import { AccessService, MemberAccessState } from '../../../access/access.service';
+import { adminNavGroup, navLinks } from '../../../layout/navigation';
+import { RolePreviewService } from '../../../role-preview/role-preview.service';
+import { PlatformDiagnosticsAccessService } from '../../../services/platform-diagnostics-access.service';
 import {
   SalesHistoryReminderService,
   SalesHistoryReminderState
@@ -16,9 +19,17 @@ interface Options {
   allowed?: boolean;
   switchedOffKeys?: string[];
   sessionActive?: boolean;
+  platformAdmin?: boolean;
+  rolePreview?: boolean;
 }
 
-const ELIGIBLE: SalesHistoryReminderState = { shown: true, firstSalesImportAtUtc: null, dismissedAtUtc: null };
+const ELIGIBLE: SalesHistoryReminderState = {
+  shown: true,
+  firstSalesImportAtUtc: null,
+  firstSalesImportBy: null,
+  dismissedAtUtc: null,
+  dismissedBy: null
+};
 
 function accessState(switchedOffKeys: string[] | undefined): MemberAccessState {
   return {
@@ -51,7 +62,9 @@ async function render(options: Options = {}) {
           access$: of(accessState(options.switchedOffKeys ?? []))
         }
       },
-      { provide: SupportSessionService, useValue: { active$: of(options.sessionActive ?? false) } }
+      { provide: SupportSessionService, useValue: { active$: of(options.sessionActive ?? false) } },
+      { provide: PlatformDiagnosticsAccessService, useValue: { granted$: of(options.platformAdmin ?? false) } },
+      { provide: RolePreviewService, useValue: { active$: of(options.rolePreview ?? false) } }
     ]
   }).compileComponents();
 
@@ -81,7 +94,12 @@ describe('SalesHistoryReminderAlertComponent (issue #1354)', () => {
 
   it('shows nothing when the server says it is not eligible', async () => {
     const { host, fixture } = await render({
-      state: of({ shown: false, firstSalesImportAtUtc: '2026-11-20T01:00:00Z', dismissedAtUtc: null })
+      state: of({
+        ...ELIGIBLE,
+        shown: false,
+        firstSalesImportAtUtc: '2026-11-20T01:00:00Z',
+        firstSalesImportBy: { directoryTenantId: 'tenant-1', objectId: 'owner-1' }
+      })
     });
 
     expect(fixture.componentInstance.isShown).toBe(false);
@@ -100,6 +118,26 @@ describe('SalesHistoryReminderAlertComponent (issue #1354)', () => {
 
     expect(read).not.toHaveBeenCalled();
     expect(element(host, 'sales-history-reminder')).toBeNull();
+  });
+
+  it('still shows for the platform administrator while Imports is switched off, as the menu still offers it', async () => {
+    const { fixture, read } = await render({ switchedOffKeys: ['admin.imports'], platformAdmin: true });
+
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.isShown).toBe(true);
+  });
+
+  it('hides for a platform administrator previewing a business role while Imports is switched off', async () => {
+    const { host, read } = await render({ switchedOffKeys: ['admin.imports'], platformAdmin: true, rolePreview: true });
+
+    expect(read).not.toHaveBeenCalled();
+    expect(element(host, 'sales-history-reminder')).toBeNull();
+  });
+
+  it("reads its switch from the menu's own Imports declaration, which is admin.imports", () => {
+    const imports = navLinks([adminNavGroup]).find((link) => link.route === '/admin/imports');
+
+    expect(imports?.visibilityKey).toBe('admin.imports');
   });
 
   it('is not hidden by another destination being switched off', async () => {

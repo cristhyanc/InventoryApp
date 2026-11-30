@@ -5,8 +5,8 @@ import { ConfigService } from './config.service';
 
 /**
  * `GET api/imports/sales-history-reminder` (issue #1354): whether the server considers the
- * business eligible for the "Import your Nayax sales history" reminder, and when each of the two
- * facts it is decided on was recorded. Who recorded them stays on the server.
+ * business eligible for the "Import your Nayax sales history" reminder, and the two facts it is
+ * decided on: when each was recorded and by whom.
  */
 export interface SalesHistoryReminderState {
   /**
@@ -15,11 +15,23 @@ export interface SalesHistoryReminderState {
    */
   shown: boolean;
 
-  /** When the business's first fully successful sales file import finished, or `null`. */
+  /** When the business's first fully successful sales file import was recorded, or `null`. */
   firstSalesImportAtUtc: string | null;
+
+  /** The member who ran that import, or `null` before it. */
+  firstSalesImportBy: SalesHistoryReminderActor | null;
 
   /** When an Owner or Manager dismissed the reminder for the business, or `null`. */
   dismissedAtUtc: string | null;
+
+  /** The member who dismissed it, or `null` before that. */
+  dismissedBy: SalesHistoryReminderActor | null;
+}
+
+/** A member as the reminder's facts record them: the signed-in identity's directory tenant and object ids. */
+export interface SalesHistoryReminderActor {
+  directoryTenantId: string;
+  objectId: string;
 }
 
 /** The Dashboard's sales history reminder read and its "Don't remind me" (issue #1354). */

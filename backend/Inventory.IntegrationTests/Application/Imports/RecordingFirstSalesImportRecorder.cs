@@ -1,5 +1,4 @@
 using Inventory.Application.Imports;
-using Inventory.Domain.Tenancy;
 
 namespace InventoryApi.Tests.Application.Imports;
 
@@ -13,8 +12,8 @@ internal sealed class RecordingFirstSalesImportRecorder : IFirstSalesImportRecor
     /// <summary>How many times the import recorded a first import for the request's member.</summary>
     public int ForCurrentActor { get; private set; }
 
-    /// <summary>The submitters a background job credited, in order.</summary>
-    public List<ActorIdentity> ForActors { get; } = [];
+    /// <summary>How many times a background job asked for its import to be settled.</summary>
+    public int Settlements { get; private set; }
 
     public Task RecordForCurrentActorAsync(CancellationToken cancellationToken)
     {
@@ -22,9 +21,9 @@ internal sealed class RecordingFirstSalesImportRecorder : IFirstSalesImportRecor
         return Task.CompletedTask;
     }
 
-    public Task RecordAsync(ActorIdentity importedBy, CancellationToken cancellationToken)
+    public Task SettleCompletedHistoryImportAsync(CancellationToken cancellationToken)
     {
-        ForActors.Add(importedBy);
+        Settlements++;
         return Task.CompletedTask;
     }
 }

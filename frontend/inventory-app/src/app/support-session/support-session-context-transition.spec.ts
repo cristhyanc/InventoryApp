@@ -59,7 +59,7 @@ const NOTHING_TO_IMPORT = { unimportedProductCount: 0, examples: [] };
  * a support session either, so `match` tolerates its absence.
  */
 const SALES_HISTORY_REMINDER = '/api/imports/sales-history-reminder';
-const REMINDER_NOT_SHOWN = { shown: false, firstSalesImportAtUtc: null, dismissedAtUtc: null };
+const REMINDER_NOT_SHOWN = { shown: false, firstSalesImportAtUtc: null, firstSalesImportBy: null, dismissedAtUtc: null, dismissedBy: null };
 const NOTHING_TO_REVIEW = { needsReviewCount: 0, notCountedCount: 0 };
 
 /** One business's Dashboard, as the figures a test can recognise on screen. */

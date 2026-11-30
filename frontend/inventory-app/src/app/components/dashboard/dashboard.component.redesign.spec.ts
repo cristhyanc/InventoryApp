@@ -20,6 +20,8 @@ import {
   CatalogueReviewAttentionService,
   UnimportedProviderProductAttention
 } from '../../services/catalogue-review-attention.service';
+import { RolePreviewService } from '../../role-preview/role-preview.service';
+import { PlatformDiagnosticsAccessService } from '../../services/platform-diagnostics-access.service';
 import { SalesHistoryReminderService } from '../../services/sales-history-reminder.service';
 import { ProviderAvailabilityService } from '../../provider/provider-availability.service';
 import { NayaxSalesSyncService } from '../../services/nayax-sales-sync.service';
@@ -173,7 +175,9 @@ async function render(options: Options = {}): Promise<{ fixture: ComponentFixtur
       { provide: NayaxSalesSyncService, useValue: { syncLatest: () => of({ wasRecentlySynced: false, lastSyncedAtUtc: null }) } },
       { provide: NayaxSaleReviewService, useValue: { summary: () => of({ needsReviewCount: 0, notCountedCount: 0 }) } },
       { provide: InventoryCostAttentionService, useValue: { list: () => of([]) } },
-      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: options.salesHistoryShown ?? false, firstSalesImportAtUtc: null, dismissedAtUtc: null }), dismiss: () => of(undefined) } },
+      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: options.salesHistoryShown ?? false, firstSalesImportAtUtc: null, firstSalesImportBy: null, dismissedAtUtc: null, dismissedBy: null }), dismiss: () => of(undefined) } },
+      { provide: PlatformDiagnosticsAccessService, useValue: { granted$: of(false) } },
+      { provide: RolePreviewService, useValue: { active$: of(false) } },
       {
         provide: CatalogueReviewAttentionService,
         useValue: { read: () => options.unimportedProducts ?? of(NOTHING_UNIMPORTED) }

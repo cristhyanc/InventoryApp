@@ -10646,8 +10646,12 @@ renders it as five parts:
    true only while the business has a Nayax connection, its plan includes
    `PlanFeature.SalesFileImport`, and neither a first sales file import nor a dismissal is recorded.
    **Client checks** are about the person looking: the read is made only while the member holds
-   `Imports.Run`, the `admin.imports` menu destination is not switched off in the access answer's
-   menu visibility, and no support session is active. "Don't remind me" calls
+   `Imports.Run`, the Imports destination is offered to them under the menu's own visibility rule,
+   and no support session is active. The visibility rule is read from the menu's declaration of the
+   Imports entry and applied as `navigationFor` and the Admin hub apply it: a switched-off
+   `admin.imports` withholds it from every member except the platform administrator, who keeps the
+   entry (with an `Off` pill) and therefore the alert too - unless they are previewing a business
+   role. "Don't remind me" calls
    `POST api/imports/sales-history-reminder/dismiss`, which dismisses it for the whole business; the
    tile hides as soon as that succeeds, stays with an error toast if it fails, and other members and
    devices pick the change up on their next Dashboard load (nothing pushes or polls). A failed read
@@ -15256,8 +15260,8 @@ from the file, the sync or SQS. Issue #1354 adds exactly two facts per business,
 columns on `Businesses` (migration `AddSalesHistoryReminderFacts`, no backfill):
 
 - **First sales import** - `FirstSalesImportAtUtc`, `FirstSalesImportByDirectoryTenantId`,
-  `FirstSalesImportByObjectId`: when the business's first *fully successful* sales file import
-  finished and which member ran it.
+  `FirstSalesImportByObjectId`: when the business's first *fully successful* sales file import was
+  confirmed and which member ran it.
 - **Reminder dismissed** - `SalesImportReminderDismissedAtUtc` and the two `...By...` columns: when an
   Owner or Manager chose "Don't remind me" for the whole business, and who.
 
@@ -15269,12 +15273,31 @@ columns on `Businesses` (migration `AddSalesHistoryReminderFacts`, no backfill):
   any point - including the `InventoryCostDataQualityException` that leaves the sales saved and the
   costs unsaved - reads no rows, or skips every row never reaches that line. It is credited to the
   request's member and timed by the injected clock.
-- The background history import (`ProcessNayaxSalesHistoryImportJob`) records it after the job is
-  recorded as finished, when its committed progress imported or updated at least one row, credited to
-  the job's stored submitter (`UploadedByDirectoryTenantId`/`UploadedByObjectId`, carried on the
-  claim) and never to the worker. An accepted, queued, requeued or failed job records nothing; a
-  retry that finishes it records it then. Its pending cost rebuilds are committed with each batch, as
-  before - nothing about the row rules, size limits, batching or transaction boundaries changed.
+- The background history import (`ProcessNayaxSalesHistoryImportJob`) only *stages* its cost
+  replays: each batch commits its sales with pending rebuild rows, and the existing drain
+  (`ILatestNayaxSalesStore.RebuildInventoryCostsAsync`, run by the sync, the hourly reconciliation,
+  the SQS reader and the sale review) replays them later. So a job recorded Completed is not yet a
+  fully successful import. It is credited by a **settlement** (`FirstSalesImportSettlement`, behind
+  `ISalesHistoryReminderStore.SettleCompletedHistoryImportAsync`): the business's earliest Completed
+  job that created or updated at least one row is credited once **no pending rebuild of the business
+  recorded at or before that job's finish instant remains**. A pending row is removed only in the
+  transaction that saves its rebuilt costs, and a row recorded after the finish cannot hold the job's
+  work, so that condition is exactly "every replay the job staged has been run and saved". It is
+  deliberately conservative: an older pending replay of another product - or one that keeps failing -
+  holds the credit back too, and the reminder stays (it can still be dismissed).
+- The settlement is asked for at the end of every drain (the moment a job's cost work becomes done),
+  by the job itself straight after it is recorded Completed (in case nothing was left to replay), and
+  by every read of the reminder. Its evidence is the Completed job row with its counts and stored
+  submitter (`UploadedByDirectoryTenantId`/`UploadedByObjectId`), which is durable already - so a
+  process that stops after the job completes, or a settlement that fails, loses nothing: the next
+  drain, job or read credits it, and a rerun of the final job is not needed. The credit goes to the
+  job's submitter and never to the worker; a job whose stored submitter cannot be read is passed over,
+  never credited to anybody else. The instant recorded is the moment the success was confirmed - the
+  drain, job end or read that settled it - because the moment the last replay finished is not stored
+  anywhere else. An accepted, queued, requeued or failed job is never credited. Neither a failed
+  settlement nor a settlement in a read-only support session (which writes nothing) fails the drain,
+  the job or the read. Nothing about the row rules, size limits, batching, transaction boundaries,
+  statistics refresh or the drain's own costing changed.
 
 **Both writes are set-once in the database.** `EfSalesHistoryReminderStore` makes each one a single
 conditional `UPDATE ... WHERE Id = @business AND <AtUtc> IS NULL` - the shape the sales-provider
@@ -15287,10 +15310,11 @@ unresolved context reads nothing and writes nothing, and because `ExecuteUpdate`
 read-only support session.
 
 **The endpoints** (`SalesHistoryReminderController`, `Imports.Run`, no plan requirement):
-`GET api/imports/sales-history-reminder` answers `{ shown, firstSalesImportAtUtc, dismissedAtUtc }` -
-`shown` is the server's eligibility described in the Dashboard section above, and the member ids that
-recorded each fact stay on the server - and `POST api/imports/sales-history-reminder/dismiss` answers
-`204`. A plan without the sales file import is answered `shown: false` rather than refused, and an
+`GET api/imports/sales-history-reminder` answers
+`{ shown, firstSalesImportAtUtc, firstSalesImportBy, dismissedAtUtc, dismissedBy }` - `shown` is the
+server's eligibility described in the Dashboard section above, and each `...By` is the recorded
+member as `{ directoryTenantId, objectId }` (or `null`), for the caller's own business only - and
+`POST api/imports/sales-history-reminder/dismiss` answers `204`. A plan without the sales file import is answered `shown: false` rather than refused, and an
 Operator gets `403` from both.
 
 ### Reimbursement import and reconciliation

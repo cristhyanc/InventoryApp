@@ -50,7 +50,8 @@ public sealed class SalesHistoryReminderApiTests
 
     /// <summary>
     /// A Manager and an Owner of a connected business with neither fact are told the reminder is
-    /// eligible, in exactly the published shape - no member identity is in it.
+    /// eligible, in exactly the published shape. Another business's recorded facts - seeded on
+    /// business 2 - never reach the answer.
     /// </summary>
     [Theory]
     [InlineData(ApiFactory.ManagerObjectId)]
@@ -62,10 +63,14 @@ public sealed class SalesHistoryReminderApiTests
 
         var body = await BodyAsync(factory, objectId);
 
-        Assert.Equal(["dismissedAtUtc", "firstSalesImportAtUtc", "shown"], Properties(body));
+        Assert.Equal(
+            ["dismissedAtUtc", "dismissedBy", "firstSalesImportAtUtc", "firstSalesImportBy", "shown"],
+            Properties(body));
         Assert.True(body.GetProperty("shown").GetBoolean());
         Assert.Equal(JsonValueKind.Null, body.GetProperty("firstSalesImportAtUtc").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("firstSalesImportBy").ValueKind);
         Assert.Equal(JsonValueKind.Null, body.GetProperty("dismissedAtUtc").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("dismissedBy").ValueKind);
     }
 
     /// <summary>
@@ -86,6 +91,19 @@ public sealed class SalesHistoryReminderApiTests
         var body = await BodyAsync(factory, ApiFactory.OwnerObjectId);
         Assert.False(body.GetProperty("shown").GetBoolean());
         Assert.NotEqual(JsonValueKind.Null, body.GetProperty("dismissedAtUtc").ValueKind);
+
+        // Who dismissed it is part of the answer: the Manager, as the membership records them.
+        var dismissedBy = body.GetProperty("dismissedBy");
+        Assert.Equal(["directoryTenantId", "objectId"], Properties(dismissedBy));
+        Assert.Equal(
+            ApiFactory.DirectoryTenantId,
+            dismissedBy.GetProperty("directoryTenantId").GetString(),
+            StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(
+            ApiFactory.ManagerObjectId,
+            dismissedBy.GetProperty("objectId").GetString(),
+            StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("firstSalesImportBy").ValueKind);
 
         var again = await factory.Authenticated(ApiFactory.OwnerObjectId).PostAsync(DismissUri, null);
         Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
@@ -125,6 +143,8 @@ public sealed class SalesHistoryReminderApiTests
 
         private const int BusinessId = 1;
 
+        private const int OtherBusinessId = 2;
+
         private static readonly DateTime CreatedAt = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -160,6 +180,22 @@ public sealed class SalesHistoryReminderApiTests
                 Status = BusinessStatus.Active,
                 SalesProvider = ExternalProvider.Nayax,
                 CreatedAtUtc = CreatedAt,
+            });
+
+            // Another business with both facts recorded: nothing of it may reach business 1's answer.
+            db.Businesses.Add(new Business
+            {
+                Id = OtherBusinessId,
+                Name = "Other Vending Co",
+                TimeZoneId = "Australia/Sydney",
+                Status = BusinessStatus.Active,
+                CreatedAtUtc = CreatedAt,
+                FirstSalesImportAtUtc = CreatedAt,
+                FirstSalesImportByDirectoryTenantId = "99999999-9999-9999-9999-999999999999",
+                FirstSalesImportByObjectId = "99999999-0000-0000-0000-000000000001",
+                SalesImportReminderDismissedAtUtc = CreatedAt,
+                SalesImportReminderDismissedByDirectoryTenantId = "99999999-9999-9999-9999-999999999999",
+                SalesImportReminderDismissedByObjectId = "99999999-0000-0000-0000-000000000002",
             });
 
             db.BusinessMemberships.AddRange(

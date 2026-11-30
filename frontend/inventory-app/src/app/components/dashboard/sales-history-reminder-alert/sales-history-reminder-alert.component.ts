@@ -1,16 +1,24 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnDestroy } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Subscription, catchError, combineLatest, map, of, switchMap } from 'rxjs';
+import { Subscription, catchError, combineLatest, distinctUntilChanged, map, of, startWith, switchMap } from 'rxjs';
 import { AccessService, MemberAccessState } from '../../../access/access.service';
-import { MenuVisibilityKey } from '../../../access/option-visibility';
+import { NavLink, adminNavGroup, navLinks, optionSwitchedOff } from '../../../layout/navigation';
+import { RolePreviewService } from '../../../role-preview/role-preview.service';
+import { PlatformDiagnosticsAccessService } from '../../../services/platform-diagnostics-access.service';
 import { SalesHistoryReminderService } from '../../../services/sales-history-reminder.service';
 import { ToastService } from '../../../services/toast.service';
 import { SupportSessionService } from '../../../support-session/support-session.service';
 import { IconComponent } from '../../shared/icon.component';
 
-/** The menu destination the reminder sends a member to, and whose switch therefore hides it. */
-const IMPORTS_DESTINATION: MenuVisibilityKey = 'admin.imports';
+/** The route the reminder's "Import sales" opens. */
+const IMPORTS_ROUTE = '/admin/imports';
+
+/**
+ * The menu's own declaration of the Imports destination, so the reminder is governed by exactly the
+ * visibility key the menu and the Admin hub read for it, rather than by a copy of that key.
+ */
+const IMPORTS_ENTRY: NavLink | undefined = navLinks([adminNavGroup]).find((link) => link.route === IMPORTS_ROUTE);
 
 /**
  * The Dashboard's "Import your Nayax sales history" reminder (issue #1354): one alert in the Needs
@@ -23,17 +31,19 @@ const IMPORTS_DESTINATION: MenuVisibilityKey = 'admin.imports';
  * <p>**Two halves decide it.** The server's `shown` is its eligibility - a Nayax connection, a plan
  * that includes the sales file import, no first import recorded and no dismissal recorded. This
  * component adds the checks that are about the person looking: they hold `Imports.Run` (the read is
- * not even made otherwise), the Imports menu destination is not switched off for them, and no support
- * session is active - a session is read-only and could not dismiss it anyway. A failed read shows
- * nothing, the same rule as the other attention alerts.</p>
+ * not even made otherwise), the Imports menu destination is offered to them, and no support session
+ * is active - a session is read-only and could not dismiss it anyway. A failed read shows nothing,
+ * the same rule as the other attention alerts.</p>
+ *
+ * <p>**The menu's own visibility rule.** A destination switched off is withheld from every member
+ * except the platform administrator, who keeps it with an `Off` pill - unless they are previewing a
+ * business role, which is shown what that role would see. That is the rule `navigationFor` and the
+ * Admin hub apply, read here from the same declaration, so this alert disappears for exactly the
+ * people the Imports entry disappears for.</p>
  *
  * <p>**Dismissing is business-wide.** It hides the alert here as soon as the server accepts it; a
  * failed dismissal leaves it visible and says so in a toast. Other devices and members pick it up
  * the next time they load or refresh the Dashboard - nothing pushes or polls.</p>
- *
- * <p>The menu-visibility check is the ordinary member's rule: a switched-off `admin.imports` hides
- * the alert. A platform administrator still sees that destination with an `Off` pill in the menu,
- * but is not shown this alert while it is off.</p>
  */
 @Component({
   selector: 'app-sales-history-reminder-alert',
@@ -81,13 +91,31 @@ export class SalesHistoryReminderAlertComponent implements OnDestroy {
     private readonly reminder: SalesHistoryReminderService,
     private readonly toast: ToastService,
     access: AccessService,
-    supportSession: SupportSessionService
+    supportSession: SupportSessionService,
+    diagnosticsAccess: PlatformDiagnosticsAccessService,
+    rolePreview: RolePreviewService
   ) {
-    // The three client-side answers are gates: while any of them refuses, no request is made and the
+    // The platform administrator's exemption from the switch, decided as the Admin hub decides it:
+    // the probe starts as "no" and a failed probe stays there, and a role preview withdraws it.
+    const exemptFromSwitch$ = combineLatest([
+      diagnosticsAccess.granted$.pipe(
+        catchError(() => of(false)),
+        startWith(false)
+      ),
+      rolePreview.active$.pipe(startWith(false))
+    ]).pipe(
+      map(([granted, previewing]) => granted && !previewing),
+      distinctUntilChanged()
+    );
+
+    // The client-side answers are gates: while any of them refuses, no request is made and the
     // alert stays hidden. `switchMap` drops a read already in flight when a later answer refuses.
     this.subscription = combineLatest([
       access.allows('Imports.Run'),
-      access.access$.pipe(map(importsDestinationOffered)),
+      combineLatest([access.access$, exemptFromSwitch$]).pipe(
+        map(([state, exempt]) => importsDestinationOffered(state, exempt)),
+        distinctUntilChanged()
+      ),
       supportSession.active$
     ])
       .pipe(
@@ -134,14 +162,15 @@ export class SalesHistoryReminderAlertComponent implements OnDestroy {
 }
 
 /**
- * Whether the Imports destination is offered to this member: not switched off in the menu
- * visibility the access answer carries. An answer that is not known hides nothing, which is the
- * fail-open rule `OptionVisibility` states for the menu itself.
+ * Whether the Imports destination is offered to this viewer under the menu's visibility rule: not
+ * switched off in the visibility the access answer carries, or switched off but the viewer is the
+ * platform administrator the switch exempts. An answer that is not known hides nothing, which is
+ * the fail-open rule `OptionVisibility` states for the menu itself.
  */
-function importsDestinationOffered(state: MemberAccessState): boolean {
-  if (state.status !== 'granted') {
+function importsDestinationOffered(state: MemberAccessState, exemptFromSwitch: boolean): boolean {
+  if (state.status !== 'granted' || IMPORTS_ENTRY === undefined) {
     return true;
   }
 
-  return !(state.access.optionVisibility?.switchedOffKeys.includes(IMPORTS_DESTINATION) ?? false);
+  return exemptFromSwitch || !optionSwitchedOff(IMPORTS_ENTRY, state.access.optionVisibility);
 }
