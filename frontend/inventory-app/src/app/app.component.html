@@ -40,6 +40,13 @@
           right under the user menu.
         -->
         <header class="sticky top-0 z-30">
+          <!--
+            The offline indicator (issue #1391): its own row at the top of the sticky header, so it stays
+            in view while the page scrolls and pushes the user control down rather than covering it or
+            any other banner. It is the shell's one instance, outside the routed page, so a route change
+            neither duplicates it nor touches what a page holds.
+          -->
+          <app-offline-banner />
           <div class="flex items-center gap-3 px-4 pt-4 sm:px-6">
             <!--
               The top bar keeps an opener only on a narrow layout, where the sidebar is a drawer that is

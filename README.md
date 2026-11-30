@@ -594,6 +594,16 @@ Expense, Pick List's Record refill, New/Edit purchase, Machine refill or Sync Re
 (issue #1392): each of those screens asks first, the same way it already does for an accidental
 reload or a closed tab.
 
+**Offline indicator (issue #1391).** When the phone or computer reports that it has lost its
+connection, a strip at the top of every signed-in page says "You're offline. Reconnect to continue
+using Restockroo.", in the installed app and in an ordinary browser tab alike. Restockroo is still
+online-only: nothing is saved, queued or retried while offline, and a save that fails shows the same
+error it always did. When the connection comes back the strip disappears and nothing else happens:
+the page is not reloaded or changed, anything you had typed is still there, and nothing is
+resubmitted for you, so check whether a save you made while offline actually went through before
+trying again. The strip is only the device's own report; it cannot tell whether Restockroo's server
+is reachable.
+
 ## The dashboard and the menu
 
 Signed in, `/` is the **Dashboard** in the Restockroo design (issue #972). It changes how the page

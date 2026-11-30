@@ -24,6 +24,8 @@ import { peekIntendedDestination, rememberIntendedDestination } from './auth/int
 import { SELECTED_AUTHORITY_KEY } from './auth/selected-authority';
 import { SignInService } from './auth/sign-in.service';
 import { PUBLIC_LAYOUT_DATA } from './public/public-layout';
+import { ConnectionStub, stubNavigatorOnLine } from './pwa/connection-status.spec-helpers';
+import { OFFLINE_BANNER_MESSAGE } from './pwa/offline-banner.component';
 
 @Component({ standalone: true, template: 'page body' })
 class BlankPageComponent {}
@@ -1886,5 +1888,116 @@ describe('AppComponent public layout (issue #954)', () => {
     expect(host.querySelector('app-user-menu')).not.toBeNull();
     expect(host.querySelector('app-sidebar-nav')).not.toBeNull();
     expect(host.textContent).toContain('page body');
+  });
+});
+
+/**
+ * The shell's part of issue #1391: one offline indicator in the signed-in shell's header, none on a
+ * public page, never duplicated by a route change, and alongside - not over - the shell's other
+ * banners and controls. The indicator's own behaviour is `pwa/offline-banner.component.spec.ts` and
+ * the connection state is `pwa/connection-status.service.spec.ts`.
+ */
+describe('AppComponent offline indicator (issue #1391)', () => {
+  const routes: Routes = [
+    { path: 'home', data: PUBLIC_LAYOUT_DATA, component: BlankPageComponent },
+    { path: '**', component: BlankPageComponent }
+  ];
+
+  let connection: ConnectionStub;
+
+  beforeEach(() => stubMatchMedia(false));
+
+  afterEach(() => connection.restore());
+
+  async function navigate(fixture: ComponentFixture<AppComponent>, url: string): Promise<void> {
+    await TestBed.inject(Router).navigateByUrl(url);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  function banners(host: HTMLElement): NodeListOf<HTMLElement> {
+    return host.querySelectorAll<HTMLElement>('[data-testid="offline-banner"]');
+  }
+
+  it('shows the banner in the header of a signed-in page that loads offline', async () => {
+    connection = stubNavigatorOnLine(false);
+    const { fixture, host } = await render({ routes });
+    await navigate(fixture, '/dashboard');
+
+    expect(banners(host)).toHaveLength(1);
+    expect(host.querySelector('header [data-testid="offline-banner"]')?.textContent?.trim()).toBe(OFFLINE_BANNER_MESSAGE);
+  });
+
+  it('shows nothing while online, and follows the connection without touching the page', async () => {
+    connection = stubNavigatorOnLine(true);
+    const { fixture, host } = await render({ routes });
+    await navigate(fixture, '/purchases/new');
+    const router = TestBed.inject(Router);
+    const navigateByUrl = jest.spyOn(router, 'navigateByUrl');
+    const page = host.querySelector('main ng-component');
+    expect(page).not.toBeNull();
+    expect(banners(host)).toHaveLength(0);
+
+    connection.goOffline();
+    fixture.detectChanges();
+    expect(banners(host)).toHaveLength(1);
+
+    connection.goOnline();
+    fixture.detectChanges();
+    expect(banners(host)).toHaveLength(0);
+
+    expect(navigateByUrl).not.toHaveBeenCalled();
+    expect(router.url).toBe('/purchases/new');
+    expect(host.querySelector('main ng-component')).toBe(page);
+  });
+
+  it('keeps exactly one banner across route changes', async () => {
+    connection = stubNavigatorOnLine(false);
+    const { fixture, host } = await render({ routes });
+
+    await navigate(fixture, '/dashboard');
+    await navigate(fixture, '/products');
+    await navigate(fixture, '/purchases/new');
+
+    expect(banners(host)).toHaveLength(1);
+    expect(host.querySelectorAll('[data-testid="offline-banner-region"]')).toHaveLength(1);
+  });
+
+  it('is not part of a public page, and comes back with the shell', async () => {
+    connection = stubNavigatorOnLine(false);
+    const { fixture, host } = await render({ signedIn: false, routes });
+
+    await navigate(fixture, '/home');
+    expect(banners(host)).toHaveLength(0);
+
+    await navigate(fixture, '/dashboard');
+    expect(banners(host)).toHaveLength(1);
+  });
+
+  it('sits in its own row beside the other banners, the menu opener and the user control', async () => {
+    connection = stubNavigatorOnLine(false);
+    const { fixture, host } = await render({
+      routes,
+      supportSession: of<SupportSessionState>({
+        kind: 'viewing',
+        businessName: 'Snack Co',
+        expiresAtUtc: '2026-02-01T01:00:00Z'
+      })
+    });
+    await navigate(fixture, '/dashboard');
+
+    const header = host.querySelector('header')!;
+    const offline = header.querySelector('app-offline-banner')!;
+    // Its own element at the top of the header, before - not wrapped around or inside - the row
+    // that holds the menu opener and the user control, so it never covers either.
+    expect(header.firstElementChild).toBe(offline);
+    expect(offline.querySelector('app-user-menu, button')).toBeNull();
+    expect(header.querySelector('app-user-menu')).not.toBeNull();
+    expect(headerToggle(host)).not.toBeNull();
+    // The support-session banner (and any other shell banner) is still rendered, once, as before.
+    expect(host.querySelectorAll('app-support-session-banner')).toHaveLength(1);
+    expect(host.querySelectorAll('app-role-preview-banner')).toHaveLength(1);
+    expect(banners(host)).toHaveLength(1);
   });
 });
