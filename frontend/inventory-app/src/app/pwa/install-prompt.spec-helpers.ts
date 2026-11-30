@@ -76,9 +76,10 @@ export function fireBeforeInstallPrompt(host: FakeInstallHost, outcome: 'accepte
   event.promptCalls = 0;
   Object.assign(event, {
     userChoice,
-    prompt: jest.fn(async () => {
+    prompt: jest.fn(() => {
       event.promptCalls++;
       resolveChoice({ outcome });
+      return Promise.resolve();
     })
   });
   host.dispatchEvent(event);
