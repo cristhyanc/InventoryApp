@@ -1066,3 +1066,56 @@ describe('StockAdjustmentFormComponent submission (issue #1156)', () => {
     expect(cancelled).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('StockAdjustmentFormComponent unsaved refill work (issue #1392)', () => {
+  it('has nothing to lose with no reason chosen', () => {
+    const { component } = createHarness();
+
+    expect(component.hasUnsavedRefillWork).toBe(false);
+  });
+
+  it('has nothing to lose under a reason other than Machine refill', () => {
+    const { component } = createHarness();
+
+    component.form.reason = StockAdjustmentReason.Damaged;
+    component.form.quantityChange = 5;
+    component.onAdjustmentInputsChanged();
+
+    expect(component.hasUnsavedRefillWork).toBe(false);
+  });
+
+  it('counts choosing Machine refill as a refill in progress', () => {
+    const { component } = createHarness();
+
+    component.form.reason = StockAdjustmentReason.MachineRefill;
+    component.onAdjustmentInputsChanged();
+
+    expect(component.hasUnsavedRefillWork).toBe(true);
+  });
+
+  it('stops counting a refill once it is saved', () => {
+    const { component } = createHarness();
+    component.form.reason = StockAdjustmentReason.MachineRefill;
+    component.onAdjustmentInputsChanged();
+    component.form.quantityChange = 5;
+    component.form.machineId = 1;
+
+    component.adjust();
+
+    expect(component.hasUnsavedRefillWork).toBe(false);
+  });
+
+  it('keeps counting a refill while its save is in progress', () => {
+    const pending = new Subject<StockAdjustment>();
+    const { component } = createHarness({ adjustResult: pending.asObservable() });
+    component.form.reason = StockAdjustmentReason.MachineRefill;
+    component.onAdjustmentInputsChanged();
+    component.form.quantityChange = 5;
+    component.form.machineId = 1;
+
+    component.adjust();
+
+    expect(component.hasUnsavedRefillWork).toBe(true);
+    expect(component.saving).toBe(true);
+  });
+});

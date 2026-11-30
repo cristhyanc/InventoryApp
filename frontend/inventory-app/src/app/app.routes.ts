@@ -31,6 +31,10 @@ import { signedOutVisitorGuard } from './public/signed-out-visitor.guard';
 import { confirmPickListLeave } from './components/pick-list/pick-list-leave.guard';
 import { confirmProductFormLeave } from './components/products/product-form-leave.guard';
 import { confirmExpenseFormLeave } from './components/expenses/expense-form-leave.guard';
+import { confirmPurchaseUploadLeave } from './components/purchases/purchase-upload-leave.guard';
+import { confirmPurchaseEditLeave } from './components/purchases/purchase-edit/purchase-edit-leave.guard';
+import { confirmStockHistoryLeave } from './components/stock/stock-history-leave.guard';
+import { confirmMachineDetailLeave } from './components/machines/machine-detail-leave.guard';
 
 /**
  * Every authenticated route carries `MsalGuard`, then, since issue #529, `accountStateGuard`, then
@@ -233,6 +237,8 @@ export const routes: Routes = [
     path: 'stock-history',
     title: 'Stock history · Restockroo',
     canActivate: [MsalGuard, accountStateGuard, requireCapability('Inventory.Operate')],
+    // Unsaved Machine refill work asks before it is lost (issue #1392).
+    canDeactivate: [confirmStockHistoryLeave],
     loadComponent: () => import('./components/stock/stock-history-page.component').then((m) => m.StockHistoryPageComponent)
   },
   {
@@ -243,6 +249,8 @@ export const routes: Routes = [
     path: 'products/:id/stock',
     title: 'Stock history · Restockroo',
     canActivate: [MsalGuard, accountStateGuard, requireCapability('Inventory.Operate')],
+    // Unsaved Machine refill work asks before it is lost (issue #1392).
+    canDeactivate: [confirmStockHistoryLeave],
     loadComponent: () => import('./components/stock/stock-history-page.component').then((m) => m.StockHistoryPageComponent)
   },
   {
@@ -319,6 +327,8 @@ export const routes: Routes = [
       requirePlan('SalesProviderIntegration'),
       requireProvider('machineFleet')
     ],
+    // Unsaved Sync Restock decisions ask before they are lost (issue #1392).
+    canDeactivate: [confirmMachineDetailLeave],
     loadComponent: () => import('./components/machines/machine-detail.component').then((m) => m.MachineDetailComponent)
   },
   {
@@ -358,6 +368,8 @@ export const routes: Routes = [
     path: 'purchases/new',
     title: 'Add Purchase · Restockroo',
     canActivate: [MsalGuard, accountStateGuard, requireCapability('Purchasing.Operate')],
+    // Unsaved purchase changes ask before they are lost (issue #1392).
+    canDeactivate: [confirmPurchaseUploadLeave],
     loadComponent: () => import('./components/purchases/purchase-upload.component').then((m) => m.PurchaseUploadComponent)
   },
   {
@@ -374,6 +386,8 @@ export const routes: Routes = [
     path: 'purchases/:id/edit',
     title: 'Edit Purchase · Restockroo',
     canActivate: [MsalGuard, accountStateGuard, requireCapability('Purchasing.Operate')],
+    // Unsaved purchase changes ask before they are lost (issue #1392).
+    canDeactivate: [confirmPurchaseEditLeave],
     loadComponent: () =>
       import('./components/purchases/purchase-edit/purchase-edit-page.component').then((m) => m.PurchaseEditPageComponent)
   },

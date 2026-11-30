@@ -1919,3 +1919,98 @@ describe('MachineRestockSyncComponent write controls during a support session (i
     expect(syncRestock).toHaveBeenCalled();
   });
 });
+
+describe('MachineRestockSyncComponent unsaved decisions (issue #1392)', () => {
+  it('has nothing to lose before the dialog is opened', () => {
+    const { component } = createHarness();
+
+    expect(component.hasUnsavedSyncRestockWork).toBe(false);
+  });
+
+  it('has nothing to lose right after opening, even though the preview auto-selects ready events', () => {
+    const { component } = createHarness(jest.fn(() => of(preview([event({ id: 1 }), event({ id: 2 })]))));
+
+    component.syncRestock();
+
+    expect(component.selectedEventIds.size).toBe(2);
+    expect(component.hasUnsavedSyncRestockWork).toBe(false);
+  });
+
+  it('counts a selection changed from the preview\'s own defaults', () => {
+    const { component } = createHarness(jest.fn(() => of(preview([event({ id: 1 }), event({ id: 2 })]))));
+    component.syncRestock();
+
+    component.toggleEventSelection(1, false);
+
+    expect(component.hasUnsavedSyncRestockWork).toBe(true);
+  });
+
+  it('stops counting once the selection is applied', () => {
+    const applyResponse: NayaxMachineStockApplyResponse = {
+      results: [{ eventId: 1, outcome: NayaxStockEventApplyOutcome.Applied, message: 'Applied', stockAdjustmentId: 90 }]
+    };
+    const syncRestock = jest.fn(() => of(preview([event({ id: 1 })])));
+    const { component } = createHarness(syncRestock, jest.fn(() => of(applyResponse)));
+    component.syncRestock();
+    component.toggleEventSelection(1, false);
+    expect(component.hasUnsavedSyncRestockWork).toBe(true);
+    component.toggleEventSelection(1, true);
+
+    component.applySelectedEvents();
+
+    expect(component.hasUnsavedSyncRestockWork).toBe(false);
+  });
+
+  it('counts a product-change row only once its draft is actually edited, never merely read', () => {
+    const changeEvent = replacementEvent({ id: 9 });
+    const { component } = createHarness(jest.fn(() => of(preview([changeEvent]))));
+    component.syncRestock();
+
+    // Reading the row's draft - exactly what rendering it does - creates one lazily, and must not
+    // by itself look like a decision in progress.
+    component.replacementDraft(changeEvent);
+    expect(component.hasUnsavedSyncRestockWork).toBe(false);
+
+    component.setReplacementIncomingQuantity(changeEvent, '5');
+    expect(component.hasUnsavedSyncRestockWork).toBe(true);
+  });
+
+  it('counts an apply request not yet answered', () => {
+    const pending = new Subject<NayaxMachineStockApplyResponse>();
+    const { component } = createHarness(
+      jest.fn(() => of(preview([event({ id: 1 })]))),
+      jest.fn(() => pending.asObservable())
+    );
+    component.syncRestock();
+
+    component.applySelectedEvents();
+
+    expect(component.hasUnsavedSyncRestockWork).toBe(true);
+  });
+
+  it('counts a bulk already-recorded resolution not yet answered', () => {
+    const pending = new Subject<NayaxMachineStockApplyResponse>();
+    const { component } = createHarness(
+      jest.fn(() => of(preview([event({ id: 1 })]))),
+      undefined,
+      undefined,
+      jest.fn(() => pending.asObservable())
+    );
+    component.syncRestock();
+
+    component.resolveSelectedAsAlreadyRecorded();
+
+    expect(component.hasUnsavedSyncRestockWork).toBe(true);
+  });
+
+  it('closing the dialog clears everything there was to lose', () => {
+    const { component } = createHarness(jest.fn(() => of(preview([event({ id: 1 })]))));
+    component.syncRestock();
+    component.toggleEventSelection(1, false);
+    expect(component.hasUnsavedSyncRestockWork).toBe(true);
+
+    component.closeModal();
+
+    expect(component.hasUnsavedSyncRestockWork).toBe(false);
+  });
+});

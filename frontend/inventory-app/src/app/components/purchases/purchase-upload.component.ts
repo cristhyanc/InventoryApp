@@ -1,9 +1,10 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router, RouterLink, ActivatedRoute } from '@angular/router';
 import { Subscription, of } from 'rxjs';
 import { switchMap, tap, map, catchError } from 'rxjs/operators';
 import { PurchaseService } from '../../services/purchase.service';
+import { PendingWorkGuarded } from '../pick-list/pick-list-leave.guard';
 import { SupplierService } from '../../services/supplier.service';
 import { SupplierOrderService } from '../../services/supplier-order.service';
 import {
@@ -69,6 +70,14 @@ export function isAttachmentStorageRefusal(message: unknown): boolean {
 
 /** What is shown when a save is refused and nothing more specific was returned. */
 const SAVE_REFUSED_MESSAGE = 'Failed to add purchase.';
+
+/** The one sentence a departure asks while there is unsaved work (issue #1392). */
+export const PURCHASE_UNSAVED_LEAVE_WARNING =
+  'You have unsaved changes to this purchase. Leave this page and discard them?';
+
+/** The departure question while a save has been sent and not answered yet (issue #1392). */
+export const PURCHASE_SAVE_IN_FLIGHT_LEAVE_WARNING =
+  'Your changes are still being saved. If you leave now you will not see whether they were saved. Leave anyway?';
 
 /**
  * The refusal to show for a failed save. The create endpoint answers its own refusals as a plain
@@ -138,7 +147,7 @@ interface DraftPurchaseItem {
   ],
   templateUrl: './purchase-upload.component.html'
 })
-export class PurchaseUploadComponent implements OnInit, OnDestroy {
+export class PurchaseUploadComponent implements OnInit, OnDestroy, PendingWorkGuarded {
   suppliers: Supplier[] = [];
   products: Product[] = [];
   items: DraftPurchaseItem[] = [];
@@ -224,6 +233,24 @@ export class PurchaseUploadComponent implements OnInit, OnDestroy {
 
   /** The in-flight duplicate lookup, cancelled whenever a newer one starts or the form is reset. */
   private duplicateLookup: Subscription | null = null;
+
+  /**
+   * Whether this departure is the page's own, already-decided one - a successful save or Cancel
+   * (issue #1392) - rather than some other in-app navigation. {@link leaveWarning} asks nothing
+   * while it is set, which is what lets the page's own navigate call leave without asking itself
+   * the question it exists to ask everyone else.
+   */
+  private leaving = false;
+
+  /**
+   * The form and its lines as they stood the moment this page last opened on a purchase nobody has
+   * touched yet - a fresh form, or one a supplier order prefilled (issue #1392). {@link
+   * hasUnsavedChanges} is a real comparison against it rather than "is anything typed", so a
+   * supplier order's own prefill is never mistaken for an operator's change. Set for real by
+   * {@link resetPurchaseForm} and, once a supplier order has prefilled it, by {@link ngOnInit}'s
+   * own subscription.
+   */
+  private storedSnapshot = '';
 
   /**
    * Product GST rules already read for this page (issue #1348), by product id. A product whose
@@ -315,6 +342,9 @@ export class PurchaseUploadComponent implements OnInit, OnDestroy {
           this.supplierOrderLoadFailed = true;
           this.supplierOrder = null;
         }
+        // The order's own prefill, not an operator's change (issue #1392): the baseline is taken
+        // only now, once it has finished, rather than by `resetPurchaseForm`'s own empty one above.
+        this.storedSnapshot = this.serialise();
       });
   }
 
@@ -363,6 +393,11 @@ export class PurchaseUploadComponent implements OnInit, OnDestroy {
     this.completionChoiceSettled = false;
     this.titleEdited = false;
     this.refreshSuggestedTitle();
+
+    // A freshly reset form (issue #1392): nothing typed yet is a departure nobody need be asked
+    // about, and this is a different purchase from whatever page the operator leaves open earlier.
+    this.leaving = false;
+    this.storedSnapshot = this.serialise();
   }
 
   /**
@@ -621,6 +656,9 @@ export class PurchaseUploadComponent implements OnInit, OnDestroy {
 
   /** Back to where this purchase was started from, saving nothing. */
   cancel(): void {
+    // An explicit Cancel is the departure it looks like (issue #1392): it asks nothing more, even
+    // though it discards whatever was typed.
+    this.leaving = true;
     this.router.navigate([this.supplierOrderId ? '/purchases/orders' : '/purchases']);
   }
 
@@ -731,6 +769,8 @@ export class PurchaseUploadComponent implements OnInit, OnDestroy {
           // The purchase is saved, so the key is spent: the next save this form makes - after a
           // reset, or on a page it navigates back to - is a different purchase and gets its own.
           this.idempotencyKey = generateIdempotencyKey();
+          // A successful save is a departure nobody need confirm (issue #1392).
+          this.leaving = true;
 
           // Only now, after the server stored it, is a completion reported as having happened.
           if (this.completionDecision) {
@@ -922,6 +962,44 @@ export class PurchaseUploadComponent implements OnInit, OnDestroy {
       return now.toISOString();
     }
     return selected.toISOString();
+  }
+
+  /**
+   * Whether leaving now would lose something (issue #1392): a changed field or line, or a chosen
+   * or scanned receipt - which this page never uploads until Save, so it exists nowhere else yet.
+   */
+  get hasUnsavedChanges(): boolean {
+    return this.selectedFile !== null || this.serialise() !== this.storedSnapshot;
+  }
+
+  /** The departure warning that applies right now, or `null` when leaving loses nothing. */
+  leaveWarning(): string | null {
+    if (this.leaving) {
+      return null;
+    }
+    if (this.saving) {
+      return PURCHASE_SAVE_IN_FLIGHT_LEAVE_WARNING;
+    }
+    return this.hasUnsavedChanges ? PURCHASE_UNSAVED_LEAVE_WARNING : null;
+  }
+
+  /** The route's `canDeactivate` answer: leave freely, or only once the operator confirms. */
+  confirmLeave(): boolean {
+    const warning = this.leaveWarning();
+    return warning === null || window.confirm(warning);
+  }
+
+  /** Asks the browser to confirm a reload or a closed tab while there is work to lose. */
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (this.leaveWarning() !== null) {
+      event.preventDefault();
+    }
+  }
+
+  /** The form and its lines, compared against {@link storedSnapshot} to decide {@link hasUnsavedChanges}. */
+  private serialise(): string {
+    return JSON.stringify({ form: this.form, items: this.items });
   }
 
   private static localDate(value: Date): string {

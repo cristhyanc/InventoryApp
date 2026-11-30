@@ -2,10 +2,11 @@ import { BrowserContext, Page, Response } from '@playwright/test';
 import { actors, expect, test } from '../fixtures/harness';
 
 /**
- * Business A (no Nayax) on Dashboard, Machines and one provider report (issue #1276, audit #1225
+ * Business B (no Nayax) on Dashboard, Machines and one provider report (issue #1276, audit #1225
  * finding FE-05/FE-12).
  *
- * Neither seeded E2E business stores Nayax credentials, so this is the state production itself
+ * Business B stores no Nayax credentials (Business A is the suite's connected business, with a
+ * synthetic connection), so this is the state production itself
  * gives a business that never connected a provider - not a stub, and not a harness artefact. Before
  * this issue the E2E host could not answer `GET /api/settings/nayax-connection/status` at all (it
  * registered no `INayaxConnectionCheckRunner`, so `NayaxConnectionController` could not be
@@ -208,7 +209,7 @@ async function readNotConfigured(statusResponse: Promise<Response>): Promise<voi
  * refused exactly as production refuses it, and still no request can reach Nayax.
  */
 test('Dashboard shows the core inventory figures with its provider panels locked', async ({ pageAs }) => {
-  const page = await pageAs(actors.businessAOwner);
+  const page = await pageAs(actors.businessBOwner);
   const observed = observeRequests(page);
   const statusRead = apiResponse(page, STATUS_PATH);
   const summaryRead = apiResponse(page, DASHBOARD_SUMMARY_PATH);
@@ -256,7 +257,7 @@ test('Dashboard shows the core inventory figures with its provider panels locked
 });
 
 test('Machines shows this business\'s own machines with no provider machine review panel', async ({ pageAs }) => {
-  const page = await pageAs(actors.businessAOwner);
+  const page = await pageAs(actors.businessBOwner);
   const observed = observeRequests(page);
   const statusRead = apiResponse(page, STATUS_PATH);
   const localMachinesRead = apiResponse(page, LOCAL_MACHINES_PATH);
@@ -292,7 +293,7 @@ test('Machines shows this business\'s own machines with no provider machine revi
 });
 
 test('The Daily report shows the connection-required state', async ({ pageAs }) => {
-  const page = await pageAs(actors.businessAOwner);
+  const page = await pageAs(actors.businessBOwner);
   const observed = observeRequests(page);
   const statusRead = apiResponse(page, STATUS_PATH);
 
@@ -311,7 +312,7 @@ test('The Daily report shows the connection-required state', async ({ pageAs }) 
 });
 
 test('an outbound Nayax attempt that never answers is still detected', async ({ pageAs }) => {
-  const page = await pageAs(actors.businessAOwner);
+  const page = await pageAs(actors.businessBOwner);
   const observed = observeRequests(page);
   const statusRead = apiResponse(page, STATUS_PATH);
 

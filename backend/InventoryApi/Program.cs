@@ -481,9 +481,15 @@ else
 // Nayax call needs, so an environment that uses Nayax must have a key provisioned. See
 // Inventory.Infrastructure.Nayax.NayaxTokenProtectionOptions and README.md § Configuration and
 // secrets.
+//
+// The dedicated end-to-end testing host is the one exception, and only when it was given no key:
+// it generates one random in-memory key per process, so its fixture can store the synthetic Nayax
+// connection the browser suite's connected business needs (see E2ETestNayaxTokenProtection).
 builder.Services.AddNayaxTokenProtection(
-    builder.Configuration.GetSection(NayaxTokenProtectionOptions.SectionName).Get<NayaxTokenProtectionOptions>()
-        ?? new NayaxTokenProtectionOptions());
+    E2ETestNayaxTokenProtection.Resolve(
+        builder.Configuration.GetSection(NayaxTokenProtectionOptions.SectionName).Get<NayaxTokenProtectionOptions>()
+            ?? new NayaxTokenProtectionOptions(),
+        builder.Environment));
 
 // Receipt scanning (issue #1163, child of #975). Registered for every environment: with no
 // ReceiptScanning:ApiKey the feature is simply off - POST /api/purchases/scan answers 503 and

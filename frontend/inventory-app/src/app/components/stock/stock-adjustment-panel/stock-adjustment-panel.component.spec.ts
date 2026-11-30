@@ -1,9 +1,11 @@
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Subject, of } from 'rxjs';
 import { LocalMachine, Product, StockAdjustment, StockAdjustmentReason } from '../../../models/models';
 import { StockService } from '../../../services/stock.service';
 import { SupportSessionService } from '../../../support-session/support-session.service';
 import { StockAdjustmentPanelComponent } from './stock-adjustment-panel.component';
+import { StockAdjustmentFormComponent } from '../stock-adjustment-form/stock-adjustment-form.component';
 
 const dialogPrototype = Object.getPrototypeOf(document.createElement('dialog')) as HTMLDialogElement;
 
@@ -126,5 +128,25 @@ describe('StockAdjustmentPanelComponent (issue #1156)', () => {
     fixture.destroy();
 
     expect(close).toHaveBeenCalled();
+  });
+
+  describe('unsaved refill work (issue #1392)', () => {
+    function innerForm(fixture: Awaited<ReturnType<typeof render>>['fixture']): StockAdjustmentFormComponent {
+      return fixture.debugElement.query(By.directive(StockAdjustmentFormComponent)).componentInstance;
+    }
+
+    it('reports nothing to lose before a reason is chosen', async () => {
+      const { fixture } = await render();
+
+      expect(fixture.componentInstance.hasUnsavedRefillWork).toBe(false);
+    });
+
+    it('reports the form\'s own refill work once Machine refill is chosen', async () => {
+      const { fixture } = await render();
+
+      innerForm(fixture).form.reason = StockAdjustmentReason.MachineRefill;
+
+      expect(fixture.componentInstance.hasUnsavedRefillWork).toBe(true);
+    });
   });
 });

@@ -823,3 +823,53 @@ describe('PurchaseEditFormComponent field length limits (issue #1286)', () => {
     expect(host.querySelector('#editNotes')?.getAttribute('maxlength')).toBe('2000');
   });
 });
+
+describe('PurchaseEditFormComponent unsaved changes (issue #1392)', () => {
+  it('opens on a stored purchase with nothing dirty', () => {
+    const { component } = createForm(purchase());
+
+    expect(component.dirty).toBe(false);
+  });
+
+  it('is dirty once a field is edited', () => {
+    const { component } = createForm(purchase());
+
+    component.editForm.title = 'Weekly restock (renamed)';
+
+    expect(component.dirty).toBe(true);
+  });
+
+  it('is dirty once a line is edited', () => {
+    const { component } = createForm(purchase());
+
+    component.onLineQuantityChange(component.editItems[0], 5);
+
+    expect(component.dirty).toBe(true);
+  });
+
+  it('is dirty once a line is added or removed', () => {
+    const { component } = createForm(purchase());
+
+    component.addEditItem();
+
+    expect(component.dirty).toBe(true);
+  });
+
+  it('treats a value changed back to what is stored as unchanged', () => {
+    const { component } = createForm(purchase());
+
+    component.editForm.title = 'Something else';
+    component.editForm.title = 'Weekly restock';
+
+    expect(component.dirty).toBe(false);
+  });
+
+  it('opens a different purchase with nothing dirty, even after the previous one was edited', () => {
+    const { component } = createForm(purchase());
+    component.editForm.title = 'Weekly restock (renamed)';
+
+    component.purchase = purchase({ id: 8, title: 'Monthly restock' });
+
+    expect(component.dirty).toBe(false);
+  });
+});

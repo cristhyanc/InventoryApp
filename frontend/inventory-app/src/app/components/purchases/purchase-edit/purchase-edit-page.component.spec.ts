@@ -1,7 +1,14 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject, NEVER, Observable, Subject, of, throwError } from 'rxjs';
-import { PurchaseEditPageComponent } from './purchase-edit-page.component';
+import {
+  PURCHASE_EDIT_SAVE_IN_FLIGHT_LEAVE_WARNING,
+  PURCHASE_EDIT_UNSAVED_LEAVE_WARNING,
+  PurchaseEditPageComponent
+} from './purchase-edit-page.component';
+import { PurchaseEditFormComponent } from './purchase-edit-form.component';
+import { confirmPurchaseEditLeave } from './purchase-edit-leave.guard';
 import { PurchaseService, PurchaseUpdatePayload } from '../../../services/purchase.service';
 import { SupplierService } from '../../../services/supplier.service';
 import { ProductService } from '../../../services/product.service';
@@ -612,5 +619,153 @@ describe('PurchaseEditPageComponent write controls during a support session (iss
     component.onSave(PAYLOAD);
 
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Rendered rather than bare-constructed (unlike every harness above), because {@link
+ * PurchaseEditPageComponent.hasUnsavedChanges} reads the real `PurchaseEditFormComponent` through
+ * `@ViewChild`, which only Angular's own component tree populates.
+ */
+async function render(stubs: Stubs = {}) {
+  const get = stubs.get ?? jest.fn(() => of(purchase()));
+  const update = stubs.update ?? jest.fn(() => of(purchase()));
+  const getGstSummaryFor = jest.fn(() => stubs.gstSummary ?? null);
+  const purchaseService = { get, update, getGstSummaryFor } as unknown as PurchaseService;
+  const paramMap = new BehaviorSubject(convertToParamMap({ id: stubs.id ?? '42' }));
+
+  await TestBed.configureTestingModule({
+    imports: [PurchaseEditPageComponent],
+    providers: [
+      provideRouter([]),
+      { provide: ActivatedRoute, useValue: { paramMap: paramMap.asObservable() } },
+      { provide: PurchaseService, useValue: purchaseService },
+      { provide: SupplierService, useValue: { getAll: jest.fn(() => of([])) } },
+      {
+        provide: ProductService,
+        useValue: { getAll: jest.fn(() => of([product(10, 'Coke'), product(20, 'Chips')])) }
+      },
+      { provide: SupportSessionService, useValue: { active$: stubs.sessionActive ?? of(false) } }
+    ]
+  }).compileComponents();
+
+  const fixture = TestBed.createComponent(PurchaseEditPageComponent);
+  fixture.detectChanges();
+
+  return {
+    fixture,
+    component: fixture.componentInstance,
+    update,
+    router: TestBed.inject(Router)
+  };
+}
+
+/** The form child, so a spec can drive the page through the real form rather than around it. */
+function form(fixture: ComponentFixture<PurchaseEditPageComponent>): PurchaseEditFormComponent {
+  return fixture.debugElement.query(By.directive(PurchaseEditFormComponent)).componentInstance;
+}
+
+describe('PurchaseEditPageComponent unsaved changes (issue #1392)', () => {
+  let confirmSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    confirmSpy.mockRestore();
+    TestBed.resetTestingModule();
+  });
+
+  it('lets an untouched edit page go without asking', async () => {
+    const { component } = await render();
+
+    expect(component.hasUnsavedChanges).toBe(false);
+    expect(component.confirmLeave()).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('asks before leaving a changed edit page, and keeps every entered value when the operator declines', async () => {
+    const { fixture, component } = await render();
+
+    form(fixture).editForm.title = 'Weekly restock (renamed)';
+
+    expect(component.confirmLeave()).toBe(false);
+    expect(confirmSpy).toHaveBeenCalledWith(PURCHASE_EDIT_UNSAVED_LEAVE_WARNING);
+    expect(form(fixture).editForm.title).toBe('Weekly restock (renamed)');
+  });
+
+  it('counts a receipt chosen during the edit as unsaved work', async () => {
+    const { component } = await render();
+
+    component.pendingReceipt = new File(['content'], 'invoice.pdf', { type: 'application/pdf' });
+
+    expect(component.hasUnsavedChanges).toBe(true);
+  });
+
+  it('asks the browser to confirm a reload only while there is something to lose', async () => {
+    const { fixture, component } = await render();
+
+    const clean = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    component.onBeforeUnload(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    form(fixture).editForm.title = 'Renamed';
+    const dirty = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    component.onBeforeUnload(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+
+  it('asks while a save is in progress', async () => {
+    const pending = new Subject<Purchase>();
+    const { fixture, component } = await render({ update: jest.fn(() => pending.asObservable()) });
+    form(fixture).editForm.title = 'Weekly restock (renamed)';
+
+    component.onSave(PAYLOAD);
+
+    expect(component.leaveWarning()).toBe(PURCHASE_EDIT_SAVE_IN_FLIGHT_LEAVE_WARNING);
+    expect(component.confirmLeave()).toBe(false);
+    expect(confirmSpy).toHaveBeenCalledWith(PURCHASE_EDIT_SAVE_IN_FLIGHT_LEAVE_WARNING);
+  });
+
+  it('asks nothing on the way out after a successful save, and sends the same payload as before', async () => {
+    const { fixture, component, update } = await render();
+    form(fixture).editForm.title = 'Weekly restock (renamed)';
+
+    component.onSave(PAYLOAD);
+
+    expect(component.leaveWarning()).toBeNull();
+    expect(component.confirmLeave()).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(updatedWith(update)).toEqual([42, PAYLOAD]);
+  });
+
+  it('keeps asking after a failed save, because nothing was stored', async () => {
+    const update = jest.fn(() => throwError(() => new Error('refused')));
+    const { fixture, component } = await render({ update });
+    form(fixture).editForm.title = 'Weekly restock (renamed)';
+
+    component.onSave(PAYLOAD);
+
+    expect(component.leaveWarning()).toBe(PURCHASE_EDIT_UNSAVED_LEAVE_WARNING);
+  });
+
+  it('asks nothing on an explicit Cancel, even though it discards what was typed', async () => {
+    const { fixture, component, router } = await render();
+    const navigate = jest.spyOn(router, 'navigate');
+    form(fixture).editForm.title = 'Weekly restock (renamed)';
+
+    component.onCancel();
+
+    expect(navigate).toHaveBeenCalledWith(['/purchases']);
+    expect(component.confirmLeave()).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('is wired as the canDeactivate guard of the Edit purchase route', () => {
+    const guarded = { confirmLeave: jest.fn(() => false) };
+
+    expect(TestBed.runInInjectionContext(() => confirmPurchaseEditLeave(guarded, null!, null!, null!))).toBe(false);
+    expect(guarded.confirmLeave).toHaveBeenCalled();
   });
 });

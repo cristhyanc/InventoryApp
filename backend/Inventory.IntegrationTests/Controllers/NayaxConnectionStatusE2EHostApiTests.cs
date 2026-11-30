@@ -23,7 +23,7 @@ namespace InventoryApi.Tests.Controllers;
 /// <see cref="InventoryApi.Controllers.NayaxConnectionController"/> unable to resolve at all - its one
 /// constructor binds all four actions, and two of them need that port - so every action, including
 /// this read-only one, answered <c>500</c> with an <see cref="InvalidOperationException"/> naming the
-/// missing service. A seeded E2E business stores no Nayax credentials, so the answer this proves is
+/// missing service. Business B of the fixture stores no Nayax credentials, so the answer this proves is
 /// the same one production gives such a business: <c>NotConfigured</c>, with no machine checks
 /// pending, read with no outbound call at all.
 /// </summary>
@@ -39,7 +39,7 @@ public sealed class NayaxConnectionStatusE2EHostApiTests : IClassFixture<NayaxCo
     [Fact]
     public async Task A_business_with_no_stored_connection_reads_NotConfigured_with_no_machine_checks_pending()
     {
-        var client = _factory.As(E2ETestActors.BusinessAOwner.Key);
+        var client = _factory.As(E2ETestActors.BusinessBOwner.Key);
 
         var response = await client.GetAsync(StatusUri);
 
@@ -59,7 +59,7 @@ public sealed class NayaxConnectionStatusE2EHostApiTests : IClassFixture<NayaxCo
     [Fact]
     public async Task The_Dashboard_summary_withholds_the_live_fleet_section_as_not_connected()
     {
-        var client = _factory.As(E2ETestActors.BusinessAOwner.Key);
+        var client = _factory.As(E2ETestActors.BusinessBOwner.Key);
 
         var response = await client.GetAsync(DashboardSummaryUri);
 
@@ -68,6 +68,36 @@ public sealed class NayaxConnectionStatusE2EHostApiTests : IClassFixture<NayaxCo
         var needsRefill = body.RootElement.GetProperty("needsRefill");
         Assert.False(needsRefill.GetProperty("available").GetBoolean());
         Assert.Equal("NayaxNotConnected", needsRefill.GetProperty("reason").GetString());
+    }
+
+    /// <summary>
+    /// Business A is the suite's connected business: the fixture stores a synthetic <c>Ready</c>
+    /// connection for it, encrypted with this host's per-process key, so the status reads
+    /// <c>Ready</c> and the fleet double's credential gate lets the read through to an empty fleet.
+    /// The summary is therefore machine-aware - the live-fleet section is present - and still no
+    /// Nayax request can be made, because this host has no Nayax HTTP client.
+    /// </summary>
+    [Fact]
+    public async Task The_connected_business_reads_Ready_and_its_Dashboard_summary_is_machine_aware()
+    {
+        var client = _factory.As(E2ETestActors.BusinessAOwner.Key);
+
+        var status = await client.GetAsync(StatusUri);
+
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+        using (var body = JsonDocument.Parse(await status.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("Ready", body.RootElement.GetProperty("status").GetString());
+        }
+
+        var summary = await client.GetAsync(DashboardSummaryUri);
+
+        Assert.Equal(HttpStatusCode.OK, summary.StatusCode);
+        using var summaryBody = JsonDocument.Parse(await summary.Content.ReadAsStringAsync());
+        var needsRefill = summaryBody.RootElement.GetProperty("needsRefill");
+        Assert.False(
+            needsRefill.TryGetProperty("available", out var available) && available.ValueKind == JsonValueKind.False,
+            "the live-fleet section is present for the connected business");
     }
 
     /// <summary>

@@ -326,6 +326,17 @@ export class StockAdjustmentFormComponent implements OnChanges, OnDestroy {
     return this.form.reason !== null;
   }
 
+  /**
+   * Whether leaving now would lose a Machine refill in progress (issue #1392): the panel this
+   * form is shown in is a drawer, not a route of its own, so the hosting page asks this directly
+   * rather than through its own `canDeactivate` guard. Scoped to a refill, as the issue asks -
+   * every other reason here is out of scope for this protection, and {@link reset} drops the
+   * reason on a successful save, which is what stops counting one.
+   */
+  get hasUnsavedRefillWork(): boolean {
+    return this.machineApplicable;
+  }
+
   get restockCostHelp(): string {
     if (this.restockCostSuggestion?.source === 'LastPurchase' && this.restockCostSuggestion.unitCost !== null) {
       return `Last purchase cost: $${this.restockCostSuggestion.unitCost.toFixed(2)}`;
