@@ -12,7 +12,7 @@ export const MAX_FIELD_CHARS = 20000;
 /** The whole trace's ceiling, so a looping session cannot fill the runner's disk. */
 export const MAX_TRACE_BYTES = 50 * 1024 * 1024;
 
-const SECRET_NAMES = ['ANTHROPIC_API_KEY', 'APIFY_TOKEN', 'PRICE_COLLECTOR_API_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_TOKEN'];
+const SECRET_NAMES = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'APIFY_TOKEN', 'PRICE_COLLECTOR_API_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_TOKEN'];
 
 /** The secret values this process holds, longest first so a value inside another is masked whole. */
 export function secretsOf(env = {}) {

@@ -41,10 +41,16 @@ a repository variable; see [Daily schedule](#daily-schedule).
    | `PRICE_COLLECTOR_CLIENT_ID` | Collector application/client GUID, not the API's id |
    | `PRICE_COLLECTOR_API_SCOPE` | API application ID URI followed by `/.default`, e.g. `api://<API-application-id>/.default` |
 
-   Add environment **secrets** `ANTHROPIC_API_KEY` and `APIFY_TOKEN`. These are API credentials,
-   not a Claude subscription login. No Restockroo password, bearer token or client secret is stored.
-6. Set the Apify account monthly usage limit, keep overage disabled, and set the Claude Console
-   spend limit. The collector guards calls, items and pages; it does not enforce an Apify dollar cap.
+   Claude runs on the owner's Claude subscription (owner decision, 30 November 2026) through the
+   `CLAUDE_CODE_OAUTH_TOKEN` secret, the same secret the agent pipeline uses (created with
+   `claude setup-token`). A repository secret is enough; an environment secret of the same name
+   overrides it. Add the environment **secret** `APIFY_TOKEN`. Do not set `ANTHROPIC_API_KEY`: the
+   workflow never passes it, because the CLI would prefer a Console key to the subscription. No
+   Restockroo password, bearer token or client secret is stored.
+6. Set the Apify account monthly usage limit and keep overage disabled. Claude usage counts against
+   the subscription's session and weekly limits, shared with the agent pipeline and the owner's own
+   use; a session stopped by such a limit is reported as `claude_limit`, and the searches no batch
+   reached become `not_searched`. The collector guards calls, items and pages; it does not enforce an Apify dollar cap.
    Keep the existing repository runner-mode and isolation variables unchanged. In self-hosted mode,
    this job is refused unless a human has already verified reset/ephemeral runner isolation.
 7. Review and merge the feature PR into `develop`. The workflow runs only from reviewed **main** or
@@ -74,7 +80,8 @@ In GitHub → Actions → **Price collector** → Run workflow:
 5. Leave **stop_after_minutes** blank and approve the environment job.
 
 The sample allows at most **12 Apify calls**, at most **5 returned items** per call (Dromb still 1),
-and **1 internal page**. Claude runs with at most **40 turns**, a **US$1 Claude budget**, and a
+and **1 internal page**. Claude runs with at most **40 turns**, a **US$1 Claude budget** (the CLI's list-price estimate;
+on the subscription nothing is billed per run), and a
 **14-minute internal deadline**. The Claude step's 130-minute timeout is only a backstop; the job has
 160 minutes, and finalisation has its own 15-minute step. Supplier calls can cost money even if no matching product is found.
 Incomplete searches remain `truncated`; a successful actor run alone is not proof of completeness.
@@ -162,7 +169,8 @@ scheduled run is always a full run. It ignores **sample_size**, keeps the produc
 `apify-limits.json` (up to 600 actor calls, full page sizes and up to 3 pages per search, except Kmart and BIG W) and gives
 Claude every issued search, at most 576, in batches of about 24 (3 products of 8 searches). Each
 batch is a fresh Claude session with 120 turns and a US$1 budget, so no session's context grows with
-the whole catalogue and Claude can spend at most US$24 in one run. One product's searches always stay
+the whole catalogue and one run uses at most an estimated US$24 of Claude (the CLI's list-price
+estimate, drawn from the subscription's limits rather than billed). One product's searches always stay
 in the same batch, because its match file can be written only once. The whole Claude phase has 120
 minutes; the run stops at the
 first batch that does not complete, and every search no batch reached becomes `not_searched`.
@@ -287,10 +295,11 @@ public comment.
    | `PRICE_COLLECTOR_CLIENT_ID` | The production collector registration's client GUID |
    | `PRICE_COLLECTOR_API_SCOPE` | The production API application ID URI followed by `/.default` |
 
-   Environment **secrets** `ANTHROPIC_API_KEY` and `APIFY_TOKEN` (the same keys as testing, or
-   separate ones to see production spend on its own). Do not set `PRICE_COLLECTOR_TEST_API_URL` here.
-6. **Provider limits.** Check the Apify account monthly usage limit and the Claude Console spend
-   limit cover production runs as well as testing.
+   The `CLAUDE_CODE_OAUTH_TOKEN` subscription secret (repository or environment) and the environment
+   **secret** `APIFY_TOKEN` (the same key as testing, or a separate one to see production spend on its
+   own); no `ANTHROPIC_API_KEY`. Do not set `PRICE_COLLECTOR_TEST_API_URL` here.
+6. **Provider limits.** Check the Apify account monthly usage limit covers production runs as well
+   as testing, and that the subscription has room for the daily run beside the agent pipeline.
 7. **Products to search.** In production, turn on **Track supplier prices** for the products to
    collect, and make sure the supplier presets have their collection routes. A run issues work only
    for tracked products.
@@ -315,8 +324,8 @@ the backstop, not a claim that an `always()` step is guaranteed to run.
 
 Record the run link, search outcomes, counts, duration and actual Apify spend per supplier from the
 Apify Console. The Actions summary includes Claude's reported USD cost when available, never a
-guessed Apify cost. An interrupted CLI may not emit its final cost record; inspect Claude Console
-for that run's usage. Build the 71-product monthly estimate from representative actual supplier
+guessed Apify cost. On the subscription that Claude figure is the CLI's list-price estimate, not a
+charge. An interrupted CLI may not emit its final cost record. Build the 71-product monthly estimate from representative actual supplier
 searches and their cadence, not one generic multiplier. Evidence may name products, queries and
 prices (see [Run log](#run-log)), never credentials.
 

@@ -33,6 +33,9 @@ export const FULL_RUN = Object.freeze({
   batchSize: 24, maxBatches: 24, maxTurnsPerBatch: 120, maxBudgetUsdPerBatch: 1, deadlineMinutes: 120, batchMinutes: 14,
 });
 export const SAMPLE_RUN = Object.freeze({ maxTurns: 40, maxBudgetUsd: 1 });
+// A session stopped by a Claude limit: the run's own turn or budget cap, a Console spend limit, or
+// the owner's subscription session or weekly limit ("You've hit your session limit · resets 3:45pm").
+export const CLAUDE_LIMIT = /enforced_spend_limit_reached|specified API usage limits|error_max_budget_usd|error_max_turns|hit your (?:session|weekly|usage) limit|usage limit reached/i;
 
 /** The given searches of an issued run, with only the matching inputs those searches need. */
 export function selectWork(work, searches) {
@@ -107,7 +110,9 @@ export function collectorEnvironment(env, home) {
   // inherited PATH, so a writable directory on it cannot replace node or a system command.
   return {
     PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':'), HOME: home, TMPDIR: home, CLAUDE_CONFIG_DIR: join(home, '.claude'),
-    ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY, APIFY_TOKEN: env.APIFY_TOKEN,
+    // The owner's Claude subscription token only. A Console API key is never passed on, because the
+    // CLI would use it in preference to the subscription.
+    CLAUDE_CODE_OAUTH_TOKEN: env.CLAUDE_CODE_OAUTH_TOKEN, APIFY_TOKEN: env.APIFY_TOKEN,
     PRICE_COLLECTOR_STATE_DIR: env.PRICE_COLLECTOR_STATE_DIR,
     PRICE_COLLECTOR_OUT_DIR: env.PRICE_COLLECTOR_OUT_DIR,
     PRICE_COLLECTOR_GUARD_STATE: env.PRICE_COLLECTOR_GUARD_STATE,
@@ -414,7 +419,7 @@ export function launchClaude({ executable, sandbox, env, timeoutMs = 14 * 60 * 1
         costUsd: result.total_cost_usd ?? null, result: textOf(result.result), stderr: clip(errorText, 4000) }, env);
       const combined = text + errorText;
       let status = stopped ?? (code === 0 && result.type === 'result' && result.is_error === false ? 'completed' : 'failed');
-      if (!stopped && /enforced_spend_limit_reached|specified API usage limits|error_max_budget_usd|error_max_turns/.test(combined)) status = 'claude_limit';
+      if (!stopped && CLAUDE_LIMIT.test(combined)) status = 'claude_limit';
       if (!stopped && /monthly-usage-hard-limit-exceeded|platform-feature-disabled/.test(combined)) status = 'apify_limit';
       const costUsd = typeof result.total_cost_usd === 'number' && Number.isFinite(result.total_cost_usd) ? result.total_cost_usd : null;
       const turns = Number.isInteger(result.num_turns) && result.num_turns >= 0 ? result.num_turns : null;
@@ -599,7 +604,7 @@ async function main(env, mode) {
   const sandbox = join(stateDir, 'sandbox');
   if (mode === 'collect') {
     save(join(stateDir, 'collector-status.json'), { status: 'interrupted', costUsd: null });
-    if (!env.ANTHROPIC_API_KEY || !env.APIFY_TOKEN) throw new Error('Configure the Claude and Apify environment secrets.');
+    if (!env.CLAUDE_CODE_OAUTH_TOKEN || !env.APIFY_TOKEN) throw new Error('Configure the Claude subscription token and the Apify secret.');
     const childEnv = collectorEnvironment({ ...env, PRICE_COLLECTOR_OUT_DIR: join(sandbox, 'price-collector-out'),
       PRICE_COLLECTOR_GUARD_STATE: join(stateDir, 'guard-state.json') }, join(stateDir, 'home'));
     const issued = json(join(stateDir, ISSUED_WORK));
