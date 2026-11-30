@@ -589,6 +589,11 @@ in-app install UI is tracked separately (#1387).
 - **Desktop (Chrome or Edge)**: open the site, then use the install icon in the address bar (or the
   browser menu's **Install Restockroo…** / **Apps → Install this site as an app**).
 
+An app update (once #1388 adds one) never reloads over unsaved work on New/Edit Product, Add/Edit
+Expense, Pick List's Record refill, New/Edit purchase, Machine refill or Sync Restock review
+(issue #1392): each of those screens asks first, the same way it already does for an accidental
+reload or a closed tab.
+
 ## The dashboard and the menu
 
 Signed in, `/` is the **Dashboard** in the Restockroo design (issue #972). It changes how the page

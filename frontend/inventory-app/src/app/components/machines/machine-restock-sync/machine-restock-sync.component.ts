@@ -262,6 +262,15 @@ export class MachineRestockSyncComponent implements OnChanges, OnDestroy {
   resolvingManyEvents$ = new BehaviorSubject(false);
   selectedEventIds = new Set<number>();
 
+  /**
+   * {@link selectedEventIds} exactly as the preview itself pre-selected it (issue #1392): the
+   * ready-to-apply events, auto-checked before an operator has reviewed any of them. Compared
+   * against the current selection to tell a real decision from the preview's own defaults -
+   * because the preview pre-selects on every open and every refresh, a selection that is merely
+   * untouched must never look like unsaved work.
+   */
+  private defaultSelectedEventIds = new Set<number>();
+
   /** Which product-change row's Apply is in flight (issue #1327); at most one at a time. */
   applyingReplacementEventId$ = new BehaviorSubject<number | null>(null);
 
@@ -428,6 +437,73 @@ export class MachineRestockSyncComponent implements OnChanges, OnDestroy {
     return this.selectedEventIds.has(eventId);
   }
 
+  /**
+   * Whether leaving now would lose a Sync Restock decision in progress (issue #1392): a selection
+   * an operator actually changed from the preview's own defaults, a product-change row being
+   * drafted, or an apply/resolve request not yet answered. The dialog being open with its unedited
+   * default selection is not a decision - it is what every preview opens with - so leaving then
+   * asks nothing.
+   */
+  get hasUnsavedSyncRestockWork(): boolean {
+    if (!this.modalOpen$.value) {
+      return false;
+    }
+    return (
+      this.selectionChanged() ||
+      this.hasReplacementDraftChanges() ||
+      this.applying$.value ||
+      this.resolvingManyEvents$.value ||
+      this.resolvingEventId$.value !== null ||
+      this.applyingReplacementEventId$.value !== null
+    );
+  }
+
+  /** Whether the current selection differs from the preview's own ready-to-apply defaults. */
+  private selectionChanged(): boolean {
+    if (this.selectedEventIds.size !== this.defaultSelectedEventIds.size) {
+      return true;
+    }
+    for (const id of this.selectedEventIds) {
+      if (!this.defaultSelectedEventIds.has(id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether any product-change row's draft differs from its own prefilled suggestion, or is open
+   * on its confirmation. A draft exists for every such row **merely shown** - {@link
+   * replacementDraft} creates one lazily so the row has something to render - so its existing is
+   * never itself a change; only a value an operator actually typed or picked is.
+   */
+  private hasReplacementDraftChanges(): boolean {
+    const preview = this.syncPreview$.value;
+    if (!preview) {
+      return false;
+    }
+    for (const event of preview.events) {
+      const draft = this.replacementDrafts.get(event.id);
+      if (!draft) {
+        continue;
+      }
+      if (draft.confirming) {
+        return true;
+      }
+      const initial = this.initialReplacementDraft(event);
+      if (
+        draft.incomingProductId !== initial.incomingProductId ||
+        draft.incomingQuantityText !== initial.incomingQuantityText ||
+        draft.outgoingProductId !== initial.outgoingProductId ||
+        draft.outgoingDisposition !== initial.outgoingDisposition ||
+        draft.outgoingQuantityText !== initial.outgoingQuantityText
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   toggleEventSelection(eventId: number, checked: boolean): void {
     if (checked) {
       this.selectedEventIds.add(eventId);
@@ -483,6 +559,7 @@ export class MachineRestockSyncComponent implements OnChanges, OnDestroy {
     this.resolvingEventId$.next(null);
     this.applyingReplacementEventId$.next(null);
     this.selectedEventIds.clear();
+    this.defaultSelectedEventIds.clear();
     this.replacementDrafts.clear();
   }
 
@@ -573,9 +650,9 @@ export class MachineRestockSyncComponent implements OnChanges, OnDestroy {
         }
         this.syncing$.next(false);
         this.syncPreview$.next(preview);
-        this.selectedEventIds = new Set(
-          preview.events.filter((e) => this.isReadyToApply(e)).map((e) => e.id)
-        );
+        const readyToApply = new Set(preview.events.filter((e) => this.isReadyToApply(e)).map((e) => e.id));
+        this.selectedEventIds = new Set(readyToApply);
+        this.defaultSelectedEventIds = readyToApply;
         if (preview.message) {
           this.toastService.success(preview.message);
         } else {

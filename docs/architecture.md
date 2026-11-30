@@ -5229,6 +5229,28 @@ there rather than only being caught by a manual phone install. Whether a missing
 deployed Static Web App, and real-device install on iPhone Safari and Android Chrome, are the
 manual checks in issue #1389.
 
+**Unsaved work is protected on New/Edit Product, Add/Edit Expense, Pick List's Record refill, and
+since issue #1392, New/Edit purchase, Machine refill and Sync Restock review** — which is what
+will let the PWA update banner (#1388) reload the app without losing anything the operator has not
+saved. Issue #1392 extended the existing New/Edit Product (#1111), Add/Edit Expense (#1167) and
+Pick List (#996) pattern to New purchase (`purchases/new`, `PurchaseUploadComponent`), Edit
+purchase (`purchases/:id/edit`, `PurchaseEditPageComponent`/`PurchaseEditFormComponent`), Machine
+refill (`StockAdjustmentFormComponent`, only while its reason is Machine refill; shown inside the
+Stock History page's Adjust stock panel) and Sync Restock review (`MachineRestockSyncComponent`,
+on Machine Details). Every one of these screens follows the same `PendingWorkGuarded` pattern: a
+`confirmLeave()` method the route's `canDeactivate` guard asks before an in-app navigation, and a
+`window:beforeunload` handler that marks the event only while there is something to lose — a
+changed field, a chosen or scanned file, an unselected product-change row's own edited draft, an
+unresolved review decision, or a save still in flight. A screen that is a panel inside another page
+rather than a route of its own (Machine refill, Sync Restock) has no guard of its own: the hosting
+page (`StockHistoryPageComponent`, `MachineDetailComponent`) implements `PendingWorkGuarded` itself
+and asks the panel directly, through a `@ViewChild` reference, exactly as `PickListComponent`
+already asked its own Record refill panel. Confirming a save or an explicit Cancel bypasses the
+question — the departure is already decided — but any other in-app navigation still asks. The
+update banner itself, the service worker it needs, and reloading automatically remain **#1388**,
+not yet implemented: this task only makes sure that whenever #1388 does reload the page, it is
+never reloading over work one of these screens has not saved.
+
 ### Application shell and navigation (issue #391)
 
 The shell is a left sidebar plus a slim header, and it is the only navigation system in the

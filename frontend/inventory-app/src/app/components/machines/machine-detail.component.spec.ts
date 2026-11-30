@@ -1,10 +1,22 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { convertToParamMap, ActivatedRoute, ParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject, Observable, of } from 'rxjs';
-import { MachineDetailComponent } from './machine-detail.component';
-import { Machine, MachineLatestSales, Product } from '../../models/models';
+import { MACHINE_DETAIL_UNSAVED_LEAVE_WARNING, MachineDetailComponent } from './machine-detail.component';
+import { confirmMachineDetailLeave } from './machine-detail-leave.guard';
+import { MachineRestockSyncComponent } from './machine-restock-sync/machine-restock-sync.component';
+import {
+  Machine,
+  MachineLatestSales,
+  NayaxDuplicateResolution,
+  NayaxMachineAlertEventCodes,
+  NayaxMachineStockSyncPreview,
+  NayaxStockEventMatchStatus,
+  NayaxStockEventPreview,
+  Product
+} from '../../models/models';
 import { ConfigService } from '../../services/config.service';
 import { MachineService } from '../../services/machine.service';
 import { ProductService } from '../../services/product.service';
@@ -923,5 +935,131 @@ describe('MachineDetailComponent Open Sync Restock from the Dashboard (issue #10
 
     expect(dialog(rendered)).toBeNull();
     expect((document.activeElement as HTMLElement | null)?.textContent?.trim()).toBe('Sync Restock');
+  });
+});
+
+describe('MachineDetailComponent unsaved Sync Restock decisions (issue #1392)', () => {
+  function readyEvent(id: number): NayaxStockEventPreview {
+    return {
+      id,
+      nayaxEventLogId: 1000 + id,
+      machineId: 7,
+      eventDateTimeGmt: '2026-09-27T10:00:00Z',
+      eventDateTimeVmc: '2026-09-27T20:00:00',
+      rawEventData: 'Adjusted Stock',
+      parsedMdb: 13,
+      parsedProductName: 'Beef Jerky',
+      parsedQuantity: 2,
+      matchedProductId: 55,
+      matchedProductName: 'Beef Jerky',
+      matchStatus: NayaxStockEventMatchStatus.Matched,
+      needsReviewReason: null,
+      processingStatus: 0,
+      availableStorageQuantity: 10,
+      isInsufficientStock: false,
+      unaccountedDifference: null,
+      isDiscrepancy: false,
+      isPossibleDuplicate: false,
+      possibleDuplicateNotes: null,
+      duplicateResolution: NayaxDuplicateResolution.None,
+      possibleDuplicateQuantity: null,
+      possibleDuplicateEffectiveAt: null,
+      otherPossibleDuplicateCount: 0,
+      eventCode: NayaxMachineAlertEventCodes.StockAdjustForMachine,
+      productReplacement: null,
+      isPossibleReplacementDoubleCount: false,
+      replacementDoubleCountNotes: null
+    } as unknown as NayaxStockEventPreview;
+  }
+
+  function syncPreview(events: NayaxStockEventPreview[]): NayaxMachineStockSyncPreview {
+    return { machineId: 7, newEventCount: events.length, events, productImpacts: [], hiddenReconciledCount: 0, message: null };
+  }
+
+  async function render() {
+    await TestBed.configureTestingModule({
+      imports: [MachineDetailComponent],
+      providers: [
+        provideRouter([]),
+        { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ id: '7' })), queryParamMap: of(convertToParamMap({})) } },
+        {
+          provide: MachineService,
+          useValue: {
+            get: () => of({ machineID: 900, localMachineId: 7 } as Machine),
+            getProducts: () => of([]),
+            getLatestSales: () => of(emptyLatestSales()),
+            syncRestock: jest.fn(() => of(syncPreview([readyEvent(1)])))
+          }
+        },
+        { provide: BreadcrumbService, useValue: breadcrumbServiceStub() },
+        { provide: NayaxConnectionService, useValue: { status: () => of({ status: 'Ready', machineChecksPending: false }) } },
+        { provide: AccessService, useValue: { allows: () => of(true) } },
+        { provide: SupportSessionService, useValue: supportSessionStub() },
+        { provide: ProductService, useValue: productServiceStub() }
+      ]
+    }).compileComponents();
+
+    // The From date default and every preview request need the business timezone (issue #499);
+    // this spec's one business is the Sydney one every other machine-detail test runs as.
+    TestBed.inject(BusinessTimeZoneService).publish('Australia/Sydney');
+
+    const fixture = TestBed.createComponent(MachineDetailComponent);
+    fixture.detectChanges(false);
+    return { fixture, component: fixture.componentInstance };
+  }
+
+  function restockSync(fixture: ComponentFixture<MachineDetailComponent>): MachineRestockSyncComponent {
+    return fixture.debugElement.query(By.directive(MachineRestockSyncComponent)).componentInstance;
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('lets leaving the page go without asking while Sync Restock is closed', async () => {
+    const { component } = await render();
+
+    expect(component.hasUnsavedChanges).toBe(false);
+    expect(component.confirmLeave()).toBe(true);
+  });
+
+  it('lets leaving go right after opening, with the preview\'s own default selection untouched', async () => {
+    const { fixture, component } = await render();
+
+    restockSync(fixture).syncRestock();
+
+    expect(component.hasUnsavedChanges).toBe(false);
+  });
+
+  it('asks before leaving while a Sync Restock decision is in progress', async () => {
+    const { fixture, component } = await render();
+    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    const sync = restockSync(fixture);
+    sync.syncRestock();
+    sync.toggleEventSelection(1, false);
+
+    expect(component.confirmLeave()).toBe(false);
+    expect(confirmSpy).toHaveBeenCalledWith(MACHINE_DETAIL_UNSAVED_LEAVE_WARNING);
+    confirmSpy.mockRestore();
+  });
+
+  it('asks the browser to confirm a reload only while there is something to lose', async () => {
+    const { fixture, component } = await render();
+    const sync = restockSync(fixture);
+    sync.syncRestock();
+
+    const clean = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    component.onBeforeUnload(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    sync.toggleEventSelection(1, false);
+    const dirty = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    component.onBeforeUnload(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+
+  it('is wired as the canDeactivate guard of the Machine Details route', () => {
+    const guarded = { confirmLeave: jest.fn(() => false) };
+
+    expect(TestBed.runInInjectionContext(() => confirmMachineDetailLeave(guarded, null!, null!, null!))).toBe(false);
+    expect(guarded.confirmLeave).toHaveBeenCalled();
   });
 });

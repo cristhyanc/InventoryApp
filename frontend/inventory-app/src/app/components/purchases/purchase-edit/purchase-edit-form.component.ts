@@ -137,6 +137,14 @@ export class PurchaseEditFormComponent {
   /** The purchase the form opened on, kept for its stored purchase instant and its receipt. */
   private source: Purchase | null = null;
 
+  /** The fields and lines as the purchase was opened, so {@link dirty} is a real comparison (issue #1392). */
+  private storedSnapshot = '';
+
+  /** Whether leaving now would lose an edited field or line (issue #1392). */
+  get dirty(): boolean {
+    return this.serialise() !== this.storedSnapshot;
+  }
+
   /**
    * The receipt the saved purchase holds, or `null` when it has none. The four document values are
    * all present or all absent (issue #976), so the stored name alone answers it.
@@ -325,6 +333,12 @@ export class PurchaseEditFormComponent {
       gstClassification: item.gstClassification ?? GstClassification.Unknown,
       storedGstClassification: item.gstClassification ?? GstClassification.Unknown
     }));
+    this.storedSnapshot = this.serialise();
+  }
+
+  /** The edited fields and lines, compared against {@link storedSnapshot} to decide {@link dirty}. */
+  private serialise(): string {
+    return JSON.stringify({ form: this.editForm, items: this.editItems });
   }
 
   /**
