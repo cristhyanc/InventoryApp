@@ -1,4 +1,4 @@
-import { Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -18,6 +18,11 @@ import { ProviderAvailabilityService } from '../../provider/provider-availabilit
 import { IconComponent } from '../shared/icon.component';
 import { ListPaginationComponent } from '../shared/list-pagination/list-pagination.component';
 import { StockAdjustmentPanelComponent } from './stock-adjustment-panel/stock-adjustment-panel.component';
+import { PendingWorkGuarded } from '../pick-list/pick-list-leave.guard';
+
+/** The one sentence a departure asks while a Machine refill is in progress (issue #1392). */
+export const STOCK_HISTORY_UNSAVED_LEAVE_WARNING =
+  'You have unsaved changes to this refill. Leave this page and discard them?';
 
 /** A filter under More filters, shown as a removable chip while it is applied (issue #1156). */
 export interface AppliedStockHistoryFilter {
@@ -78,7 +83,7 @@ export interface AppliedStockHistoryFilter {
   ],
   templateUrl: './stock-history-page.component.html'
 })
-export class StockHistoryPageComponent implements OnInit, OnDestroy {
+export class StockHistoryPageComponent implements OnInit, OnDestroy, PendingWorkGuarded {
   products: Product[] = [];
 
   /**
@@ -153,6 +158,9 @@ export class StockHistoryPageComponent implements OnInit, OnDestroy {
   private readonly expanded = new Set<number>();
 
   @ViewChild('adjustButton') private readonly adjustButton?: ElementRef<HTMLButtonElement>;
+
+  /** The open Adjust stock panel, asked directly for its own unsaved Machine refill work (issue #1392). */
+  @ViewChild(StockAdjustmentPanelComponent) private readonly adjustmentPanel?: StockAdjustmentPanelComponent;
 
   /**
    * The history request in flight. Filters apply as soon as they change, so requests can overlap;
@@ -439,5 +447,29 @@ export class StockHistoryPageComponent implements OnInit, OnDestroy {
   /** Unit cost is unavailable on many movements; an unknown cost is shown as unknown, never as $0.00. */
   unitCostLabel(unitCost?: number | null): string {
     return unitCost === null || unitCost === undefined ? '—' : `$${unitCost.toFixed(2)}`;
+  }
+
+  /** Whether leaving now would lose a Machine refill in progress on the open Adjust stock panel. */
+  get hasUnsavedChanges(): boolean {
+    return !!this.adjustmentPanel?.hasUnsavedRefillWork;
+  }
+
+  /** The departure warning that applies right now, or `null` when leaving loses nothing. */
+  leaveWarning(): string | null {
+    return this.hasUnsavedChanges ? STOCK_HISTORY_UNSAVED_LEAVE_WARNING : null;
+  }
+
+  /** The route's `canDeactivate` answer: leave freely, or only once the operator confirms. */
+  confirmLeave(): boolean {
+    const warning = this.leaveWarning();
+    return warning === null || window.confirm(warning);
+  }
+
+  /** Asks the browser to confirm a reload or a closed tab while there is work to lose. */
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (this.leaveWarning() !== null) {
+      event.preventDefault();
+    }
   }
 }
