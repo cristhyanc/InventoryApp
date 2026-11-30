@@ -74,7 +74,7 @@ export function verifyCollectorWorkflow(text) {
   requireText('          persist-credentials: false', 'Checkout must not leave a GitHub credential.');
   // The owner's Claude subscription runs the collector (30 November 2026); a Console key would win over it.
   requireText('          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n', 'Claude must run on the owner\'s subscription token.');
-  if (/ANTHROPIC_API_KEY/.test(text.replace(/^\s*#.*$/gm, ''))) problems.push('Claude must run on the subscription, never a Console API key.');
+  if (text.split('\n').some(line => !line.trimStart().startsWith('#') && line.includes('ANTHROPIC_API_KEY'))) problems.push('Claude must run on the subscription, never a Console API key.');
   const jobs = workflowJobs(text, workflowPath);
   const collect = jobs.collect ?? '';
   const gate = jobs.gate ?? '';
