@@ -116,4 +116,18 @@ public class NayaxSalesHistoryImportJob : IBusinessOwned
 
     /// <summary>When the job reached a final state, or <c>null</c> while it has not.</summary>
     public DateTime? FinishedAtUtc { get; set; }
+
+    /// <summary>
+    /// Whether this job's completion may be credited as the business's first fully successful sales
+    /// file import (issue #1354): set in the same save that records the job Completed, by the release
+    /// that introduced the reminder and every one after it.
+    ///
+    /// <para>It is the durable line between import work this application processed while it records
+    /// the fact and jobs that finished before it did. The migration that adds it leaves every
+    /// existing row <c>false</c>, so a history imported before the upgrade is never credited
+    /// afterwards - not by a reminder read, not by a drain - which is the issue's "no backfill"
+    /// exclusion. No date, process start or inference is involved: only a completion this code
+    /// recorded carries it.</para>
+    /// </summary>
+    public bool CreditsFirstSalesImport { get; set; }
 }

@@ -2015,6 +2015,9 @@ namespace Inventory.Infrastructure.Migrations
                     b.Property<int>("Created")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("CreditsFirstSalesImport")
+                        .HasColumnType("INTEGER");
+
                     b.Property<byte[]>("File")
                         .HasColumnType("BLOB");
 

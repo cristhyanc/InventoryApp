@@ -11,12 +11,25 @@ namespace Inventory.Infrastructure.Migrations
     /// and when the reminder was dismissed and by whom. Additive only, with no data change and no
     /// backfill: every existing business reads both facts as not recorded, so it sees the reminder
     /// once and can dismiss it (decided on the issue, 17 November 2026).
+    ///
+    /// <para>It also adds <c>NayaxSalesHistoryImportJobs.CreditsFirstSalesImport</c>, <c>false</c> on
+    /// every existing job: a background history import that finished before this release is never
+    /// credited as the first import later. Only a completion recorded from now on sets it.</para>
     /// </summary>
     public partial class AddSalesHistoryReminderFacts : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            // Every job that exists before this migration finished before the first-import fact did,
+            // so it is never credited (no backfill); a completion recorded from now on sets it.
+            migrationBuilder.AddColumn<bool>(
+                name: "CreditsFirstSalesImport",
+                table: "NayaxSalesHistoryImportJobs",
+                type: "INTEGER",
+                nullable: false,
+                defaultValue: false);
+
             migrationBuilder.AddColumn<DateTime>(
                 name: "FirstSalesImportAtUtc",
                 table: "Businesses",
@@ -63,6 +76,7 @@ namespace Inventory.Infrastructure.Migrations
         {
             // EF's SQLite provider refuses DropColumn; SQLite 3.35+ drops a plain nullable column
             // itself, the same way the other additive migrations here are reversed.
+            migrationBuilder.Sql("ALTER TABLE \"NayaxSalesHistoryImportJobs\" DROP COLUMN \"CreditsFirstSalesImport\";");
             migrationBuilder.Sql("ALTER TABLE \"Businesses\" DROP COLUMN \"FirstSalesImportAtUtc\";");
             migrationBuilder.Sql("ALTER TABLE \"Businesses\" DROP COLUMN \"FirstSalesImportByDirectoryTenantId\";");
             migrationBuilder.Sql("ALTER TABLE \"Businesses\" DROP COLUMN \"FirstSalesImportByObjectId\";");

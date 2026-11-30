@@ -322,6 +322,61 @@ public sealed class SalesHistoryReminderTests
     }
 
     /// <summary>
+    /// A job whose completion was recorded before the first-import fact existed - simulated by the
+    /// marker the migration leaves on every older job - is never credited, by a drain or a read, and
+    /// neither wins attribution over nor blocks a newer job: the newer job's submitter is credited
+    /// once its own costs are drained.
+    /// </summary>
+    [Fact]
+    public async Task An_older_job_neither_is_credited_nor_blocks_a_new_one()
+    {
+        await using var fixture = await NayaxSalesHistoryImportFixture.CreateAsync();
+        var older = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(5));
+        await SetSubmitterAsync(fixture, older, Manager);
+
+        await using (var db = fixture.Context())
+            await fixture.Process(db).Handle(older, CancellationToken.None);
+        await MarkCompletedBeforeTheUpgradeAsync(fixture, older);
+
+        await using (var db = fixture.Context())
+            await DrainAsync(db, DrainedAt);
+        await using (var db = fixture.Context())
+            Assert.True((await Eligibility(db, clockAt: DrainedAt).Handle(CancellationToken.None)).Shown);
+        Assert.Equal(SalesHistoryReminderFacts.None, await FactsAsync(fixture));
+
+        var newer = await fixture.QueueJobAsync(NayaxSalesHistoryImportFixture.Csv(6));
+        await using (var db = fixture.Context())
+            await fixture.Process(db).Handle(newer, CancellationToken.None);
+        await using (var db = fixture.Context())
+            await DrainAsync(db, DrainedAt.AddHours(1));
+
+        var facts = await FactsAsync(fixture);
+        Assert.Equal(DrainedAt.AddHours(1), facts.FirstSalesImportAtUtc);
+        Assert.Equal(NayaxSalesHistoryImportFixture.Actor(), facts.FirstSalesImportBy);
+    }
+
+    /// <summary>
+    /// A settlement that cannot be written does not fail the reminder read: it answers from the
+    /// stored facts, and the fact stays for the next drain, job or read to settle.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_settlement_does_not_fail_the_reminder_read()
+    {
+        await using var fixture = await NayaxSalesHistoryImportFixture.CreateAsync();
+        await using var db = fixture.Context();
+
+        var state = await new GetSalesHistoryReminder(
+                new SettlementFailingStore(new EfSalesHistoryReminderStore(db)),
+                new FakeNayaxConnectionStore("operator-1", "token", NayaxConnectionStatus.Ready),
+                TestCurrentPlan.Unrestricted(),
+                new FakeClock(ImportedAt))
+            .Handle(CancellationToken.None);
+
+        Assert.True(state.Shown);
+        Assert.Null(state.FirstSalesImportAtUtc);
+    }
+
+    /// <summary>
     /// An accepted job is not a success, and neither is one requeued after a failed batch: nothing is
     /// recorded until the retry finishes it and its costs are drained, and then the submitter is
     /// credited once.
@@ -663,6 +718,19 @@ public sealed class SalesHistoryReminderTests
             firstImport ?? new FirstSalesImportRecorder(
                 new EfSalesHistoryReminderStore(db), FakeAuthenticatedActorAccessor.NotAuthenticated(), fixture.Clock));
 
+    /// <summary>
+    /// Puts job <paramref name="jobId"/> in the state the migration leaves every job that finished
+    /// before the first-import fact existed: Completed, but not marked as creditable.
+    /// </summary>
+    private static async Task MarkCompletedBeforeTheUpgradeAsync(NayaxSalesHistoryImportFixture fixture, int jobId)
+    {
+        await using var db = fixture.Unrestricted();
+        await db.NayaxSalesHistoryImportJobs
+            .IgnoreQueryFilters()
+            .Where(job => job.Id == jobId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(job => job.CreditsFirstSalesImport, false));
+    }
+
     /// <summary>Makes <paramref name="member"/> the stored submitter of job <paramref name="jobId"/>.</summary>
     private static async Task SetSubmitterAsync(
         NayaxSalesHistoryImportFixture fixture, int jobId, ActorIdentity member)
@@ -813,5 +881,23 @@ public sealed class SalesHistoryReminderTests
 
         public Task SettleCompletedHistoryImportAsync(CancellationToken cancellationToken) =>
             throw new InvalidOperationException("Fictional failure writing the first-import fact.");
+    }
+
+    /// <summary>The real store, except that its settlement fails as a refused write would.</summary>
+    private sealed class SettlementFailingStore(ISalesHistoryReminderStore inner) : ISalesHistoryReminderStore
+    {
+        public Task<SalesHistoryReminderFacts> GetAsync(CancellationToken cancellationToken) =>
+            inner.GetAsync(cancellationToken);
+
+        public Task<bool> RecordFirstSalesImportAsync(
+            ActorIdentity importedBy, DateTime importedAtUtc, CancellationToken cancellationToken) =>
+            inner.RecordFirstSalesImportAsync(importedBy, importedAtUtc, cancellationToken);
+
+        public Task<bool> SettleCompletedHistoryImportAsync(DateTime settledAtUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Fictional failure writing the first-import fact.");
+
+        public Task<bool> DismissAsync(
+            ActorIdentity dismissedBy, DateTime dismissedAtUtc, CancellationToken cancellationToken) =>
+            inner.DismissAsync(dismissedBy, dismissedAtUtc, cancellationToken);
     }
 }

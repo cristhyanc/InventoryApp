@@ -174,6 +174,11 @@ public sealed class EfNayaxSalesHistoryImportJobStore : INayaxSalesHistoryImport
         row.State = NayaxSalesHistoryImportJobState.Completed;
         row.FinishedAtUtc = finishedAtUtc;
 
+        // Saved with the Completed state itself, so a completion this release recorded is told
+        // apart, durably, from every job that finished before the first-import fact existed
+        // (issue #1354). Whether it is then credited is FirstSalesImportSettlement's decision.
+        row.CreditsFirstSalesImport = true;
+
         // The file is deleted the moment the job is final: nothing will read it again, and a
         // business document this application has no reason to keep is one it should not keep.
         row.File = null;

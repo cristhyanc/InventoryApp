@@ -104,7 +104,9 @@ public sealed class FirstSalesImportRecorder : IFirstSalesImportRecorder
 /// <para>Before reading, it settles a finished background history import whose cost work is done
 /// but which nothing has credited yet - a process stopped between the job's completion and its
 /// settlement, say. The settlement is the store's own set-once statement, so this changes only a
-/// fact that is already true, and a read-only support session writes nothing.</para>
+/// fact that is already true, and a read-only support session writes nothing. A settlement that
+/// fails does not fail the read: it answers from the stored facts, and the next drain, job or read
+/// settles it.</para>
 /// </summary>
 public sealed class GetSalesHistoryReminder
 {
@@ -124,7 +126,16 @@ public sealed class GetSalesHistoryReminder
 
     public async Task<SalesHistoryReminderState> Handle(CancellationToken cancellationToken)
     {
-        await _store.SettleCompletedHistoryImportAsync(_clock.UtcNow, cancellationToken);
+        try
+        {
+            await _store.SettleCompletedHistoryImportAsync(_clock.UtcNow, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Deliberately not rethrown: a settlement that could not be written changes no fact, its
+            // evidence stays on the Completed job, and the next drain, job or read settles it. The
+            // read answers from the facts as they stand.
+        }
 
         var facts = await _store.GetAsync(cancellationToken);
 

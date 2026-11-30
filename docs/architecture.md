@@ -15301,7 +15301,11 @@ columns on `Businesses` (migration `AddSalesHistoryReminderFacts`, no backfill):
   the SQS reader and the sale review) replays them later. So a job recorded Completed is not yet a
   fully successful import. It is credited by a **settlement** (`FirstSalesImportSettlement`, behind
   `ISalesHistoryReminderStore.SettleCompletedHistoryImportAsync`): the business's earliest Completed
-  job that created or updated at least one row is credited once **no pending rebuild of the business
+  job that created or updated at least one row **and whose completion this release recorded**
+  (`NayaxSalesHistoryImportJobs.CreditsFirstSalesImport`, set in the same save that records the job
+  Completed; the migration leaves it `false` on every existing job, so a history imported before the
+  upgrade is never credited later - no backfill - and never wins over, or blocks, a newer job) is
+  credited once **no pending rebuild of the business
   recorded at or before that job's finish instant remains**. A pending row is removed only in the
   transaction that saves its rebuilt costs, and a row recorded after the finish cannot hold the job's
   work, so that condition is exactly "every replay the job staged has been run and saved". It is

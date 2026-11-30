@@ -15,6 +15,12 @@ namespace Inventory.Infrastructure.Persistence;
 /// inventory-cost drain, the way <see cref="PendingInventoryCostRebuildRecorder"/> is shared by every
 /// writer that records a replay.
 ///
+/// <para><strong>Only completions recorded since the fact exists.</strong> A job counts only while
+/// <c>CreditsFirstSalesImport</c> is set, which <c>CompleteAsync</c> does in the save that records it
+/// Completed. Every job that finished before the upgrade keeps <c>false</c>, so it is never credited
+/// and never chosen over a newer job: there is no backfill of old imports (issue #1354's exclusion),
+/// while a new job's credit still recovers after an interruption.</para>
+///
 /// <para><strong>Why the drain calls it.</strong> The drain is what removes a job's pending rebuild
 /// rows, so the end of a drain is the moment a job's cost work becomes durably done - calling it
 /// there records the fact when it becomes true, rather than whenever somebody next opens the
@@ -55,6 +61,7 @@ internal static class FirstSalesImportSettlement
             .AsNoTracking()
             .Where(job => job.BusinessId == businessId
                 && job.State == NayaxSalesHistoryImportJobState.Completed
+                && job.CreditsFirstSalesImport
                 && job.FinishedAtUtc != null
                 && (job.Created > 0 || job.Updated > 0))
             .OrderBy(job => job.FinishedAtUtc)
