@@ -87,7 +87,7 @@ export class MachineDetailComponent implements OnInit, OnDestroy, PendingWorkGua
    */
   canViewFinancials = true;
 
-  @ViewChildren('tabButton') private tabButtons?: QueryList<ElementRef<HTMLButtonElement>>;
+  @ViewChildren('tabButton') private readonly tabButtons?: QueryList<ElementRef<HTMLButtonElement>>;
 
   /** The Sync Restock section, asked directly for its own unsaved decisions (issue #1392). */
   @ViewChild(MachineRestockSyncComponent) private readonly restockSync?: MachineRestockSyncComponent;
