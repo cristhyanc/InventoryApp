@@ -74,6 +74,11 @@
                   starts, because every page behind it is about to be rebuilt.
                 -->
                 <app-role-preview-menu (previewStarted)="userMenu.close()" />
+                <!--
+                  **Install Restockroo** (issue #1387, decision D3), the same action the landing page
+                  header offers, from the same shared install state; it hides itself once installed.
+                -->
+                <app-install-app-entry placement="menu" />
               </app-user-menu>
             </div>
           </div>
@@ -138,5 +143,10 @@
   </div>
 }
 
+<!--
+  The install help (issue #1387) is rendered once, outside both layouts, so the landing page and the
+  user menu open the same dialog and it outlives the menu panel that opened it.
+-->
+<app-install-help-dialog />
 <app-toast-container></app-toast-container>
 <app-loading-indicator></app-loading-indicator>

@@ -151,18 +151,30 @@ export class UserMenuComponent {
     this.signOutRequested.emit();
   }
 
+  /**
+   * A click outside the menu closes it - except one inside an open modal dialog, such as the install
+   * help the menu's **Install Restockroo** entry opens (issue #1387): the page behind a modal is
+   * inert, so that click was never on the page, and closing the panel would take away the entry that
+   * focus returns to when the dialog closes.
+   */
   @HostListener('document:click', ['$event'])
   onDocumentClick(event: MouseEvent): void {
-    if (this.isOpen && !this.elementRef.nativeElement.contains(event.target as Node)) {
+    const target = event.target as Node;
+    if (this.isOpen && !this.elementRef.nativeElement.contains(target) && !isInsideOpenDialog(target)) {
       this.isOpen = false;
     }
   }
 
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
-    if (this.isOpen) {
+  /** An Escape a modal dialog over the menu already handled is that dialog's, not the menu's (issue #1387). */
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event?: Event): void {
+    if (this.isOpen && !event?.defaultPrevented) {
       this.isOpen = false;
       this.trigger?.nativeElement.focus();
     }
   }
+}
+
+function isInsideOpenDialog(target: Node | null): boolean {
+  return target instanceof Element && target.closest('dialog[open]') !== null;
 }
