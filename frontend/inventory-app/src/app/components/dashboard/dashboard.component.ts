@@ -50,6 +50,7 @@ import { MachineRestockSyncReminderComponent } from './machine-restock-sync-remi
 import { NayaxSaleReviewAlertComponent } from './nayax-sale-review-alert/nayax-sale-review-alert.component';
 import { InventoryCostAttentionAlertComponent } from './inventory-cost-attention-alert/inventory-cost-attention-alert.component';
 import { UnimportedNayaxProductAlertComponent } from './unimported-nayax-product-alert/unimported-nayax-product-alert.component';
+import { SalesHistoryReminderAlertComponent } from './sales-history-reminder-alert/sales-history-reminder-alert.component';
 import { SiteMachinePerformanceComponent } from './site-machine-performance/site-machine-performance.component';
 import { NAYAX_UNAVAILABLE_IN_SUPPORT_VIEW_MESSAGE } from '../../support-session/support-session-messages';
 import { SupportSessionService } from '../../support-session/support-session.service';
@@ -136,6 +137,7 @@ export const CHEAPEST_SUPPLIER_HELP_LABEL = 'About Cheapest supplier';
     NayaxSaleReviewAlertComponent,
     InventoryCostAttentionAlertComponent,
     UnimportedNayaxProductAlertComponent,
+    SalesHistoryReminderAlertComponent,
     BusinessDateTimePipe,
     CheapestSuppliersComponent,
     CheapestSupplierCellComponent,
@@ -165,6 +167,14 @@ export class DashboardComponent implements OnInit, OnDestroy {
    */
   @ViewChild(UnimportedNayaxProductAlertComponent, { static: true })
   private readonly unimportedNayaxProductAlert?: UnimportedNayaxProductAlertComponent;
+
+  /**
+   * The sales history reminder (issue #1354), mounted and read the same way: it owns its capability,
+   * menu-visibility and support-session gates and the server's eligibility, so this page only asks
+   * whether it is on screen, to count it once in Needs attention.
+   */
+  @ViewChild(SalesHistoryReminderAlertComponent, { static: true })
+  private readonly salesHistoryReminderAlert?: SalesHistoryReminderAlertComponent;
 
   /**
    * Said beside the inventory card's unit count (issue #972): the card's value is every unit the
@@ -998,7 +1008,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
       + (this.isRestockSyncReminderShown ? 1 : 0)
       + (this.nayaxSaleReviewAlert?.isShown ? 1 : 0)
       + (this.inventoryCostAttentionAlert?.isShown ? 1 : 0)
-      + (this.unimportedNayaxProductAlert?.isShown ? 1 : 0);
+      + (this.unimportedNayaxProductAlert?.isShown ? 1 : 0)
+      + (this.salesHistoryReminderAlert?.isShown ? 1 : 0);
   }
 
   get attentionCountLabel(): string {

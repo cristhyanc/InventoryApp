@@ -1,6 +1,5 @@
 using Inventory.Domain.Tenancy;
 using Inventory.Infrastructure.Data;
-using Inventory.Infrastructure.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -51,15 +50,7 @@ public class AddBusinessNayaxSqsSendersMigrationTests
             Assert.DoesNotContain(SenderTable, tables);
             Assert.DoesNotContain(AuditTable, tables);
 
-            before.Businesses.Add(new Business
-            {
-                Id = 1,
-                Name = "Vending Co",
-                TimeZoneId = "Australia/Sydney",
-                Status = BusinessStatus.Active,
-                CreatedAtUtc = Created,
-            });
-            await before.SaveChangesAsync();
+            await MigrationBusinessSeed.InsertAsync(connection, 1, "Vending Co", BusinessStatus.Active, Created);
         }
 
         await using (var after = TestAppDbContext.Unrestricted(options))
@@ -77,7 +68,10 @@ public class AddBusinessNayaxSqsSendersMigrationTests
             Assert.Equal(0, await MigrationSchemaProbe.RowCountAsync(connection, AuditTable));
 
             // And the business is exactly as it was.
-            var business = await after.Businesses.AsNoTracking().SingleAsync();
+            var business = await after.Businesses
+                .AsNoTracking()
+                .Select(row => new { row.Name, row.Status, row.CreatedAtUtc })
+                .SingleAsync();
             Assert.Equal("Vending Co", business.Name);
             Assert.Equal(BusinessStatus.Active, business.Status);
             Assert.Equal(Created, business.CreatedAtUtc);

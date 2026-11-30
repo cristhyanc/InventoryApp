@@ -67,7 +67,8 @@ public class ImportNayaxSalesCoverageTests
             new EfNayaxSalesImportTransactions(db),
             TestCostingUseCases.CostSale(db),
             Mock.Of<Inventory.Application.Costing.IRebuildProductCost>(),
-            InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself());
+            InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself(),
+            new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
 
     private static NayaxSalesFileInput Csv(string content) =>
         new("sales.csv", () => new MemoryStream(Encoding.UTF8.GetBytes(content)));

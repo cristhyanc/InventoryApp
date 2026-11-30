@@ -380,7 +380,8 @@ public class ImportNayaxSalesTests
                     new EfNayaxSalesImportTransactions(db),
                     TestCostingUseCases.CostSale(db),
                     Mock.Of<IRebuildProductCost>(),
-                    IdentityLinks())
+                    IdentityLinks(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder())
                 .Handle(new NayaxSalesFileInput(fileName, () => new MemoryStream())));
 
         Assert.Equal("Only .xlsx, .xls, or .csv files are supported.", exception.Message);
@@ -404,7 +405,8 @@ public class ImportNayaxSalesTests
                 new EfNayaxSalesImportTransactions(db),
                 TestCostingUseCases.CostSale(db),
                 Mock.Of<IRebuildProductCost>(),
-                IdentityLinks())
+                IdentityLinks(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder())
             .Handle(new NayaxSalesFileInput(fileName, () => new MemoryStream()));
 
         Assert.Equal(new NayaxSalesImportResult(0, 0, 0), result);
@@ -425,7 +427,8 @@ public class ImportNayaxSalesTests
 
         var result = await new ImportNayaxSales(
                 reader.Object, store.Object, new FakeNayaxSalesImportTransactions(),
-                Mock.Of<ICostSale>(), Mock.Of<IRebuildProductCost>(), IdentityLinks())
+                Mock.Of<ICostSale>(), Mock.Of<IRebuildProductCost>(), IdentityLinks(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder())
             .Handle(Csv("TransactionID,MachineID,MachineAuthorizationTime"));
 
         Assert.Equal(new NayaxSalesImportResult(0, 0, 0), result);
@@ -454,7 +457,8 @@ public class ImportNayaxSalesTests
 
         var result = await new ImportNayaxSales(
                 reader.Object, store.Object, new FakeNayaxSalesImportTransactions(),
-                Mock.Of<ICostSale>(), Mock.Of<IRebuildProductCost>(), IdentityLinks())
+                Mock.Of<ICostSale>(), Mock.Of<IRebuildProductCost>(), IdentityLinks(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder())
             .Handle(Csv("ignored"));
 
         Assert.Equal(new NayaxSalesImportResult(0, 0, 1), result);
@@ -490,7 +494,8 @@ public class ImportNayaxSalesTests
             new EfNayaxSalesImportTransactions(db),
             TestCostingUseCases.CostSale(db, costRebuild),
             costRebuild,
-            IdentityLinks());
+            IdentityLinks(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
     }
 
     private static NayaxSalesFileInput Csv(string content) =>

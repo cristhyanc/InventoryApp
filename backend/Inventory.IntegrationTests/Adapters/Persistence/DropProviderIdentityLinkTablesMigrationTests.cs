@@ -369,25 +369,9 @@ public class DropProviderIdentityLinkTablesMigrationTests
 
         await MigrateAsync(options, target);
 
-        await using (var setup = TestAppDbContext.Unrestricted(options))
-        {
-            setup.Businesses.AddRange(
-                new Business
-                {
-                    Id = BusinessA,
-                    Name = "Vending A",
-                    Status = BusinessStatus.Active,
-                    CreatedAtUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                },
-                new Business
-                {
-                    Id = BusinessB,
-                    Name = "Vending B",
-                    Status = BusinessStatus.Active,
-                    CreatedAtUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                });
-            await setup.SaveChangesAsync();
-        }
+        var created = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        await MigrationBusinessSeed.InsertAsync(connection, BusinessA, "Vending A", BusinessStatus.Active, created);
+        await MigrationBusinessSeed.InsertAsync(connection, BusinessB, "Vending B", BusinessStatus.Active, created);
 
         await SaveAsAsync(options, BusinessA, db =>
         {

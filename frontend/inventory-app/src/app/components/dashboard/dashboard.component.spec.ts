@@ -17,6 +17,7 @@ import { MachineService } from '../../services/machine.service';
 import { NayaxSaleReviewService } from '../../services/nayax-sale-review.service';
 import { InventoryCostAttentionService } from '../../services/inventory-cost-attention.service';
 import { CatalogueReviewAttentionService } from '../../services/catalogue-review-attention.service';
+import { SalesHistoryReminderService } from '../../services/sales-history-reminder.service';
 import { ProviderAvailabilityService } from '../../provider/provider-availability.service';
 import { SiteService } from '../../services/site.service';
 import { NayaxSalesSyncResult, NayaxSalesSyncService } from '../../services/nayax-sales-sync.service';
@@ -481,6 +482,7 @@ async function renderDashboard(
       // Issue #1352's alert owns its own capability, provider and support-session gates; it is
       // stubbed here with nothing waiting, so this page's own tests are unaffected by it.
       { provide: CatalogueReviewAttentionService, useValue: { read: () => of({ unimportedProductCount: 0, examples: [] }) } },
+      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: false, firstSalesImportAtUtc: null, dismissedAtUtc: null }), dismiss: () => of(undefined) } },
       { provide: ProviderAvailabilityService, useValue: { featureOffered: () => of(true) } },
       { provide: SiteService, useValue: { getAll: () => of(overrides.sites ?? []) } },
       { provide: NayaxSalesSyncService, useValue: { syncLatest: () => of(SYNC_RAN) } },
@@ -492,7 +494,7 @@ async function renderDashboard(
       // its own component with its own tests, and not what this page's own tests are about.
       // Issue #699's own `Dashboard.ViewFinancials` check reads this same stub, so it defaults
       // `false` here too - tests about the Sites/Machines financial columns override it.
-      { provide: AccessService, useValue: { allows: () => of(overrides.canViewFinancials ?? false) } },
+      { provide: AccessService, useValue: { access$: of({ status: 'unread' }), allows: () => of(overrides.canViewFinancials ?? false) } },
       { provide: BusinessSettingsService, useValue: { get: () => of(null) } }
     ]
   }).compileComponents();

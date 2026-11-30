@@ -16,6 +16,7 @@ import { MachineService } from '../../services/machine.service';
 import { NayaxSaleReviewService } from '../../services/nayax-sale-review.service';
 import { InventoryCostAttentionService } from '../../services/inventory-cost-attention.service';
 import { CatalogueReviewAttentionService } from '../../services/catalogue-review-attention.service';
+import { SalesHistoryReminderService } from '../../services/sales-history-reminder.service';
 import { ProviderAvailabilityService } from '../../provider/provider-availability.service';
 import { SiteService } from '../../services/site.service';
 import { NayaxSalesSyncResult, NayaxSalesSyncService } from '../../services/nayax-sales-sync.service';
@@ -239,6 +240,7 @@ async function renderDashboard(doubles: Doubles = {}): Promise<HTMLElement> {
       { provide: InventoryCostAttentionService, useValue: { list: () => of([]) } },
       // Issue #1352's alert owns its own gates; stubbed here with nothing waiting.
       { provide: CatalogueReviewAttentionService, useValue: { read: () => of({ unimportedProductCount: 0, examples: [] }) } },
+      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: false, firstSalesImportAtUtc: null, dismissedAtUtc: null }), dismiss: () => of(undefined) } },
       { provide: ProviderAvailabilityService, useValue: { featureOffered: () => of(true) } },
       { provide: SiteService, useValue: { getAll: () => doubles.sites$ ?? of([SITE]) } },
       { provide: NayaxSalesSyncService, useValue: { syncLatest: doubles.syncLatest ?? (() => of(SYNC_RAN)) } },
@@ -246,7 +248,7 @@ async function renderDashboard(doubles: Doubles = {}): Promise<HTMLElement> {
       { provide: DashboardService, useValue: { getSummary: () => doubles.summary$ ?? of(CONNECTED_SUMMARY) } },
       { provide: ProductPurchaseCostService, useValue: { getSummariesBatched: () => of([]) } },
       { provide: CheapestSupplierService, useValue: { getSummary: () => of({ displayBasis: 'ExGst', products: [] }) } },
-      { provide: AccessService, useValue: { allows: () => of(doubles.canViewFinancials ?? true) } },
+      { provide: AccessService, useValue: { access$: of({ status: 'unread' }), allows: () => of(doubles.canViewFinancials ?? true) } },
       { provide: BusinessSettingsService, useValue: { get: () => of(null) } }
     ]
   }).compileComponents();

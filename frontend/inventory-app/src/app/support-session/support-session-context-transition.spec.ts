@@ -54,6 +54,12 @@ const COST_ATTENTION = '/api/inventory-cost-attention';
  */
 const UNIMPORTED_PRODUCTS = '/api/catalogue-review/attention';
 const NOTHING_TO_IMPORT = { unimportedProductCount: 0, examples: [] };
+/**
+ * The Dashboard's sales history reminder (issue #1354), answered as not shown. It asks nothing inside
+ * a support session either, so `match` tolerates its absence.
+ */
+const SALES_HISTORY_REMINDER = '/api/imports/sales-history-reminder';
+const REMINDER_NOT_SHOWN = { shown: false, firstSalesImportAtUtc: null, dismissedAtUtc: null };
 const NOTHING_TO_REVIEW = { needsReviewCount: 0, notCountedCount: 0 };
 
 /** One business's Dashboard, as the figures a test can recognise on screen. */
@@ -284,6 +290,7 @@ function answerDashboard(rendered: Rendered, figures: Figures, expectedSessionId
       | typeof HIDDEN_REMINDER
       | typeof NOTHING_TO_REVIEW
       | typeof NOTHING_TO_IMPORT
+      | typeof REMINDER_NOT_SHOWN
       | null
   ): void => {
     for (const request of rendered.httpMock.match((candidate) => candidate.url === url)) {
@@ -311,6 +318,7 @@ function answerDashboard(rendered: Rendered, figures: Figures, expectedSessionId
   answer(REVIEW_SUMMARY, NOTHING_TO_REVIEW);
   answer(COST_ATTENTION, []);
   answer(UNIMPORTED_PRODUCTS, NOTHING_TO_IMPORT);
+  answer(SALES_HISTORY_REMINDER, REMINDER_NOT_SHOWN);
   answer(LOW_STOCK, []);
   answer(SUMMARY, summary(figures));
   answer(SYNC, null);
@@ -351,7 +359,9 @@ function flushStale(requests: readonly TestRequest[], figures: Figures): void {
                 ? NOTHING_TO_REVIEW
                 : request.request.url === UNIMPORTED_PRODUCTS
                   ? NOTHING_TO_IMPORT
-                  : []
+                  : request.request.url === SALES_HISTORY_REMINDER
+                    ? REMINDER_NOT_SHOWN
+                    : []
     );
   }
 }

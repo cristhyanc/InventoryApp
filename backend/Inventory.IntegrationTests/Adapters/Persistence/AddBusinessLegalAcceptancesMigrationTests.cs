@@ -82,6 +82,7 @@ public class AddBusinessLegalAcceptancesMigrationTests
             var businesses = await after.Businesses
                 .AsNoTracking()
                 .OrderBy(business => business.Id)
+                .Select(business => new { business.Id, business.Name, business.Status, business.TimeZoneId })
                 .ToListAsync();
             Assert.Equal(
                 [(BusinessId, "Vending Co", BusinessStatus.Active, "Australia/Sydney"),

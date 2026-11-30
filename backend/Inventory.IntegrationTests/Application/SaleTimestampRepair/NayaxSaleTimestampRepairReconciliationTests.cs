@@ -432,7 +432,8 @@ public class NayaxSaleTimestampRepairReconciliationTests : IDisposable
                 new EfNayaxSalesImportTransactions(db),
                 TestCostingUseCases.CostSale(db, rebuild),
                 rebuild,
-                new EfNayaxProductLinkStore(db))
+                new EfNayaxProductLinkStore(db),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder())
             .Handle(ExportCovering(_cohorts.Where(cohort => cohort.StoredUtc is null)));
 
         Assert.Equal(new NayaxSalesImportResult(38, 0, 0), result);

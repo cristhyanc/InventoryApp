@@ -3982,6 +3982,15 @@ public class AppDbContext : DbContext
         // time-zone database by BusinessTimeZoneEnforcer, which a schema constraint cannot do.
         modelBuilder.Entity<Business>().Property(b => b.TimeZoneId).IsRequired();
 
+        // The sales history reminder's two set-once facts (issue #1354). The identity columns are
+        // bounded like every other recorded (tid, oid) pair; all six are nullable, because a business
+        // that has done neither is the normal state and nothing backfills them.
+        var reminder = modelBuilder.Entity<Business>();
+        reminder.Property(b => b.FirstSalesImportByDirectoryTenantId).HasMaxLength(100);
+        reminder.Property(b => b.FirstSalesImportByObjectId).HasMaxLength(100);
+        reminder.Property(b => b.SalesImportReminderDismissedByDirectoryTenantId).HasMaxLength(100);
+        reminder.Property(b => b.SalesImportReminderDismissedByObjectId).HasMaxLength(100);
+
         // The lifecycle status (issue #540). Required, because "no status" is not a state a
         // business can be in and an unfilled column would deny access without saying why; the
         // vocabulary itself is enforced where it has to be anyway - an undeclared stored value is

@@ -129,12 +129,17 @@ public enum NayaxSalesHistoryImportJobClaimState
 /// how many data rows this attempt passes over before it applies anything, which is what makes a job
 /// interrupted by a restart resume instead of starting again.
 /// </param>
+/// <param name="UploadedBy">
+/// The member who submitted the job (issue #1354), whom a finished job's first-sales-import fact is
+/// credited to; <see langword="null"/> when the stored identity cannot be read, and then nobody is.
+/// </param>
 public sealed record NayaxSalesHistoryImportJobClaim(
     int JobId,
     string FileName,
     int Attempts,
     byte[] File,
-    NayaxSalesHistoryImportProgress Progress);
+    NayaxSalesHistoryImportProgress Progress,
+    ActorIdentity? UploadedBy = null);
 
 /// <summary>The answer to a claim attempt (issue #1304).</summary>
 /// <param name="State">What happened.</param>

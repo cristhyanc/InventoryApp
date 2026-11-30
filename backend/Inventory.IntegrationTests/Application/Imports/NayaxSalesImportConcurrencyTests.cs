@@ -93,7 +93,8 @@ public class NayaxSalesImportConcurrencyTests
                 new EfNayaxSalesImportTransactions(importing),
                 queued.Around(TestCostingUseCases.CostSale(importing, rebuild)),
                 rebuild,
-                new EfNayaxProductLinkStore(importing))
+                new EfNayaxProductLinkStore(importing),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder())
             .Handle(File(NayaxTransactionStatusIds.Completed));
 
         // The import's own save went through: nothing committed into the middle of it.
@@ -119,7 +120,8 @@ public class NayaxSalesImportConcurrencyTests
             transactions,
             TestCostingUseCases.CostSale(db, rebuild),
             rebuild,
-            new EfNayaxProductLinkStore(db));
+            new EfNayaxProductLinkStore(db),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder());
     }
 
     /// <summary>

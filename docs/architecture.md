@@ -1844,6 +1844,7 @@ Issue #526 is #502's second and last enforcement slice. The twelve controllers #
 | Admin → Reimbursement Report (`/admin/imports/reimbursement-report`, issue #1152) | `POST api/imports/reimbursement-report`, `GET api/imports/reimbursement-report/jobs`, `GET api/imports/reimbursement-report/jobs/{jobId}` | `Imports.Run` | ✘ | ✔ | ✔ |
 | Products → Import products (`/products/import`, issue #888) | the catalogue import, which is `POST api/catalogue-review` and `POST api/catalogue-review/apply` since issue #739 | `Imports.Run` | ✘ | ✔ | ✔ |
 | Dashboard → Needs attention, "Nayax products are selling but aren't in your products" (issue #1352) | `GET api/catalogue-review/attention` | `Imports.Run` | ✘ | ✔ | ✔ |
+| Dashboard → Needs attention, "Import your Nayax sales history" (issue #1354) | `GET api/imports/sales-history-reminder`, `POST api/imports/sales-history-reminder/dismiss` | `Imports.Run` | ✘ | ✔ | ✔ |
 | Reports → Site Commissions, Admin → Site Commission Agreements | `api/site-commissions` (report, agreements, and `POST api/site-commissions/agreements/{agreementId}/end` since issue #1254) | `SiteCommissions.Manage` | ✘ | ✔ | ✔ |
 | Admin → Integrations (called Nayax Settings until issue #729) | `api/settings/nayax-processing-fee-rates` (read and save) | `Integration.Manage` | ✘ | ✘ | ✔ |
 | Business Settings (the page is issue #549) | `GET`/`PUT api/business/settings` (issue #548) | `Business.Manage` | ✘ | ✘ | ✔ |
@@ -10637,6 +10638,21 @@ renders it as five parts:
    grants `Imports.Run` but cannot run the import. A failed read shows nothing, the same rule the
    other two alerts follow. See
    [Nayax products selling without a local product](#nayax-products-selling-without-a-local-product-issue-1352).
+
+   A fourth, `SalesHistoryReminderAlertComponent` (#1354), says "Import your Nayax sales history.
+   Syncing only brings in recent sales; import your sales file from Nayax Core to add older ones."
+   with **Import sales** (`/admin/imports`) and **Don't remind me**. Whether it shows is split in
+   two on purpose. **Server eligibility** is `shown` from `GET api/imports/sales-history-reminder`:
+   true only while the business has a Nayax connection, its plan includes
+   `PlanFeature.SalesFileImport`, and neither a first sales file import nor a dismissal is recorded.
+   **Client checks** are about the person looking: the read is made only while the member holds
+   `Imports.Run`, the `admin.imports` menu destination is not switched off in the access answer's
+   menu visibility, and no support session is active. "Don't remind me" calls
+   `POST api/imports/sales-history-reminder/dismiss`, which dismisses it for the whole business; the
+   tile hides as soon as that succeeds, stays with an error toast if it fails, and other members and
+   devices pick the change up on their next Dashboard load (nothing pushes or polls). A failed read
+   shows nothing. See
+   [Recording the first sales file import](#recording-the-first-sales-file-import-and-the-dashboard-reminder-issue-1354).
 3. **Site and machine performance**, one card composed from `SiteMachinePerformanceComponent` and
    described in [its own section](#site-and-machine-performance-issue-987) below. It replaced the
    separate **Site performance** and **Machine performance** cards this issue shipped, and the
@@ -15231,6 +15247,51 @@ instead of files.
   is the same import done in the background - and the status read is plan-gated too, so a locked
   business is not offered a list the backend would refuse. The Imports page composes
   `SalesHistoryImportComponent` behind the same inline plan lock as the sales card.
+
+#### Recording the first sales file import and the Dashboard reminder (issue #1354)
+
+Nothing used to record that a Nayax sales file was ever imported: the upload writes `NayaxSales`
+rows only, records no provider coverage (#730), and a stored sale says nothing about whether it came
+from the file, the sync or SQS. Issue #1354 adds exactly two facts per business, as six nullable
+columns on `Businesses` (migration `AddSalesHistoryReminderFacts`, no backfill):
+
+- **First sales import** - `FirstSalesImportAtUtc`, `FirstSalesImportByDirectoryTenantId`,
+  `FirstSalesImportByObjectId`: when the business's first *fully successful* sales file import
+  finished and which member ran it.
+- **Reminder dismissed** - `SalesImportReminderDismissedAtUtc` and the two `...By...` columns: when an
+  Owner or Manager chose "Don't remind me" for the whole business, and who.
+
+**When the first-import fact is recorded.** Both imports feed the same fact, through
+`IFirstSalesImportRecorder`, and only once their work is durably done:
+
+- The uploaded import (`ImportNayaxSales`) records it after the cost replay *and* the save of the
+  replayed costs, and only when at least one row was imported or updated. An import that throws at
+  any point - including the `InventoryCostDataQualityException` that leaves the sales saved and the
+  costs unsaved - reads no rows, or skips every row never reaches that line. It is credited to the
+  request's member and timed by the injected clock.
+- The background history import (`ProcessNayaxSalesHistoryImportJob`) records it after the job is
+  recorded as finished, when its committed progress imported or updated at least one row, credited to
+  the job's stored submitter (`UploadedByDirectoryTenantId`/`UploadedByObjectId`, carried on the
+  claim) and never to the worker. An accepted, queued, requeued or failed job records nothing; a
+  retry that finishes it records it then. Its pending cost rebuilds are committed with each batch, as
+  before - nothing about the row rules, size limits, batching or transaction boundaries changed.
+
+**Both writes are set-once in the database.** `EfSalesHistoryReminderStore` makes each one a single
+conditional `UPDATE ... WHERE Id = @business AND <AtUtc> IS NULL` - the shape the sales-provider
+claim uses - never a read followed by a write. Two simultaneous successful imports, or two
+simultaneous dismissals, keep whichever committed first; a later import or a repeat dismissal matches
+no row and is a successful no-op. `Businesses` carries no query filter, so the business predicate is
+the context's own resolved scope (`AppDbContext.CurrentBusinessId`), never a request value; an
+unresolved context reads nothing and writes nothing, and because `ExecuteUpdate` bypasses
+`BusinessOwnershipEnforcer`, `SetBasedWriteEnforcer.RequireWritableScope` refuses both writes in a
+read-only support session.
+
+**The endpoints** (`SalesHistoryReminderController`, `Imports.Run`, no plan requirement):
+`GET api/imports/sales-history-reminder` answers `{ shown, firstSalesImportAtUtc, dismissedAtUtc }` -
+`shown` is the server's eligibility described in the Dashboard section above, and the member ids that
+recorded each fact stay on the server - and `POST api/imports/sales-history-reminder/dismiss` answers
+`204`. A plan without the sales file import is answered `shown: false` rather than refused, and an
+Operator gets `403` from both.
 
 ### Reimbursement import and reconciliation
 

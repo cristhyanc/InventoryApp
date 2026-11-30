@@ -200,7 +200,13 @@ internal sealed class NayaxSalesHistoryImportFixture : IAsyncDisposable
             new EfPendingInventoryCostRebuildStore(db, Clock),
             transactions ?? new EfNayaxSalesImportTransactions(db),
             statistics ?? new SqliteSalesDateRangeStatistics(db),
-            Clock);
+            Clock,
+            // The real first-import recorder over the real store (issue #1354). The job credits its
+            // own stored submitter, so the request actor this is given is never asked for.
+            new FirstSalesImportRecorder(
+                new EfSalesHistoryReminderStore(db),
+                InventoryApi.Tests.Application.Tenancy.FakeAuthenticatedActorAccessor.NotAuthenticated(),
+                Clock));
     }
 
     /// <summary>

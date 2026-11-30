@@ -191,7 +191,8 @@ public class ImportsControllerNayaxSalesHistoryTests
                 new FakeNayaxSalesImportTransactions(),
                 Mock.Of<Inventory.Application.Costing.ICostSale>(),
                 Mock.Of<Inventory.Application.Costing.IRebuildProductCost>(),
-                InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself()),
+                InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder()),
             fixture.Upload(db),
             new ListNayaxSalesHistoryImportJobs(NayaxSalesHistoryImportFixture.Jobs(db)),
             new UploadReimbursementReportArchive(

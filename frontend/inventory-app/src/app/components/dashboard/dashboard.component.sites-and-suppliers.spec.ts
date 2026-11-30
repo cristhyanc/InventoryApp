@@ -20,6 +20,7 @@ import { MachineService } from '../../services/machine.service';
 import { NayaxSaleReviewService } from '../../services/nayax-sale-review.service';
 import { InventoryCostAttentionService } from '../../services/inventory-cost-attention.service';
 import { CatalogueReviewAttentionService } from '../../services/catalogue-review-attention.service';
+import { SalesHistoryReminderService } from '../../services/sales-history-reminder.service';
 import { ProviderAvailabilityService } from '../../provider/provider-availability.service';
 import { NayaxSalesSyncService } from '../../services/nayax-sales-sync.service';
 import { ProductPurchaseCostService } from '../../services/product-purchase-cost.service';
@@ -218,6 +219,7 @@ async function render(options: Options = {}): Promise<{ fixture: ComponentFixtur
       { provide: InventoryCostAttentionService, useValue: { list: () => of([]) } },
       // Issue #1352's alert owns its own gates; stubbed here with nothing waiting.
       { provide: CatalogueReviewAttentionService, useValue: { read: () => of({ unimportedProductCount: 0, examples: [] }) } },
+      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: false, firstSalesImportAtUtc: null, dismissedAtUtc: null }), dismiss: () => of(undefined) } },
       { provide: ProviderAvailabilityService, useValue: { featureOffered: () => of(true) } },
       { provide: SupportSessionService, useValue: { active$: of(options.supportSession ?? false) } },
       { provide: DashboardService, useValue: { getSummary: () => of(SUMMARY) } },
@@ -225,7 +227,7 @@ async function render(options: Options = {}): Promise<{ fixture: ComponentFixtur
       { provide: CheapestSupplierService, useValue: { getSummary } },
       {
         provide: AccessService,
-        useValue: { allows: (capability: string) => of(capability === 'Dashboard.ViewFinancials' ? financials : true) }
+        useValue: { access$: of({ status: 'unread' }), allows: (capability: string) => of(capability === 'Dashboard.ViewFinancials' ? financials : true) }
       },
       { provide: BusinessSettingsService, useValue: { get: () => of(null) } },
       { provide: BusinessTimeZoneService, useValue: { timeZoneId: 'Australia/Sydney' } }

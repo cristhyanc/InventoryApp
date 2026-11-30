@@ -116,6 +116,7 @@ public sealed class ProcessNayaxSalesHistoryImportJob
     private readonly INayaxSalesImportTransactions _transactions;
     private readonly ISalesDateRangeStatistics _statistics;
     private readonly IClock _clock;
+    private readonly IFirstSalesImportRecorder _firstImport;
 
     public ProcessNayaxSalesHistoryImportJob(
         INayaxSalesHistoryImportJobStore jobs,
@@ -126,7 +127,8 @@ public sealed class ProcessNayaxSalesHistoryImportJob
         IPendingInventoryCostRebuildStore rebuilds,
         INayaxSalesImportTransactions transactions,
         ISalesDateRangeStatistics statistics,
-        IClock clock)
+        IClock clock,
+        IFirstSalesImportRecorder firstImport)
     {
         _jobs = jobs;
         _reader = reader;
@@ -137,6 +139,7 @@ public sealed class ProcessNayaxSalesHistoryImportJob
         _transactions = transactions;
         _statistics = statistics;
         _clock = clock;
+        _firstImport = firstImport;
     }
 
     /// <summary>
@@ -217,6 +220,14 @@ public sealed class ProcessNayaxSalesHistoryImportJob
         // The history is imported and recorded as such before this, and nothing below can change
         // either (issue #1287). See the refresh paragraph on this type.
         var statistics = await _statistics.CollectIfStaleAsync(cancellationToken);
+
+        // The job is recorded as finished, every batch's sales and pending cost rebuilds are
+        // committed, so a history that imported or updated at least one row is this business's
+        // first fully successful sales file import (issue #1354) - credited to the member who
+        // submitted the job, never to a worker. An accepted, queued, requeued or failed job never
+        // reaches here. The write is set-once, so a later import changes nothing.
+        if ((progress.Created > 0 || progress.Updated > 0) && claim.UploadedBy is { } uploadedBy)
+            await _firstImport.RecordAsync(uploadedBy, cancellationToken);
 
         return new NayaxSalesHistoryImportJobRunResult(
             NayaxSalesHistoryImportJobRunOutcome.Finished,
