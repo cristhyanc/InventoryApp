@@ -295,7 +295,9 @@ jobs:
         # run. The job leaves 30 minutes after this step for finalisation and cleanup.
         timeout-minutes: 130
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # The owner's Claude subscription (decided 30 November 2026), the same secret the agent
+          # pipeline uses. No Console API key is passed: the CLI would prefer it to the subscription.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           PRICE_COLLECTOR_STOP_AFTER_MINUTES: ${{ needs.gate.outputs.stop_after_minutes }}
         run: |
