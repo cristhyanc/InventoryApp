@@ -5275,7 +5275,10 @@ the strip and does nothing else: no reload, no navigation, no resubmission, no "
 message, and whatever the operator had typed stays in the page. It behaves the same in a browser tab
 and in the installed app, because it reads only those standard browser signals. Real-device
 airplane-mode checks belong to #1390. The specs are `pwa/connection-status.service.spec.ts`,
-`pwa/offline-banner.component.spec.ts` and the `issue #1391` block of `app.component.spec.ts`.
+`pwa/offline-banner.component.spec.ts`, the `issue #1391` block of `app.component.spec.ts`, and the
+browser test `e2e/tests/offline-banner-layout.e2e.ts`, which uses Playwright's `setOffline` at 390px
+and 1280px to check the strip fits, covers no header control, keeps a typed draft and causes no
+navigation when the connection returns. Screenshots are in `docs/screenshots/issue-1391/`.
 
 ### Application shell and navigation (issue #391)
 
