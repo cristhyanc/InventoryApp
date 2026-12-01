@@ -5,6 +5,11 @@
   no business and the page reads none.
 -->
 @if (isPublicLayout) {
+  <!--
+    The new-version banner (issue #1388) on the public layout too, so an installed app that opens on
+    the landing page still learns about an update. It takes its own row above the page.
+  -->
+  <app-update-banner />
   <router-outlet />
 } @else {
   <div class="flex min-h-screen flex-col bg-md-gray-100">
@@ -47,6 +52,11 @@
             neither duplicates it nor touches what a page holds.
           -->
           <app-offline-banner />
+          <!--
+            The new-version banner (issue #1388): its own row directly under the offline strip, so the
+            two stack rather than overlap. It offers a reload and never reloads by itself.
+          -->
+          <app-update-banner />
           <div class="flex items-center gap-3 px-4 pt-4 sm:px-6">
             <!--
               The top bar keeps an opener only on a narrow layout, where the sidebar is a drawer that is

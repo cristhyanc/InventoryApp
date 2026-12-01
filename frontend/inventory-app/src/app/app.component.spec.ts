@@ -26,6 +26,9 @@ import { SignInService } from './auth/sign-in.service';
 import { PUBLIC_LAYOUT_DATA } from './public/public-layout';
 import { ConnectionStub, stubNavigatorOnLine } from './pwa/connection-status.spec-helpers';
 import { OFFLINE_BANNER_MESSAGE } from './pwa/offline-banner.component';
+import { FakeSwUpdate } from './pwa/app-update.spec-helpers';
+import { UPDATE_BANNER_MESSAGES } from './pwa/update-banner.component';
+import { SwUpdate } from '@angular/service-worker';
 
 @Component({ standalone: true, template: 'page body' })
 class BlankPageComponent {}
@@ -204,6 +207,8 @@ async function render(
     redirect?: Observable<AuthenticationResult | null>;
     /** The route table; defaults to one blank page for every URL. */
     routes?: Routes;
+    /** A fake service worker for the update banner (issue #1388); defaults to none at all. */
+    swUpdate?: FakeSwUpdate;
   } = {}
 ): Promise<Rendered> {
   const signedIn = options.signedIn ?? true;
@@ -249,6 +254,7 @@ async function render(
     imports: [AppComponent],
     providers: [
       provideRouter(options.routes ?? [{ path: '**', component: BlankPageComponent }]),
+      ...(options.swUpdate === undefined ? [] : [{ provide: SwUpdate, useValue: options.swUpdate }]),
       { provide: MsalService, useValue: msalService },
       { provide: MsalBroadcastService, useValue: broadcast },
       // The shell renders the sidebar, which asks the diagnostics API whether to offer the
@@ -1999,5 +2005,65 @@ describe('AppComponent offline indicator (issue #1391)', () => {
     expect(host.querySelectorAll('app-support-session-banner')).toHaveLength(1);
     expect(host.querySelectorAll('app-role-preview-banner')).toHaveLength(1);
     expect(banners(host)).toHaveLength(1);
+  });
+});
+
+/**
+ * The shell's part of issue #1388: one new-version banner, directly under the offline strip in the
+ * signed-in header so the two stack rather than overlap, and one on the public layout. Its own
+ * behaviour and the safe reload gate are tested in `pwa/update-banner.component.spec.ts` and
+ * `pwa/app-update.service.spec.ts`.
+ */
+describe('AppComponent update banner (issue #1388)', () => {
+  const routes: Routes = [
+    { path: 'home', data: PUBLIC_LAYOUT_DATA, component: BlankPageComponent },
+    { path: '**', component: BlankPageComponent }
+  ];
+
+  let connection: ConnectionStub;
+
+  beforeEach(() => stubMatchMedia(false));
+
+  afterEach(() => connection.restore());
+
+  async function navigate(fixture: ComponentFixture<AppComponent>, url: string): Promise<void> {
+    await TestBed.inject(Router).navigateByUrl(url);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  it('stacks under the offline strip in the header, each in its own row, without covering the user control', async () => {
+    connection = stubNavigatorOnLine(false);
+    const swUpdate = new FakeSwUpdate();
+    const { fixture, host } = await render({ routes, swUpdate });
+    await navigate(fixture, '/dashboard');
+    swUpdate.versionReady();
+    fixture.detectChanges();
+
+    const header = host.querySelector('header')!;
+    const offline = header.querySelector('app-offline-banner')!;
+    const update = header.querySelector('app-update-banner')!;
+    expect(header.firstElementChild).toBe(offline);
+    expect(offline.nextElementSibling).toBe(update);
+    expect(update.querySelector('app-user-menu')).toBeNull();
+    expect(header.querySelector('app-user-menu')).not.toBeNull();
+    expect(host.querySelector('[data-testid="offline-banner"]')).not.toBeNull();
+    expect(update.textContent).toContain(UPDATE_BANNER_MESSAGES.ready);
+    expect(host.querySelectorAll('app-update-banner')).toHaveLength(1);
+  });
+
+  it('is on the public layout too, once, and shows nothing without a ready version', async () => {
+    connection = stubNavigatorOnLine(true);
+    const swUpdate = new FakeSwUpdate();
+    const { fixture, host } = await render({ signedIn: false, routes, swUpdate });
+    await navigate(fixture, '/home');
+
+    expect(host.querySelectorAll('app-update-banner')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="update-banner-reload"]')).toBeNull();
+
+    swUpdate.versionReady();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="update-banner-reload"]')).not.toBeNull();
   });
 });

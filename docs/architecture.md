@@ -5198,9 +5198,10 @@ flowchart TD
 ### Installable app (PWA) (issue #1386)
 
 Restockroo can be added to a phone or desktop home screen and opened in its own window, with no
-change to how the site works in an ordinary browser tab. This is static install metadata only —
-there is no service worker, no caching, no offline behaviour, and `@angular/service-worker` is not a
-dependency. The in-app **Install Restockroo** entry (issue #1387) is described below the table.
+change to how the site works in an ordinary browser tab. The table is the static install metadata
+of issue #1386. The in-app **Install Restockroo** entry (issue #1387) is described below the table,
+and the static-only service worker with its "new version" banner (issue #1388) after that. There is
+still no offline behaviour: no API or sign-in response is ever cached and nothing is queued.
 
 | Piece | What it is |
 | --- | --- |
@@ -5212,7 +5213,7 @@ dependency. The in-app **Install Restockroo** entry (issue #1387) is described b
 | `src/favicon.ico` | The real favicon (16 and 32 px), replacing the previous 1-byte placeholder |
 | `index.html` | The manifest `<link>`, `theme-color`, the Apple touch icon link, `apple-mobile-web-app-capable`/`mobile-web-app-capable`, `apple-mobile-web-app-title`, and `viewport-fit=cover` |
 | `angular.json` build assets | `src/manifest.webmanifest` is listed explicitly; `src/assets` is listed as a glob with `ignore: ["**/*.ts"]` so a stray source file can never ship as a static asset |
-| `src/staticwebapp.config.json` | A `mimeTypes` entry for `.webmanifest` (`application/manifest+json`), and `.webmanifest` added to `navigationFallback.exclude` alongside the pre-existing extensions, so a missing manifest 404s instead of serving `index.html` |
+| `src/staticwebapp.config.json` | A `mimeTypes` entry for `.webmanifest` (`application/manifest+json`), and `.webmanifest` added to `navigationFallback.exclude` alongside the pre-existing extensions, so a missing manifest 404s instead of serving `index.html` (issue #1388 later added the `no-cache` routes described below) |
 
 `theme_color` and the HTML `theme-color` are both the app's primary teal, `#0F766E` (the `rr.teal`
 token in `tailwind.config.js`); `background_color` is white, `#FFFFFF` — decision D2 of issue #1386.
@@ -5267,9 +5268,72 @@ page (`StockHistoryPageComponent`, `MachineDetailComponent`) implements `Pending
 and asks the panel directly, through a `@ViewChild` reference, exactly as `PickListComponent`
 already asked its own Record refill panel. Confirming a save or an explicit Cancel bypasses the
 question — the departure is already decided — but any other in-app navigation still asks. The
-update banner itself, the service worker it needs, and reloading automatically remain **#1388**,
-not yet implemented: this task only makes sure that whenever #1388 does reload the page, it is
-never reloading over work one of these screens has not saved.
+update banner of **#1388** (below) relies on exactly these handlers: it reloads only with a plain
+`location.reload()` from the person's tap, which fires `beforeunload`, so it never reloads over
+work one of these screens has not saved, and it adds no per-screen dirty tracking of its own.
+
+**The static-only service worker and the "new version" banner (issue #1388).**
+`@angular/service-worker` (the same 19.2 version as the rest of Angular) is a dependency, and only
+the `production` build configuration in `angular.json` names `ngsw-config.json`, so only that build
+writes `ngsw-worker.js`, `ngsw.json` and Angular's `safety-worker.js` into
+`dist/inventory-app/browser/`. `provideRestockrooServiceWorker()`
+(`src/app/pwa/service-worker-registration.ts`, added to `app.config.ts`) registers the worker only
+outside dev mode, with `registerWhenStable:30000`; the development and `e2e` configurations run in
+dev mode and generate no worker.
+
+What the worker caches is the static build and nothing else. `ngsw-config.json` has two asset
+groups and **no `dataGroups`**:
+
+| Group | Install / update | Files |
+| --- | --- | --- |
+| `app-shell` | prefetch / prefetch | `/index.html`, `/favicon.ico`, `/manifest.webmanifest`, the hashed `/*.js` and `/*.css` at the root |
+| `static-assets` | lazy / prefetch | `/assets/icons/**`, `/assets/brand/**`, and `/media/**` (where the build writes the `@fontsource` Inter and Hanken Grotesk fonts) |
+
+Never cached: **`assets/config.json`**, because Deploy Testing rewrites it after the build — a file
+whose content no longer matches the hash in `ngsw.json` makes the worker stop serving that whole
+version — and because it is runtime configuration that must always come from the server;
+**`staticwebapp.config.json`**, which is hosting configuration and is not served to the browser as
+an app file; **every API response**, because the API is on another host, which a same-origin worker
+never intercepts, and there are no data groups; and **the sign-in callback**: `navigationUrls`
+excludes `/auth` and `/auth/**`, so the MSAL redirect back to the app always comes from the network.
+Other deep links (`/dashboard`, `/products/12/edit`) are navigations and open from the cached
+`index.html`. `src/app/architecture/pwa-service-worker.guard.spec.ts` runs Angular's own manifest
+generator over the committed `ngsw-config.json` and fails if it gains any `dataGroups`, if any group
+would match `/assets/config.json`, `/staticwebapp.config.json`, `/auth` or an API-shaped `/api`
+path, if `/auth` becomes a navigation URL, or if the worker is enabled outside `production`.
+
+`src/staticwebapp.config.json` gains a `routes` list, first in the file, that serves
+`/ngsw-worker.js`, `/ngsw.json`, `/index.html` and `/manifest.webmanifest` with
+`Cache-Control: no-cache`, so the browser revalidates them and sees a new release; there is no
+earlier route that could match them first, and `navigationFallback` and its #1386 exclusions are
+unchanged. Azure applies route rules only to responses for those routes, not to responses served
+by `navigationFallback`, so a deep link such as `/dashboard` that is answered with the fallback
+`index.html` does **not** get that header. The deployed headers are a human check in #1389.
+
+**A new version is offered, never forced.** `AppUpdateService` (`src/app/pwa/app-update.service.ts`)
+listens to `SwUpdate`: on `VERSION_READY` it shows the banner "A new version of Restockroo is ready."
+with a **Reload** button, and on `unrecoverable` (a version the worker can no longer serve) it asks
+the person to reload with the same button. `UpdateBannerComponent` is rendered once in the signed-in
+header, in its own row directly under the offline strip so the two stack instead of overlapping,
+and once on the public layout; its `role="status"`/`aria-live="polite"` text is always on the page
+and its native button sits outside that region in the normal tab order. Nothing reloads
+automatically and nothing is retried or replayed.
+
+Every Reload goes through one global gate. `writeActivityInterceptor` (second in the
+`provideHttpClient` chain, after `loadingInterceptor`; it only observes) counts every request that
+is not GET, HEAD or OPTIONS while it is in flight, in `WriteActivityService`. While any is running
+the banner says "Saving… the update will be ready when this finishes." and Reload is disabled. If
+the most recent write ended with no response (status 0) or a 5xx, so it is not known whether it was
+saved, the first press shows "Check that your last change was saved before reloading." and only the
+next press (**Reload anyway**) reloads; a later successful write clears that, and a new uncertain
+failure needs its own confirmation. A 4xx is an answer the page already shows, so it adds no extra
+step. The reload itself is `location.reload()` behind the `RELOAD_PAGE` token, so the screens'
+existing `beforeunload` handlers (above) still run. The specs are `pwa/app-update.service.spec.ts`,
+`pwa/update-banner.component.spec.ts`, `pwa/write-activity.interceptor.spec.ts`,
+`pwa/service-worker-registration.spec.ts`, the `issue #1388` block of `app.component.spec.ts` and
+the guard spec above. How a release reaches installed apps, rollback and the emergency switch-off
+are in `docs/automation.md` § Deploy Production; testing them on the testing site is #1390, and a
+two-release update on a real phone is a human check.
 
 **The offline indicator (issue #1391, decision D5 of #1385)** is a compact, non-modal strip at the
 top of the signed-in shell's sticky header: "You're offline. Reconnect to continue using
