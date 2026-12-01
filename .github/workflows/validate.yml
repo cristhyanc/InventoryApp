@@ -238,7 +238,9 @@ jobs:
     name: Backend tests and frontend build
     needs: context
     runs-on: ${{ vars.INVENTORY_AGENT_SELF_HOSTED_ALL == 'true' && fromJSON('["self-hosted","linux","x64","inventory-agent"]') || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    # 30 minutes stopped passing runs during the frontend lint once the suite reached ~30 minutes on
+    # GitHub-hosted runners (run 46534282377, 30 November 2026: integration tests alone took 20 m 9 s).
+    timeout-minutes: 45
     permissions:
       contents: read
 
