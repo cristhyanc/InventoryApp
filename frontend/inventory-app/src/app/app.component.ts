@@ -6,6 +6,7 @@ import { Subject, Subscription, catchError, defer, filter, map, of, retry, switc
 import packageJson from '../../package.json';
 import { ToastContainerComponent } from "./components/shared/toast-container.component";
 import { IconComponent } from './components/shared/icon.component';
+import { OfflineBannerComponent } from './pwa/offline-banner.component';
 import { LoadingIndicatorComponent } from './components/shared/loading-indicator.component';
 import { BreadcrumbsComponent } from './layout/breadcrumbs/breadcrumbs.component';
 import { BottomNavComponent } from './layout/bottom-nav.component';
@@ -124,6 +125,7 @@ import { isPublicLayoutRoute } from './public/public-layout';
     BottomNavComponent,
     UserMenuComponent,
     IconComponent,
+    OfflineBannerComponent,
     ToastContainerComponent,
     LoadingIndicatorComponent,
     BreadcrumbsComponent,

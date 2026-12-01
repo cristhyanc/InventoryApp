@@ -5271,6 +5271,34 @@ update banner itself, the service worker it needs, and reloading automatically r
 not yet implemented: this task only makes sure that whenever #1388 does reload the page, it is
 never reloading over work one of these screens has not saved.
 
+**The offline indicator (issue #1391, decision D5 of #1385)** is a compact, non-modal strip at the
+top of the signed-in shell's sticky header: "You're offline. Reconnect to continue using
+Restockroo." `ConnectionStatusService` (`src/app/pwa/connection-status.service.ts`, root-provided)
+is the one shared connection state. Its initial value is the browser's `navigator.onLine` (treated
+as online where the browser exposes none) and every change is the window's own `online`/`offline`
+event; it registers exactly one pair of listeners however many components read it, removes them
+when the root injector is destroyed, and emits only actual changes. `OfflineBannerComponent`
+(`src/app/pwa/offline-banner.component.ts`) is rendered once by `AppComponent`, as the first row of
+the header, outside the routed page, so a route change never duplicates it and it pushes the user
+control and the page down instead of covering them or another banner; the public layout (landing
+page) has none. Its `role="status"`/`aria-live="polite"` region is always on the page and only its
+text changes, so going offline is announced; the state is said in words, not colour alone.
+
+The signal is **advisory and limited**: `navigator.onLine` being `true` only means the device has
+some network, never that the API is reachable (a captive portal, a down API or a blocked host all
+still read as online), and `false` is only as reliable as the platform's own report. So the
+indicator changes nothing else. There is no backend health polling, no retry, no write queue, no
+cached API response and no service-worker change; a request that fails keeps the error handling it
+already had, and a failed or uncertain write is never described as successful. Reconnecting hides
+the strip and does nothing else: no reload, no navigation, no resubmission, no "back online"
+message, and whatever the operator had typed stays in the page. It behaves the same in a browser tab
+and in the installed app, because it reads only those standard browser signals. Real-device
+airplane-mode checks belong to #1390. The specs are `pwa/connection-status.service.spec.ts`,
+`pwa/offline-banner.component.spec.ts`, the `issue #1391` block of `app.component.spec.ts`, and the
+browser test `e2e/tests/offline-banner-layout.e2e.ts`, which uses Playwright's `setOffline` at 390px
+and 1280px to check the strip fits, covers no header control, keeps a typed draft and causes no
+navigation when the connection returns. Screenshots are in `docs/screenshots/issue-1391/`.
+
 ### Application shell and navigation (issue #391)
 
 The shell is a left sidebar plus a slim header, and it is the only navigation system in the
