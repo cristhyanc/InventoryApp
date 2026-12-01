@@ -579,11 +579,18 @@ tracked separately, for whenever paid plans actually launch.
 
 Restockroo is installable (issue #1386): it has a web app manifest, app icons and the metadata
 needed to add it to a home screen or desktop and open it in its own window, with the same sign-in,
-data and behaviour as the ordinary website. There is no offline support yet and no install
-button/prompt in the app — this is the browser's own "Add to Home Screen"/"Install" feature; the
-in-app install UI is tracked separately (#1387).
+data and behaviour as the ordinary website. There is no offline support yet.
 
-- **iPhone or iPad (Safari)**: open the site in Safari, tap **Share**, then **Add to Home Screen**.
+**Install Restockroo** (issue #1387) is the in-app way to install it. It is in the landing page
+header (in the header bar on a wide screen, and at the bottom of the header menu on a phone) and in
+the signed-in user menu, top right. Choosing it shows the browser's own install prompt where the
+browser offers one (Chrome and Edge on Android and desktop); on iPhone or iPad Safari it shows the
+steps below; in any other browser it shows short help. The app never prompts by itself, and the entry
+disappears once Restockroo is running as the installed app or has just been installed. Without the
+entry, the browser's own install feature works as before:
+
+- **iPhone or iPad (Safari)**: open the site in Safari, tap **Share**, then **Add to Home Screen**
+  (keep **Open as Web App** turned on when it is offered), then open Restockroo from the home screen.
 - **Android (Chrome)**: open the site in Chrome, tap the menu (⋮), then **Install app** (or **Add to
   Home screen**).
 - **Desktop (Chrome or Edge)**: open the site, then use the install icon in the address bar (or the

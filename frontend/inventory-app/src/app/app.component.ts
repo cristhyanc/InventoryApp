@@ -11,6 +11,8 @@ import { BreadcrumbsComponent } from './layout/breadcrumbs/breadcrumbs.component
 import { BottomNavComponent } from './layout/bottom-nav.component';
 import { RolePreviewBannerComponent } from './layout/role-preview-banner.component';
 import { RolePreviewMenuComponent } from './layout/role-preview-menu.component';
+import { InstallAppEntryComponent } from './pwa/install-app-entry.component';
+import { InstallHelpDialogComponent } from './pwa/install-help-dialog.component';
 import { PRIMARY_NAVIGATION_ID, SidebarNavComponent } from './layout/sidebar-nav.component';
 import { SupportSessionBannerComponent } from './layout/support-session-banner.component';
 import { SupportSessionBlockedComponent } from './layout/support-session-blocked.component';
@@ -128,7 +130,9 @@ import { isPublicLayoutRoute } from './public/public-layout';
     SupportSessionBannerComponent,
     SupportSessionBlockedComponent,
     RolePreviewBannerComponent,
-    RolePreviewMenuComponent
+    RolePreviewMenuComponent,
+    InstallAppEntryComponent,
+    InstallHelpDialogComponent
   ],
   templateUrl: './app.component.html'
 })

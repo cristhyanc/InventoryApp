@@ -5200,7 +5200,7 @@ flowchart TD
 Restockroo can be added to a phone or desktop home screen and opened in its own window, with no
 change to how the site works in an ordinary browser tab. This is static install metadata only —
 there is no service worker, no caching, no offline behaviour, and `@angular/service-worker` is not a
-dependency; an install button/instructions UI is tracked separately (#1387).
+dependency. The in-app **Install Restockroo** entry (issue #1387) is described below the table.
 
 | Piece | What it is |
 | --- | --- |
@@ -5229,6 +5229,25 @@ icon that loses its transparent or opaque background, or leaves the maskable saf
 there rather than only being caught by a manual phone install. Whether a missing manifest actually 404s on the
 deployed Static Web App, and real-device install on iPhone Safari and Android Chrome, are the
 manual checks in issue #1389.
+
+**The Install Restockroo entry (issue #1387)** lives in `src/app/pwa/`. `InstallPromptService`
+(root-provided) is the one shared install state: it saves `beforeinstallprompt` (preventing the
+browser's own mini-infobar) and calls `prompt()` on it only when the person chooses the entry,
+clearing the event whatever the outcome and using a fresh one if the browser fires it again; it
+hides the entry once the app runs installed (`display-mode: standalone` or `navigator.standalone`)
+or after `appinstalled`. With no prompt event it opens help instead: Share, Add to Home Screen and
+Open as Web App on iPhone/iPad Safari (an iPadOS Mac user agent with `maxTouchPoints > 1` counts as
+iPad), short browser help elsewhere. Its only `localStorage` key is
+`restockroo.installPromptDismissed` (`INSTALL_PROMPT_DISMISSED_KEY`), set to `"true"` after a
+dismissed prompt and removed after an accepted one, read and written inside `try`/`catch`; it only
+adds a sentence to the help and never hides the entry. `InstallAppEntryComponent` renders the entry
+in the landing page header (`LandingHeaderComponent`, wide bar and narrow menu) and, projected by the
+shell, in the signed-in `UserMenuComponent` (decision D3); `InstallHelpDialogComponent` is rendered
+once by `AppComponent` outside both layouts, on the shared `ModalDialogComponent`. The user menu and
+the landing header ignore an Escape the dialog already handled, and the user menu ignores clicks
+inside an open modal dialog, so the menu that opened the help stays open behind it. The window the
+service reads is injected through `INSTALL_PROMPT_HOST`, so tests use a fake event and stubbed
+`matchMedia`/user agent.
 
 **Unsaved work is protected on New/Edit Product, Add/Edit Expense, Pick List's Record refill, and
 since issue #1392, New/Edit purchase, Machine refill and Sync Restock review** — which is what
