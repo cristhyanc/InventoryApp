@@ -5293,8 +5293,10 @@ Never cached: **`assets/config.json`**, because Deploy Testing rewrites it after
 whose content no longer matches the hash in `ngsw.json` makes the worker stop serving that whole
 version — and because it is runtime configuration that must always come from the server;
 **`staticwebapp.config.json`**, which is hosting configuration and is not served to the browser as
-an app file; **every API response**, because the API is on another host, which a same-origin worker
-never intercepts, and there are no data groups; and **the sign-in callback**: `navigationUrls`
+an app file; **every API response**: requests a controlled page makes to the API's own host can still pass
+through the worker's fetch handler, but the configuration has **no `dataGroups` and no external URL
+in any asset group** (`urls`), so nothing from that host, or any other runtime request, is ever
+stored in a cache; and **the sign-in callback**: `navigationUrls`
 excludes `/auth` and `/auth/**`, so the MSAL redirect back to the app always comes from the network.
 Other deep links (`/dashboard`, `/products/12/edit`) are navigations and open from the cached
 `index.html`. `src/app/architecture/pwa-service-worker.guard.spec.ts` runs Angular's own manifest

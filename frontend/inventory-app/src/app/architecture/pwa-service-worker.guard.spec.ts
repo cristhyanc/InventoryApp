@@ -18,7 +18,9 @@ const ngswConfig: Config = readJson('ngsw-config.json');
 /**
  * What the build output could contain, including the files that must never be cached. The `/api`
  * candidates are API-shaped paths (an `/api` path segment outside the build's own `/assets` and
- * `/media` folders); the real API is on another host, which a same-origin worker never intercepts. Anything an
+ * `/media` folders). The real API is on another host: a controlled page's requests to it can still
+ * pass through the worker, and what keeps them out of every cache is that the config has no
+ * `dataGroups` and no external `urls` in any asset group, which the tests below assert. Anything an
  * asset group matched would appear in the generated hash table with this file's (fake) hash.
  */
 const CANDIDATE_FILES = [
