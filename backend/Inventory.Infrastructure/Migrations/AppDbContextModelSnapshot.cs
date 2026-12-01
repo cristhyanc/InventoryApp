@@ -80,6 +80,17 @@ namespace Inventory.Infrastructure.Migrations
                     b.Property<DateTime?>("DecidedAtUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("FirstSalesImportAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FirstSalesImportByDirectoryTenantId")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FirstSalesImportByObjectId")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.Property<bool?>("GstRegistered")
                         .HasColumnType("INTEGER");
 
@@ -88,6 +99,17 @@ namespace Inventory.Infrastructure.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("RejectionReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SalesImportReminderDismissedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SalesImportReminderDismissedByDirectoryTenantId")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SalesImportReminderDismissedByObjectId")
+                        .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("SalesProvider")
@@ -221,6 +243,45 @@ namespace Inventory.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("BusinessConnectedMachineSnapshots");
+                });
+
+            modelBuilder.Entity("Inventory.Infrastructure.Models.BusinessLegalAcceptance", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("AcceptedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("BusinessId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Context")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DirectoryTenantId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ObjectId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
+
+                    b.HasIndex("BusinessId", "AcceptedAtUtc");
+
+                    b.ToTable("BusinessLegalAcceptances");
                 });
 
             modelBuilder.Entity("Inventory.Infrastructure.Models.BusinessMembership", b =>
@@ -1929,6 +1990,8 @@ namespace Inventory.Infrastructure.Migrations
 
                     b.HasIndex("ProductId");
 
+                    b.HasIndex("BusinessId", "MachineAuthorizationTime");
+
                     b.HasIndex("BusinessId", "ProductId");
 
                     b.HasIndex("BusinessId", "TransactionID")
@@ -1950,6 +2013,9 @@ namespace Inventory.Infrastructure.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("Created")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("CreditsFirstSalesImport")
                         .HasColumnType("INTEGER");
 
                     b.Property<byte[]>("File")

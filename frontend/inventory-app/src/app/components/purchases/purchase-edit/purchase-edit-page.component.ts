@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
@@ -11,6 +11,15 @@ import { PurchaseEditFormComponent } from './purchase-edit-form.component';
 import { SupportSessionService } from '../../../support-session/support-session.service';
 import { ToastService } from '../../../services/toast.service';
 import { ObjectUrlCache } from '../../shared/object-url-cache';
+import { PendingWorkGuarded } from '../../pick-list/pick-list-leave.guard';
+
+/** The one sentence a departure asks while there is unsaved work (issue #1392). */
+export const PURCHASE_EDIT_UNSAVED_LEAVE_WARNING =
+  'You have unsaved changes to this purchase. Leave this page and discard them?';
+
+/** The departure question while a save has been sent and not answered yet (issue #1392). */
+export const PURCHASE_EDIT_SAVE_IN_FLIGHT_LEAVE_WARNING =
+  'Your changes are still being saved. If you leave now you will not see whether they were saved. Leave anyway?';
 
 /** One press of Save, with what it was pressed for, so its responses answer only that purchase. */
 interface SaveOperation {
@@ -54,7 +63,7 @@ interface SaveOperation {
   imports: [CommonModule, RouterLink, PurchaseEditFormComponent],
   templateUrl: './purchase-edit-page.component.html'
 })
-export class PurchaseEditPageComponent implements OnInit, OnDestroy {
+export class PurchaseEditPageComponent implements OnInit, OnDestroy, PendingWorkGuarded {
   purchase: Purchase | null = null;
   suppliers: Supplier[] = [];
   products: Product[] = [];
@@ -81,6 +90,15 @@ export class PurchaseEditPageComponent implements OnInit, OnDestroy {
 
   /** A receipt chosen during this edit, attached once the edit has saved. */
   pendingReceipt: File | null = null;
+
+  /**
+   * Whether this departure is the page's own, already-decided one - a successful save or Cancel
+   * (issue #1392) - rather than some other in-app navigation. {@link leaveWarning} asks nothing
+   * while it is set.
+   */
+  private leaving = false;
+
+  @ViewChild(PurchaseEditFormComponent) private readonly form?: PurchaseEditFormComponent;
 
   private purchaseId: number | null = null;
 
@@ -224,6 +242,7 @@ export class PurchaseEditPageComponent implements OnInit, OnDestroy {
     this.saveError = '';
     this.gstSummary = null;
     this.pendingReceipt = null;
+    this.leaving = false;
     if (!idParam || !Number.isInteger(id) || id <= 0) {
       this.loading = false;
       this.purchaseId = null;
@@ -257,8 +276,43 @@ export class PurchaseEditPageComponent implements OnInit, OnDestroy {
    * Back to the purchases list. The list holds no filter, sort or paging state to preserve, so
    * there is no navigation state or query parameter to carry: `/purchases` is the one reliable
    * destination for a Save, a Cancel and a direct URL entry alike.
+   *
+   * Both a successful save and Cancel reach it (issue #1392), and both are the page's own,
+   * already decided departures: neither asks the question {@link leaveWarning} exists to ask
+   * everyone else.
    */
   private returnToList(): void {
+    this.leaving = true;
     this.router.navigate(['/purchases']);
+  }
+
+  /** Whether leaving now would lose an edited field, line or chosen receipt (issue #1392). */
+  get hasUnsavedChanges(): boolean {
+    return !!this.form?.dirty || this.pendingReceipt !== null;
+  }
+
+  /** The departure warning that applies right now, or `null` when leaving loses nothing. */
+  leaveWarning(): string | null {
+    if (this.leaving) {
+      return null;
+    }
+    if (this.saving) {
+      return PURCHASE_EDIT_SAVE_IN_FLIGHT_LEAVE_WARNING;
+    }
+    return this.hasUnsavedChanges ? PURCHASE_EDIT_UNSAVED_LEAVE_WARNING : null;
+  }
+
+  /** The route's `canDeactivate` answer: leave freely, or only once the operator confirms. */
+  confirmLeave(): boolean {
+    const warning = this.leaveWarning();
+    return warning === null || window.confirm(warning);
+  }
+
+  /** Asks the browser to confirm a reload or a closed tab while there is work to lose. */
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (this.leaveWarning() !== null) {
+      event.preventDefault();
+    }
   }
 }

@@ -22,6 +22,9 @@ import { MachineService } from '../../services/machine.service';
 import { NayaxSaleReviewService } from '../../services/nayax-sale-review.service';
 import { InventoryCostAttentionService } from '../../services/inventory-cost-attention.service';
 import { CatalogueReviewAttentionService } from '../../services/catalogue-review-attention.service';
+import { RolePreviewService } from '../../role-preview/role-preview.service';
+import { PlatformDiagnosticsAccessService } from '../../services/platform-diagnostics-access.service';
+import { SalesHistoryReminderService } from '../../services/sales-history-reminder.service';
 import { ProviderAvailabilityService } from '../../provider/provider-availability.service';
 import { NayaxSalesSyncService } from '../../services/nayax-sales-sync.service';
 import {
@@ -219,6 +222,9 @@ async function render(doubles: Doubles = {}): Promise<Rendered> {
       { provide: NayaxSaleReviewService, useValue: { summary: () => of({ needsReviewCount: 0, notCountedCount: 0 }) } },
       // Issue #1352's alert owns its own gates; stubbed here with nothing waiting.
       { provide: CatalogueReviewAttentionService, useValue: { read: () => of({ unimportedProductCount: 0, examples: [] }) } },
+      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: false, firstSalesImportAtUtc: null, firstSalesImportBy: null, dismissedAtUtc: null, dismissedBy: null }), dismiss: () => of(undefined) } },
+      { provide: PlatformDiagnosticsAccessService, useValue: { granted$: of(false) } },
+      { provide: RolePreviewService, useValue: { active$: of(false) } },
       { provide: ProviderAvailabilityService, useValue: { featureOffered: () => of(true) } },
       { provide: InventoryCostAttentionService, useValue: { list: () => of([]) } },
       { provide: SupportSessionService, useValue: { active$: of(false) } },
@@ -228,6 +234,7 @@ async function render(doubles: Doubles = {}): Promise<Rendered> {
       {
         provide: AccessService,
         useValue: {
+          access$: of({ status: 'unread' }),
           allows: (capability: string) =>
             capability === 'Dashboard.ViewFinancials' ? doubles.financials ?? of(true) : of(true)
         }
@@ -656,6 +663,9 @@ describe('Dashboard Reorder priorities enrichment reads (issue #1017)', () => {
         { provide: NayaxSaleReviewService, useValue: { summary: () => of({ needsReviewCount: 0, notCountedCount: 0 }) } },
         // Issue #1352's alert owns its own gates; stubbed here with nothing waiting.
       { provide: CatalogueReviewAttentionService, useValue: { read: () => of({ unimportedProductCount: 0, examples: [] }) } },
+      { provide: SalesHistoryReminderService, useValue: { read: () => of({ shown: false, firstSalesImportAtUtc: null, firstSalesImportBy: null, dismissedAtUtc: null, dismissedBy: null }), dismiss: () => of(undefined) } },
+      { provide: PlatformDiagnosticsAccessService, useValue: { granted$: of(false) } },
+      { provide: RolePreviewService, useValue: { active$: of(false) } },
       { provide: ProviderAvailabilityService, useValue: { featureOffered: () => of(true) } },
       { provide: InventoryCostAttentionService, useValue: { list: () => of([]) } },
         { provide: SupportSessionService, useValue: { active$: of(false) } },
@@ -663,6 +673,7 @@ describe('Dashboard Reorder priorities enrichment reads (issue #1017)', () => {
         {
           provide: AccessService,
           useValue: {
+            access$: of({ status: 'unread' }),
             allows: (capability: string) => of(capability === 'Dashboard.ViewFinancials' ? financials : true)
           }
         },

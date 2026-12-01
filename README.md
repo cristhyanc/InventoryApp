@@ -83,7 +83,7 @@ Inventory App/
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) **10.0.100 or newer**. `global.json` at the repository root sets that as the **minimum** .NET 10 SDK feature band with `rollForward: latestFeature`, so any newer 10.0 feature band or patch you have installed is used, while an SDK older than 10.0.100 — or a newer major SDK such as 11.0 — is not. Install a 10.0 SDK if `dotnet --version` run in the repository directory reports an error instead of a 10.0 version.
 - [Node.js 20.11+ or 22](https://nodejs.org/) and npm
 
 A global Angular CLI installation is not required; the npm scripts use the repository's locked CLI version.
@@ -367,6 +367,8 @@ Opening the application signed out shows the public Restockroo landing page at `
 
 A deployment that has a customer identity tenant configured offers a choice first, on the public `/sign-in` page: **Continue with Google or email** or **Sign in with a Microsoft account** — see [Signing in with Google](#signing-in-with-google-issue-711) and [Signing in with an email address and password](#signing-in-with-an-email-address-and-password-issue-712) below. With no such tenant configured, which is the state in source control, nothing changes: **Sign in** redirects straight to the workforce authority with no extra page and no extra click.
 
+The sign-in page itself is unchanged by issue #1259: the Microsoft-hosted flow stays exactly as it is, and the agreement to the published Terms of Use and Privacy Policy is collected at the two moments the Terms themselves name — applying for a business and accepting an invite (see [Starting a business: self-service onboarding](#starting-a-business-self-service-onboarding) and [Accepting an invite](#accepting-an-invite)). Once signed in, both documents are linked from the account menu in the header, each opening in a new tab; signed out, they are in the landing page footer.
+
 Since issue #957 `/sign-in` is drawn like the landing page, in the public layout with no application sidebar or header: a Restockroo header linked to `/home`, a **Back to home** link, and one card headed **Sign in to Restockroo**. Google and email stay one action because they are one Microsoft-hosted flow, where creating an account and resetting a password also happen. The card keeps the warning visible that each sign-in method is a separate account, which does not share business access with the others, so an existing user should sign in the way they did before. The longer verification-code and password-reset help is in a **Help with verification codes and passwords** section that opens on demand. Only the presentation changed: the authorities offered, the redirect each action starts, the return destination and the error handling are the same.
 
 ## Authentication configuration
@@ -481,12 +483,13 @@ Everything above describes what the application does with a customer identity te
 A business is created in one of two ways. The legacy way is the human-invoked `bootstrap-business` command, which adopts the one existing Australian vending operation and creates it already `Active`; see [docs/tenant-rollout.md](docs/tenant-rollout.md). The other, since issue #541, is a **self-service application** behind the `SelfServiceOnboarding:Enabled` flag:
 
 1. Somebody signs in for the first time. `GET /api/me/account-state` reports `NoMembership`, and its `onboardingEnabled` field reports whether this deployment allows an application at all.
-2. They `POST /api/onboarding/business-applications` with the business's name, contact email address, optional ABN, GST registration, IANA time zone and state or territory (issue #933 — one of NSW, VIC, QLD, SA, WA, TAS, ACT or NT). All of those except the ABN are required, the GST registration must be *stated* — a missing field is a `400`, never a recorded `false` — and a state outside those eight is a `400` too, because a business's state is recorded rather than inferred from its time zone or address.
-3. The server creates a **`Pending`** business with those details and makes the applicant its active **Owner**, in one transaction. It decides everything the request did not: the business's identifier, its status, the applicant's role, and who the applicant is (the validated `(tid, oid)` claim pair of their own token). The response carries only the application's name, status and submission instant — no business identifier.
-4. The business is **not usable yet.** Only an `Active` business resolves, so the applicant's very next request is answered with the same `403` as before, and `GET /api/me/account-state` now reports `ApplicationPending` so the application can show them a waiting screen. The new business starts completely empty, with no Nayax connection (`NotConfigured`).
-5. Approving or rejecting an application is a Super Admin decision, made through the [Super Admin businesses API](#super-admin-businesses-api) below (issue #544). Approving sets the business `Active`, so its Owner's next request is served; rejecting records a reason, which `GET /api/me/account-state` reports back to that applicant alone as `ApplicationRejected`, and releases the applicant's membership. The rejected application is kept, and the person may apply again, which creates a new business.
+2. They tick **"I agree to the Terms of Use and the Privacy Policy"** (issue #1259), which the form shows unticked with both documents linked, opening in a new tab; the submit button is disabled until it is ticked.
+3. They `POST /api/onboarding/business-applications` with the business's name, contact email address, optional ABN, GST registration, IANA time zone and state or territory (issue #933 — one of NSW, VIC, QLD, SA, WA, TAS, ACT or NT), **and the version of those documents the page showed** (the effective date string, for example `2026-11-13`, which the page read from `GET /api/me/account-state`). All of those except the ABN are required, the GST registration must be *stated* — a missing field is a `400`, never a recorded `false` — and a state outside those eight is a `400` too, because a business's state is recorded rather than inferred from its time zone or address. A request carrying **no** accepted version, or one that is no longer current, is refused with `400` and "Our Terms of Use have been updated. Please refresh the page and try again."; nothing at all is written. That is the answer an open browser tab serving the previous frontend gets during the few minutes between the API deploy and the frontend one.
+4. The server creates a **`Pending`** business with those details, makes the applicant its active **Owner**, and records **one acceptance** of the published documents, in one transaction. It decides everything the request did not: the business's identifier, its status, the applicant's role, who the applicant is (the validated `(tid, oid)` claim pair of their own token), and which version of the documents is current. The response carries only the application's name, status and submission instant — no business identifier.
+5. The business is **not usable yet.** Only an `Active` business resolves, so the applicant's very next request is answered with the same `403` as before, and `GET /api/me/account-state` now reports `ApplicationPending` so the application can show them a waiting screen. The new business starts completely empty, with no Nayax connection (`NotConfigured`).
+6. Approving or rejecting an application is a Super Admin decision, made through the [Super Admin businesses API](#super-admin-businesses-api) below (issue #544). Approving sets the business `Active`, so its Owner's next request is served; rejecting records a reason, which `GET /api/me/account-state` reports back to that applicant alone as `ApplicationRejected`, and releases the applicant's membership. The rejected application is kept, and the person may apply again, which creates a new business.
 
-Who may apply: an account with **no active membership anywhere** — never a member, released, or previously rejected. An account that already holds an active membership in any business, including a `Pending` or `Deactivated` one, gets `409`. Submitting the identical application again while it is pending returns the application already waiting (`200`, same submission instant) so a lost response cannot create a second business; submitting *different* details is `409`, because changing details an operator is reviewing is a different request. Applications are rate-limited per applicant, and each one emits a structured audit event carrying the actor and the new business id and **no name, email address or ABN**.
+Who may apply: an account with **no active membership anywhere** — never a member, released, or previously rejected. An account that already holds an active membership in any business, including a `Pending` or `Deactivated` one, gets `409`. Submitting the identical application again while it is pending returns the application already waiting (`200`, same submission instant) so a lost response cannot create a second business; submitting *different* details is `409`, because changing details an operator is reviewing is a different request. Applications are rate-limited per applicant, and each one emits a structured audit event carrying the actor and the new business id and **no name, email address or ABN**. A resubmission records **no second acceptance**: it writes no application either, and the agreement the applicant gave the first time is already recorded.
 
 **The flag is `false` in source control and must stay off in production until a human has verified the release gate** — see [docs/tenant-rollout.md § Enabling self-service onboarding](docs/tenant-rollout.md#enabling-self-service-onboarding-issue-541). With it off, the endpoint answers `404` and `onboardingEnabled` is `false`.
 
@@ -572,6 +575,42 @@ catalogue itself, `Business plans (Free, Starter and Pro)` below, is unaffected 
 presentation is off while plan enforcement and billing stay off. Reintroducing pricing on the page is
 tracked separately, for whenever paid plans actually launch.
 
+## Installing Restockroo on a phone or computer
+
+Restockroo is installable (issue #1386): it has a web app manifest, app icons and the metadata
+needed to add it to a home screen or desktop and open it in its own window, with the same sign-in,
+data and behaviour as the ordinary website. There is no offline support yet.
+
+**Install Restockroo** (issue #1387) is the in-app way to install it. It is in the landing page
+header (in the header bar on a wide screen, and at the bottom of the header menu on a phone) and in
+the signed-in user menu, top right. Choosing it shows the browser's own install prompt where the
+browser offers one (Chrome and Edge on Android and desktop); on iPhone or iPad Safari it shows the
+steps below; in any other browser it shows short help. The app never prompts by itself, and the entry
+disappears once Restockroo is running as the installed app or has just been installed. Without the
+entry, the browser's own install feature works as before:
+
+- **iPhone or iPad (Safari)**: open the site in Safari, tap **Share**, then **Add to Home Screen**
+  (keep **Open as Web App** turned on when it is offered), then open Restockroo from the home screen.
+- **Android (Chrome)**: open the site in Chrome, tap the menu (⋮), then **Install app** (or **Add to
+  Home screen**).
+- **Desktop (Chrome or Edge)**: open the site, then use the install icon in the address bar (or the
+  browser menu's **Install Restockroo…** / **Apps → Install this site as an app**).
+
+An app update (once #1388 adds one) never reloads over unsaved work on New/Edit Product, Add/Edit
+Expense, Pick List's Record refill, New/Edit purchase, Machine refill or Sync Restock review
+(issue #1392): each of those screens asks first, the same way it already does for an accidental
+reload or a closed tab.
+
+**Offline indicator (issue #1391).** When the phone or computer reports that it has lost its
+connection, a strip at the top of every signed-in page says "You're offline. Reconnect to continue
+using Restockroo.", in the installed app and in an ordinary browser tab alike. Restockroo is still
+online-only: nothing is saved, queued or retried while offline, and a save that fails shows the same
+error it always did. When the connection comes back the strip disappears and nothing else happens:
+the page is not reloaded or changed, anything you had typed is still there, and nothing is
+resubmitted for you, so check whether a save you made while offline actually went through before
+trying again. The strip is only the device's own report; it cannot tell whether Restockroo's server
+is reachable.
+
 ## The dashboard and the menu
 
 Signed in, `/` is the **Dashboard** in the Restockroo design (issue #972). It changes how the page
@@ -589,8 +628,17 @@ changed, and every "Unavailable" still means unavailable, never zero.
   few of them, links straight to **Import products**, and disappears once they are linked or created
   there. An **Owner** and a **Manager** see it; it counts only products sold in the last 30 days, so
   an old one-off sale of something you do not stock does not nag for ever, and it is not shown at all
-  if Nayax is not connected or during a support session. Its count is the number of alerts actually
-  shown, and the panel is hidden when there is none. It is two columns on a wide screen and one on a
+  if Nayax is not connected or during a support session. A newly connected business also sees
+  **"Import your Nayax sales history"** (issue #1354): syncing only brings in recent sales, so it asks
+  you to import your sales file from Nayax Core, with **Import sales** (opens Admin → Imports) and
+  **Don't remind me**. It goes away for good once a sales file import (the normal upload or a
+  background history import) fully succeeds, or once an **Owner** or **Manager** presses **Don't
+  remind me**, which dismisses it for the whole business; other devices stop showing it the next time
+  the Dashboard loads. A background history import counts once its costs have been worked out, which
+  happens on the next sync or hourly check after it finishes. It is not shown if Nayax is not
+  connected, if your plan does not include the sales file import, if the Imports menu entry is
+  switched off for you, or during a support session. Its count
+  is the number of alerts actually shown, and the panel is hidden when there is none. It is two columns on a wide screen and one on a
   phone, and it offers only the two existing actions, **Open pick list** and **View needs ordering**.
   The reminder keeps its 14-day window and its link that opens Sync Restock from the oldest pending
   date.
@@ -791,8 +839,9 @@ POST /api/members/invites/{inviteId}/cancel
 Opening an invite link (`/invite/:token`) goes straight to an Accept button at `/invite`. The token is taken out of the address bar before anything else runs, including sign-in: it waits in that browser tab's session storage, never in the address bar, history or Microsoft's sign-in redirect, and the Accept page removes it the moment it reads it (an unused one expires after 15 minutes). A signed-out visitor is sent through sign-in first and lands back on `/invite` with the invite still waiting. Reloading the page afterwards asks you to open the invite link again rather than dropping you on another page.
 
 - **Who sees the Accept button.** Someone with no membership anywhere, someone a business revoked, and a rejected applicant — the three account states the redemption endpoint admits — see it. A member, a pending applicant, and anyone whose own membership is deactivated or ambiguous are sent to the page their own account state already calls for instead, because the API would only refuse them.
-- **Every refusal is shown exactly as the API phrases it**: an expired, used, cancelled or invalid link, already belonging to a business, or needing release by the platform administrator first each show their own clear sentence, and the attempt can be retried.
-- **Accepting joins the business immediately.** The application re-checks the signed-in person's access and lands on the dashboard with the role the invite granted — there is nothing further to do and no sign-out to force.
+- **You agree to the Terms of Use and the Privacy Policy as you join** (issue #1259). The page shows an unticked **"I agree to the Terms of Use and the Privacy Policy"** checkbox with both documents linked, opening in a new tab, and the Accept button is disabled until it is ticked. The redemption request carries the version of those documents the page showed, and a request with **no** version, or one that is no longer current, is refused with `400` and "Our Terms of Use have been updated. Please refresh the page and try again." — nothing is written and the invite stays live, so the link still works once the page has been reloaded. That is the answer an open browser tab serving the previous frontend gets during the few minutes between the API deploy and the frontend one.
+- **Every refusal is shown exactly as the API phrases it**: an expired, used, cancelled or invalid link, already belonging to a business, needing release by the platform administrator first, or a stale Terms version each show their own clear sentence, and the attempt can be retried.
+- **Accepting joins the business immediately**, and records **one acceptance** of the published documents for that business in the same transaction as the membership and the closed invite. The application re-checks the signed-in person's access and lands on the dashboard with the role the invite granted — there is nothing further to do and no sign-out to force.
 - See [docs/architecture.md § Invite acceptance page](docs/architecture.md#invite-acceptance-page-issue-535) for the design, the token's one accepted residual, and what each account state is shown.
 
 ## Business plans (Free, Starter and Pro)
@@ -927,6 +976,7 @@ The application stores almost no personal data. It holds a vending business's ow
 - **They decide nothing.** No authorization, membership, role, capability or invitation decision reads either value; a name and an email address are mutable, reassignable and not unique across Entra directories. Changing them in Entra changes what is displayed and nothing else — and not on the member's next request: the refresh is claimed at most once an hour per member (issue #524), so the new name or address appears the first time that member signs in or calls the API more than an hour after the last refresh, not immediately. **Role changes are the contrast and are immediate**: a demotion, revocation or reinstatement applies on that member's very next request ([above](#roles-and-capabilities)), because a role is read from the membership row on every request rather than refreshed on a timer.
 - **They are never logged.** Neither value appears in a log message, a log property or an error, and neither is reachable through the [platform diagnostics API](#platform-diagnostics-api), whose allowlist excludes the membership table entirely. A request made in a support session (`X-Support-Session`) refreshes nothing, so a supporter's own details can never be written into a member's row.
 - **A member who has never signed in has neither value stored**, and no migration, deployment or startup step ever fills them in: the only thing that writes them is that member's own token. Exactly one surface reads them: the Owner-only members list above (issue #533), which shows them to that business's own Owner and reports an explicit `null` for a member who has never signed in. No other API response carries either value, and the audit event for a member change deliberately carries neither.
+- **An acceptance of the Terms of Use and Privacy Policy is recorded as that same Entra pair and nothing else** (issue #1259). When somebody applies for a business or accepts an invite, one row records the agreeing person's `(tid, oid)` pair, the business the agreement was given for, the version of the documents they agreed to, the UTC instant and which of the two acts it was. It carries **no display name and no email address** — not the person's, not the business's — because an identifier is what an agreement has to be attributable to and a name is not. It is written in the same transaction as the application or the redemption, so an agreement never outlives an operation that was rolled back and a recorded operation is never missing its agreement; nothing updates or deletes a row, nothing in the application reads one back, and no log line carries one. A Super Admin view of these records is deliberately a later task.
 - **An invite's note is free text an Owner typed** (issue #531), so it may well name the person being invited. It is stored on the invite row, shown back to that business's own Owners on the invite list, and nothing else: it decides nothing, nothing looks an invite up by it, and it is deliberately absent from the invite audit event. An invite stores no name and no email address of the person it is for — only the role it grants and the Entra pair of the Owner who created it.
 - **Uploaded business documents** (purchase and expense attachments) may contain whatever the supplier's paperwork contains. They are stored outside the API web root, are readable only through authenticated endpoints, and are never committed to this repository.
 - **A scanned receipt is sent to Anthropic to be read, and the scan request itself stores only the business's monthly scan count** (issue #1163, [Scanning a receipt into a purchase draft](#scanning-a-receipt-into-a-purchase-draft-issue-1163)). When a Pro business scans a receipt, what leaves this application is the receipt image or PDF itself and the **names and ids of that business's own products and suppliers** — nothing else about either: no cost, no stock level, no price, no GST rule, no contact detail, and nothing about any other business. A receipt is a supplier's paperwork and may name the business, its site and what it bought. **The scan request itself stores nothing of the receipt**: not the reader's answer, not the draft, and no purchase — the suggestion is returned to the member who asked for it. If the member goes on to save the purchase, the **Add Purchase page attaches that same file to the create request, and it is stored as the purchase's document — exactly as any uploaded receipt would be — unless the member removes it first**; cancelling or never saving leaves nothing stored. The scan is recorded only as a count: the business id, the outcome, how long it took, how many pages and how many tokens, with **no receipt text, file name or product name in any log**. A scan that ended as unavailable also records why (issue #1236): the status the reading service answered, its own error type and message — its message capped at 200 characters on one line, and withheld entirely when it can be seen to quote what the request carried (a product or supplier name of the business, of any length, a piece of the file, part of the key, or a distinctive piece of the instructions sent with it) — and the request id. That message is the one piece of free text any scan log holds; it is the service's own words rather than the receipt's, and what the check cannot recognise — an excerpt too short to tell apart from the service's own wording — is recorded in [docs/architecture.md § Receipt scanning](docs/architecture.md#receipt-scanning-issue-975) rather than claimed away. The error body itself is never logged, because an error body can quote the request back. Since issue #1164 the business's own [monthly scan count](#100-scans-a-month-issue-1164) is stored too, and it is a count in the same sense — a business, a month and a number, with no column that could hold a file name, a supplier, a product, an amount or any part of a draft. Scanning is off entirely unless a key is configured ([`ReceiptScanning__ApiKey`](#configuration-and-secrets)). **Receipt scanning is not the only feature that sends anything to Anthropic**: the [scheduled price collector](#the-scheduled-price-collector-issue-924) also sends shared-catalogue product names and search text to Anthropic as part of its nightly supplier-price search. The published **Privacy Policy** §5, "AI and supplier-price collection" (`/privacy-policy`), is the authority for what each feature sends and stores.
@@ -2340,16 +2390,17 @@ powershell -ExecutionPolicy Bypass -File scripts/validate.ps1
 | 1 | Test agent eval runner | `node --test scripts/run-agent-evals.test.mjs` | yes |
 | 2 | Run agent eval corpus | `node scripts/run-agent-evals.mjs` against `evals/agent/cases/` (see `evals/agent/README.md`) | yes |
 | 3 | Check documentation links and anchors | `node scripts/check-doc-links.mjs` resolves every relative link and heading anchor in README, AGENTS, CLAUDE, CONTRIBUTING, SECURITY and `docs/**/*.md` | yes |
-| 4 | Restore backend | NuGet restore for `backend/InventoryApi/InventoryApi.slnx` | yes |
-| 5 | Verify C# formatting | `dotnet format --verify-no-changes` against the root `.editorconfig` | yes |
-| 6 | Build backend | Release build with .NET analyzers, code-style enforcement and warnings-as-errors | yes |
-| 7 | Test backend with coverage | xUnit suite plus Coverlet line/branch coverage | yes |
-| 8 | Check vulnerable NuGet packages | `dotnet package list --vulnerable --include-transitive` | yes, when a vulnerable package is reported |
-| 9 | Install frontend dependencies | `npm ci` against the committed lock file | yes |
-| 10 | Lint frontend | `npm run lint` (`ng lint`, ESLint + angular-eslint over TypeScript and templates) | yes, on lint **errors** |
-| 11 | Test frontend | `npm run test` (Jest, via `jest-preset-angular`) | yes |
-| 12 | Build frontend | Angular production build | yes |
-| 13 | Audit frontend dependencies | `npm audit` | no, report only |
+| 4 | Validate agent workflow, runner-placement and deployment workflow contracts | `validate-agent-workflows.mjs`, `validate-runner-placement.mjs` and `validate-deployment-workflows.mjs` (each checks the repository's own `.github/workflows/*.yml`) plus their `--test` suites and the related `validate-documentation-impact.test.mjs`, `sonar-new-issues.test.mjs` and `deployment-migration-preflight.test.mjs` unit tests, all offline; the same checks `.github/workflows/validate.yml` runs, so a broken contract fails here instead of only in CI | yes |
+| 5 | Restore backend | NuGet restore for `backend/InventoryApi/InventoryApi.slnx` | yes |
+| 6 | Verify C# formatting | `dotnet format --verify-no-changes` against the root `.editorconfig` | yes |
+| 7 | Build backend | Release build with .NET analyzers, code-style enforcement and warnings-as-errors | yes |
+| 8 | Test backend with coverage | xUnit suite plus Coverlet line/branch coverage | yes |
+| 9 | Check vulnerable NuGet packages | `dotnet package list --vulnerable --include-transitive` | yes, when a vulnerable package is reported |
+| 10 | Install frontend dependencies | `npm ci` against the committed lock file | yes |
+| 11 | Lint frontend | `npm run lint` (`ng lint`, ESLint + angular-eslint over TypeScript and templates) | yes, on lint **errors** |
+| 12 | Test frontend | `npm run test` (Jest, via `jest-preset-angular`) | yes |
+| 13 | Build frontend | Angular production build | yes |
+| 14 | Audit frontend dependencies | `npm audit` | no, report only |
 
 ### Backend code quality
 
@@ -2384,7 +2435,7 @@ What a run does, and why it is safe to repeat:
 - It starts the API as the dedicated **E2ETest** host on `http://127.0.0.1:5199` against a throwaway SQLite database under `frontend/inventory-app/e2e/.artifacts/` (git-ignored, deleted at the start of every run), and the Angular application on `http://127.0.0.1:4300`. Your own `inventory.db` is never opened.
 - That host, and only that host, authenticates the suite's synthetic test actors instead of real Microsoft Entra sign-in, and seeds two synthetic businesses with a small catalogue. See [docs/architecture.md § End-to-end testing authentication](docs/architecture.md#end-to-end-testing-authentication-issue-46) for the scheme and its fail-closed safeguards; the backend suite in `backend/Inventory.IntegrationTests/Auth/` proves it cannot be reached in any other environment, and those tests *are* part of `scripts/validate.sh`.
 - It registers no Nayax HTTP client at all, so no run can reach the live Nayax operator account.
-- Tests run serially against that one host, each on its own seeded product, and the covered workflows are the reorder → supplier order → receive-as-purchase chain, the positive-magnitude stock correction, purchase create/edit/delete inventory effects, the COGS/profit-unavailable report state, and two-business isolation.
+- Tests run serially against that one host, each on its own seeded product, and the covered workflows are the reorder → supplier order → receive-as-purchase chain, the positive-magnitude stock correction, purchase create/edit/delete inventory effects, the COGS/profit-unavailable report state, two-business isolation, and the pages a business with no Nayax connection sees (Business B; Business A has a synthetic connection so provider pages open for it, and can never reach Nayax because the E2E host has no Nayax HTTP client) — Dashboard with its provider panels locked, Machines with no provider machine review panel, and a provider report showing the connection-required state (issue #1276). Those three wait for the authoritative `NotConfigured` connection-status answer before judging a locked state, and assert over every request the browser *attempted* — not only the ones that were answered — that none answered 5xx and none went to a Nayax host; a fourth test in the same file proves that recorder detects an attempt that fails before any response, against a reserved address that resolves nowhere.
 - A few files answer a rendered-layout question instead of a workflow, because jsdom computes no layout: the New Product form's geometry at 1440px and 375px (issue #892), and the New Product **Name** catalogue suggestions at 1440px and 390px — the labelled size rows, arrow-key and tapped selection on a real touchscreen, the Name/Unit Label prefill, the tracking opt-out, free text and no sideways scrolling (issue #1052). The suggestion lookup alone is answered in the browser there, because the E2E fixture seeds no master products; everything else on those pages is the real API.
 
 Failure output (screenshots and traces) is written under `frontend/inventory-app/e2e/.artifacts/test-results/`; open a trace with `npm --prefix frontend/inventory-app/e2e exec -- playwright show-trace <path>`.
@@ -2438,6 +2489,10 @@ Screenshots: [Add, filled, 1440px](docs/screenshots/issue-1029/add-filled-1440px
 - **Title.** A new purchase opens on today's date with a suggested title made from the supplier and the date
   (for example "Sample Wholesale — 24 Oct 2026"), which follows the supplier and date until you type a title of
   your own. Nothing ever replaces a title you typed, or the title of a purchase you are editing.
+- **Title and notes length** (issue #1286). A title may be up to 200 characters and the notes 2,000
+  (measured without the spaces around them); the fields stop there, and a longer value is refused with a
+  message naming the field and the limit, with nothing saved. A purchase saved before these limits with
+  longer text keeps it and can still be edited; only new over-long text is refused.
 - **Invoice number (optional).** The supplier's own receipt or invoice number, beside the supplier, date and
   title in **Purchase details**. Leave it empty if you have none — nothing about the purchase changes either
   way. What you type is stored without the spaces around it (" INV-123 " is saved as "INV-123"), up to 100
@@ -2789,6 +2844,12 @@ does not manage.
   unique within the business (compared without case, so
   "Drinks" and "drinks" are the same category). Creating a product with an opening quantity records
   the initial restock movement it always did, at the optional initial unit **cost**.
+- **Length limits** (issue #1286). A product's name may be up to 200 characters, its SKU and unit
+  label 100 and its description 2,000; a category's name 200 and its description 2,000 (measured
+  without the spaces around them). The form's fields stop at those lengths, and the API refuses a
+  longer value with `400` and a message naming the field and the limit, saving nothing. A product or
+  category saved before these limits with a longer value keeps it, and can still be edited and saved
+  with other fields changed; only a new over-long value is refused.
 - **Create a product from a catalogue suggestion, and have its supplier prices tracked from the
   start** (issue #1051). `POST /api/products` takes two optional extras: `selectedMasterProductId` —
   one of the shared catalogue products the lookup `GET /api/products/master-product-suggestions`
@@ -3310,6 +3371,10 @@ more.
   same dialog filled in with that supplier. One form serves both: Name, Contact name, Phone, Email,
   Website and Address, with **Create supplier** or **Save changes** as the primary action beside
   **Cancel**.
+- **Length limits** (issue #1286). Name and Contact name may be up to 200 characters, Phone 50, Email
+  254 and Address 500 (the website keeps its own 2048). The fields stop there; a longer value is refused
+  against that field with nothing saved, and a supplier saved before these limits with a longer value
+  can still be edited with other fields changed.
 - **On a desktop** it is a centred panel about 600px wide that never grows past the window — the
   fields scroll inside it and the action row stays visible. **On a phone** it is a full-screen form
   with the fields stacked, clear of the notch and the home indicator, and you can still pinch to
@@ -4101,10 +4166,18 @@ machine list there was came from the fleet read.
   no error.
 - **Read-only support sessions are unchanged.** Every write control on these screens is still hidden
   or disabled in a support session, exactly as before.
-- **Only a Machine refill names a machine (issue #1156).** On Stock History's **Adjust stock** panel
-  the Machine field is enabled only when the reason is **Machine refill**. Choosing another reason
-  clears a machine you had picked, so a Restock, Sale, Damaged, Expired or Correction movement is
-  recorded without one. Movements already recorded against a machine keep it.
+- **Only a Machine refill names a machine (issue #1156), and it must name one (issue #1331).** On
+  Stock History's **Adjust stock** panel the Machine field is enabled only when the reason is
+  **Machine refill**. Choosing another reason clears a machine you had picked, so a Restock, Sale,
+  Damaged, Expired or Correction movement is recorded without one. Movements already recorded against
+  a machine keep it. For a **Machine refill** the machine is now **required**: the field is labelled
+  `Machine *`, and applying without one is refused ("Choose the machine this refill moves stock to or
+  from.") and records nothing - a refill with no machine changed storage stock but never reached any
+  machine's stock. A Machine refill also asks for a **Direction** instead of a signed quantity:
+  **Into the machine (from storage)**, which is chosen for you, or **Back to storage (from the
+  machine)**. You type the number of units as a positive number for either one, and the hint says
+  what happens ("Storage goes down by 5 and the machine goes up by 5."), so "Machine refill 5" is a
+  refill and no longer a return. Choosing another reason clears the direction.
 
 #### Stock History layout (issue #1156)
 
@@ -4500,6 +4573,9 @@ of the live Nayax fleet — so a business with no provider had no machines.
   fleet read. With no usable provider the live section is not shown at all, and the page is the local
   machine list alone; if the fleet read fails for some other reason (an outage, a transport failure),
   the page says so in place of that section instead of looking like a business with no machines.
+- **A machine name may be up to 200 characters** (issue #1286), measured without the spaces around
+  it. Add and Rename stop there, and the API refuses a longer name with `400` and a message naming the
+  limit. A machine saved before this limit with a longer name keeps it.
 - **Create a machine** with `POST /api/local-machines`, which answers the created machine with its
   new id. A machine needs a name and nothing else. Names are deliberately **not** unique within a
   business: two machines in one corridor may legitimately both be called "Level 3", and nothing

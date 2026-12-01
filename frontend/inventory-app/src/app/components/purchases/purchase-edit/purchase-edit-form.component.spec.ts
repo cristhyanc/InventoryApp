@@ -773,3 +773,103 @@ describe('PurchaseEditFormComponent template (issue #475)', () => {
     }
   });
 });
+
+describe('PurchaseEditFormComponent field length limits (issue #1286)', () => {
+  const render = async (stored: Purchase) => {
+    await TestBed.configureTestingModule({ imports: [PurchaseEditFormComponent] }).compileComponents();
+
+    const fixture = TestBed.createComponent(PurchaseEditFormComponent);
+    fixture.componentInstance.products = PRODUCTS;
+    fixture.componentInstance.suppliers = [];
+    fixture.componentInstance.purchase = stored;
+    const saved: PurchaseUpdatePayload[] = [];
+    fixture.componentInstance.saveRequested.subscribe((payload) => saved.push(payload));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return { fixture, component: fixture.componentInstance, host: fixture.nativeElement as HTMLElement, saved };
+  };
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('gives the title and notes inputs the server limits as their maxlength', async () => {
+    const { host } = await render(purchase({ notes: 'Price went up' }));
+
+    expect(host.querySelector('#editTitle')?.getAttribute('maxlength')).toBe('200');
+    expect(host.querySelector('#editNotes')?.getAttribute('maxlength')).toBe('2000');
+  });
+
+  it('opens and saves a purchase whose stored notes are already longer than the limit', async () => {
+    const legacyNotes = 'n'.repeat(2400);
+    const { component, host, saved } = await render(purchase({ notes: legacyNotes }));
+
+    const notes = host.querySelector<HTMLTextAreaElement>('#editNotes')!;
+    expect(notes.hasAttribute('maxlength')).toBe(false);
+    expect(notes.classList).not.toContain('ng-invalid');
+
+    component.editForm.title = 'Weekly restock (corrected)';
+    component.submit();
+
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toEqual(expect.objectContaining({ title: 'Weekly restock (corrected)', notes: legacyNotes }));
+  });
+
+  it('applies the limit again once the over-long stored notes themselves are changed', async () => {
+    const { fixture, component, host } = await render(purchase({ notes: 'n'.repeat(2400) }));
+
+    component.editForm.notes = 'n'.repeat(2399);
+    fixture.detectChanges();
+
+    expect(host.querySelector('#editNotes')?.getAttribute('maxlength')).toBe('2000');
+  });
+});
+
+describe('PurchaseEditFormComponent unsaved changes (issue #1392)', () => {
+  it('opens on a stored purchase with nothing dirty', () => {
+    const { component } = createForm(purchase());
+
+    expect(component.dirty).toBe(false);
+  });
+
+  it('is dirty once a field is edited', () => {
+    const { component } = createForm(purchase());
+
+    component.editForm.title = 'Weekly restock (renamed)';
+
+    expect(component.dirty).toBe(true);
+  });
+
+  it('is dirty once a line is edited', () => {
+    const { component } = createForm(purchase());
+
+    component.onLineQuantityChange(component.editItems[0], 5);
+
+    expect(component.dirty).toBe(true);
+  });
+
+  it('is dirty once a line is added or removed', () => {
+    const { component } = createForm(purchase());
+
+    component.addEditItem();
+
+    expect(component.dirty).toBe(true);
+  });
+
+  it('treats a value changed back to what is stored as unchanged', () => {
+    const { component } = createForm(purchase());
+
+    component.editForm.title = 'Something else';
+    component.editForm.title = 'Weekly restock';
+
+    expect(component.dirty).toBe(false);
+  });
+
+  it('opens a different purchase with nothing dirty, even after the previous one was edited', () => {
+    const { component } = createForm(purchase());
+    component.editForm.title = 'Weekly restock (renamed)';
+
+    component.purchase = purchase({ id: 8, title: 'Monthly restock' });
+
+    expect(component.dirty).toBe(false);
+  });
+});

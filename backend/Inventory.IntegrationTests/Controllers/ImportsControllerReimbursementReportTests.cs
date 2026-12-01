@@ -288,7 +288,8 @@ public class ImportsControllerReimbursementReportTests
                 new InventoryApi.Tests.Application.Imports.FakeNayaxSalesImportTransactions(),
                 Mock.Of<Inventory.Application.Costing.ICostSale>(),
                 Mock.Of<Inventory.Application.Costing.IRebuildProductCost>(),
-                InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself()),
+                InventoryApi.Tests.Application.Nayax.FakeNayaxProductLinkStore.EveryIdLinkedToItself(),
+                new global::InventoryApi.Tests.Application.Imports.RecordingFirstSalesImportRecorder()),
             // The sales history upload and its status read (issue #1304) take no part in these
             // cases, which are about the reimbursement report upload.
             new UploadNayaxSalesHistory(

@@ -14,9 +14,11 @@ using Inventory.Application.Expenses;
 using Inventory.Application.Gst;
 using Inventory.Application.Imports;
 using Inventory.Application.InventoryCounting;
+using Inventory.Application.Legal;
 using Inventory.Application.MachineStock;
 using Inventory.Application.MachineStockSync;
 using Inventory.Application.Machines;
+using Inventory.Application.Maintenance;
 using Inventory.Application.Members;
 using Inventory.Application.Nayax;
 using Inventory.Application.NayaxFeeSettings;
@@ -203,6 +205,12 @@ public static class InfrastructureServiceCollectionExtensions
         // applicant's own membership row supplied, and the business it creates is its own owner, so
         // no statement here names an id that came from a request.
         services.AddScoped<IBusinessApplicationStore, EfBusinessApplicationStore>();
+        // The recorded acceptance of the Terms of Use and Privacy Policy (issue #1259), which both
+        // of the two surfaces above write one row through. Scoped like every adapter here, so it
+        // runs on the request's own denied-scope context and inside the same write transaction the
+        // application or the redemption opened on it; the one tenant-owned insert it makes goes
+        // through AppDbContext.BeginLegalAcceptanceWrite's narrow window.
+        services.AddScoped<ILegalAcceptanceStore, EfLegalAcceptanceStore>();
         // The Super Admin's business directory and the two decisions on an application (issue
         // #544) - the first platform-admin surface that writes, and the only request path that
         // reads across every business through AppDbContext. A separate, deliberately tiny adapter
@@ -499,6 +507,13 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<INayaxSalesHistoryImportJobStore, EfNayaxSalesHistoryImportJobStore>();
         services.AddScoped<INayaxSalesHistoryImportJobQueue, EfNayaxSalesHistoryImportJobQueue>();
         services.AddScoped<IPendingInventoryCostRebuildStore, EfPendingInventoryCostRebuildStore>();
+        // The sales date-range index's planner statistics (issue #1287, the repository owner's
+        // decision of 24 November 2026). Scoped because it issues its three statements on whatever
+        // AppDbContext its scope holds - the startup scope for the initial collection, the history
+        // import's per-business scope for the refresh a finished import asks for - and because it
+        // holds nothing between calls. It reads and writes nothing tenant-owned either way: see
+        // SqliteSalesDateRangeStatistics.
+        services.AddScoped<ISalesDateRangeStatistics, SqliteSalesDateRangeStatistics>();
         // The provider catalogue review (issue #738), the catalogue import's one persistence
         // adapter since issue #739. Scoped like every other adapter here: both
         // operations read and write one caller's resolved business through the request's own
@@ -508,6 +523,7 @@ public static class InfrastructureServiceCollectionExtensions
         // The Dashboard's unimported-provider-product read (issue #1352): stored sales and stored
         // products of the caller's own business, through the central query filters.
         services.AddScoped<IUnimportedProviderProductReader, EfUnimportedProviderProductReader>();
+        services.AddScoped<ISalesHistoryReminderStore, EfSalesHistoryReminderStore>();
         services.AddScoped<INayaxSalesImportStore, EfNayaxSalesImportStore>();
         // The uploaded sales import's own write-locked transaction (issue #1300). Scoped like every
         // other adapter here: it opens BEGIN IMMEDIATE on the request's own AppDbContext, which is

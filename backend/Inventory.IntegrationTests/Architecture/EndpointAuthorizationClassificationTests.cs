@@ -497,6 +497,10 @@ public class EndpointAuthorizationClassificationTests
     // for.
     [InlineData("api/imports/nayax-sales-history", "POST", Capability.ImportsRun)]
     [InlineData("api/imports/nayax-sales-history/jobs", "GET", Capability.ImportsRun)]
+    // Issue #1354's Dashboard sales history reminder: its only action is to open the sales file
+    // import, so reading it and dismissing it carry the capability that runs that import.
+    [InlineData("api/imports/sales-history-reminder", "GET", Capability.ImportsRun)]
+    [InlineData("api/imports/sales-history-reminder/dismiss", "POST", Capability.ImportsRun)]
     // Issue #1149's uploaded Nayax reimbursement report ZIP: uploading one is running the import, and
     // the two reads that report what became of one are readable by exactly the members who may run it.
     [InlineData("api/imports/reimbursement-report", "POST", Capability.ImportsRun)]

@@ -109,11 +109,7 @@ public sealed class UploadPurchase
         // The document's own rules, unchanged, and only when there is a document (issue #976).
         if (IsDocumentInvalid(file)) return null;
 
-        // Nothing stands in for the uploaded file's name when there is no uploaded file, so a
-        // purchase with no document has to be named. Refused before anything is validated further,
-        // because it is a property of the request rather than of the data it refers to.
-        if (file is null && string.IsNullOrWhiteSpace(fields.Title))
-            throw new InvalidOperationException(PurchaseDocumentPolicy.TitleRequiredWithoutDocumentMessage);
+        EnsureTextIsAcceptable(file, fields);
 
         if (fields.SupplierId.HasValue && !await _store.SupplierExistsAsync(fields.SupplierId.Value, cancellationToken))
             return null;
@@ -152,6 +148,8 @@ public sealed class UploadPurchase
         var productIds = items.Select(item => item.ProductId).Distinct().ToList();
         if (productIds.Count > 0 && !await _store.AllProductsExistAsync(productIds, cancellationToken))
             throw new InvalidOperationException("One or more purchase products do not exist.");
+
+        await EnsureNoProductIsRetiredAsync(productIds, cancellationToken);
 
         // The same UTC instant the host clock used to supply directly, now through the port so the
         // default is deterministic and testable; the persisted value for a given instant is unchanged.
@@ -283,6 +281,47 @@ public sealed class UploadPurchase
             supplierOrderCompletion?.DecisionFingerprint,
             [.. items.Select(item => new PurchaseFingerprintLine(
                 item.ProductId, item.Quantity, item.UnitCost, item.GstClassification))]);
+
+    /// <summary>
+    /// The request's own text rules, refused before anything is validated further because they are
+    /// properties of the request rather than of the data it refers to.
+    /// </summary>
+    private static void EnsureTextIsAcceptable(PurchaseFileInput? file, PurchaseFields fields)
+    {
+        // Nothing stands in for the uploaded file's name when there is no uploaded file, so a
+        // purchase with no document has to be named.
+        if (file is null && string.IsNullOrWhiteSpace(fields.Title))
+            throw new InvalidOperationException(PurchaseDocumentPolicy.TitleRequiredWithoutDocumentMessage);
+
+        // The free-text limits (issue #1286), judged on the submitted title and notes - a title that
+        // falls back to the document's file name is not a submitted title - before anything is written.
+        if (PurchaseFieldLengthPolicy.ValidateCreate(fields.Title, fields.Notes) is { } lengthError)
+            throw new InvalidOperationException(lengthError);
+    }
+
+    /// <summary>
+    /// A retired product must not be offered to purchase from (issue #1249): every item on a create
+    /// is a new line, so naming one at all is refused. Called before the document's storage is
+    /// reserved, so an ordinary submission naming a retired product writes not a single byte.
+    ///
+    /// <para>This is the friendly early answer and deliberately not the guarantee. The authoritative
+    /// refusal is <see cref="IPurchaseStore.CreateAsync"/>'s, taken inside the write transaction,
+    /// because a product retired between this read and that write would otherwise be restocked,
+    /// costed and rebuilt by a purchase it may not appear on at all. Both apply the same Domain
+    /// rule.</para>
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// One of <paramref name="productIds"/> names a retired product, which the message names too.
+    /// </exception>
+    private async Task EnsureNoProductIsRetiredAsync(
+        IReadOnlyCollection<long> productIds, CancellationToken cancellationToken)
+    {
+        if (productIds.Count == 0) return;
+
+        var retiredProducts = await _store.FindRetiredProductsAsync(productIds, cancellationToken);
+        if (PurchaseRetiredProductPolicy.NewLineRefusal(retiredProducts) is { } refusal)
+            throw new InvalidOperationException(refusal);
+    }
 
     private static bool IsDocumentInvalid(PurchaseFileInput? file) =>
         file is not null

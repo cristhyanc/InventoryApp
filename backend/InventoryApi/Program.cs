@@ -4,6 +4,7 @@ using Inventory.Application.Access;
 using Inventory.Application.Commissions;
 using Inventory.Application.ConnectedMachines;
 using Inventory.Application.Imports;
+using Inventory.Application.Maintenance;
 using Inventory.Application.Members;
 using Inventory.Application.Nayax;
 using Inventory.Application.NayaxReconciliation;
@@ -458,6 +459,13 @@ if (E2ETestEnvironment.IsEnabled(builder.Environment))
     // comes from AddNayaxLynxClient, which hands the reader the inner typed client rather than the
     // port it decorates.
     builder.Services.AddScoped<IConnectedMachineFleetReader, NayaxConnectedMachineFleetReader>();
+
+    // The connection-test check runner (issue #536) is the other half of what AddNayaxLynxClient
+    // would otherwise register, and NayaxConnectionController's constructor needs it to resolve at
+    // all - including for its one read-only status action, which touches no Nayax port itself
+    // (issue #1276). Registering no real HTTP client for it here is what keeps this host unable to
+    // reach a live operator account with a pasted test pair, same as the fleet client above.
+    builder.Services.AddScoped<INayaxConnectionCheckRunner, E2ETestNayaxConnectionCheckRunner>();
 }
 else
 {
@@ -473,9 +481,15 @@ else
 // Nayax call needs, so an environment that uses Nayax must have a key provisioned. See
 // Inventory.Infrastructure.Nayax.NayaxTokenProtectionOptions and README.md § Configuration and
 // secrets.
+//
+// The dedicated end-to-end testing host is the one exception, and only when it was given no key:
+// it generates one random in-memory key per process, so its fixture can store the synthetic Nayax
+// connection the browser suite's connected business needs (see E2ETestNayaxTokenProtection).
 builder.Services.AddNayaxTokenProtection(
-    builder.Configuration.GetSection(NayaxTokenProtectionOptions.SectionName).Get<NayaxTokenProtectionOptions>()
-        ?? new NayaxTokenProtectionOptions());
+    E2ETestNayaxTokenProtection.Resolve(
+        builder.Configuration.GetSection(NayaxTokenProtectionOptions.SectionName).Get<NayaxTokenProtectionOptions>()
+            ?? new NayaxTokenProtectionOptions(),
+        builder.Environment));
 
 // Receipt scanning (issue #1163, child of #975). Registered for every environment: with no
 // ReceiptScanning:ApiKey the feature is simply off - POST /api/purchases/scan answers 503 and
@@ -664,6 +678,18 @@ using (var scope = app.Services.CreateScope())
     await SubscriptionEnforcementStartup.ReportAsync(
         app.Services.GetRequiredService<ISubscriptionEnforcementFlag>(),
         scope.ServiceProvider.GetRequiredService<ISubscriptionGrandfatheringStore>(),
+        loggerFactory,
+        CancellationToken.None);
+
+    // The sales date-range index's planner statistics (issue #1287), last in this block because it
+    // has to run after the schema step that may just have created the index. It collects only when
+    // the policy says the recorded statistics are missing or stale, so the usual cost of this line
+    // is one COUNT(*) over the sales table and no write lock; it never stops startup, because a
+    // slower query plan is not a reason to refuse to serve requests. See
+    // SalesDateRangeStatisticsStartup for the trigger, the bounds and what a finished sales history
+    // import does instead.
+    await SalesDateRangeStatisticsStartup.CollectAsync(
+        scope.ServiceProvider.GetRequiredService<ISalesDateRangeStatistics>(),
         loggerFactory,
         CancellationToken.None);
 }

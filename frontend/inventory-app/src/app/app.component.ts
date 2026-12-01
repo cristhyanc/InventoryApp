@@ -6,11 +6,14 @@ import { Subject, Subscription, catchError, defer, filter, map, of, retry, switc
 import packageJson from '../../package.json';
 import { ToastContainerComponent } from "./components/shared/toast-container.component";
 import { IconComponent } from './components/shared/icon.component';
+import { OfflineBannerComponent } from './pwa/offline-banner.component';
 import { LoadingIndicatorComponent } from './components/shared/loading-indicator.component';
 import { BreadcrumbsComponent } from './layout/breadcrumbs/breadcrumbs.component';
 import { BottomNavComponent } from './layout/bottom-nav.component';
 import { RolePreviewBannerComponent } from './layout/role-preview-banner.component';
 import { RolePreviewMenuComponent } from './layout/role-preview-menu.component';
+import { InstallAppEntryComponent } from './pwa/install-app-entry.component';
+import { InstallHelpDialogComponent } from './pwa/install-help-dialog.component';
 import { PRIMARY_NAVIGATION_ID, SidebarNavComponent } from './layout/sidebar-nav.component';
 import { SupportSessionBannerComponent } from './layout/support-session-banner.component';
 import { SupportSessionBlockedComponent } from './layout/support-session-blocked.component';
@@ -122,13 +125,16 @@ import { isPublicLayoutRoute } from './public/public-layout';
     BottomNavComponent,
     UserMenuComponent,
     IconComponent,
+    OfflineBannerComponent,
     ToastContainerComponent,
     LoadingIndicatorComponent,
     BreadcrumbsComponent,
     SupportSessionBannerComponent,
     SupportSessionBlockedComponent,
     RolePreviewBannerComponent,
-    RolePreviewMenuComponent
+    RolePreviewMenuComponent,
+    InstallAppEntryComponent,
+    InstallHelpDialogComponent
   ],
   templateUrl: './app.component.html'
 })

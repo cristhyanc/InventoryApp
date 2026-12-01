@@ -1,7 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { convertToParamMap, ActivatedRoute, provideRouter, Router } from '@angular/router';
-import { Observable, of, throwError } from 'rxjs';
-import { PurchaseUploadComponent } from './purchase-upload.component';
+import { Observable, Subject, of, throwError } from 'rxjs';
+import {
+  PURCHASE_SAVE_IN_FLIGHT_LEAVE_WARNING,
+  PURCHASE_UNSAVED_LEAVE_WARNING,
+  PurchaseUploadComponent
+} from './purchase-upload.component';
+import { confirmPurchaseUploadLeave } from './purchase-upload-leave.guard';
 import { PurchaseService } from '../../services/purchase.service';
 import { SupplierService } from '../../services/supplier.service';
 import { SupplierOrderService } from '../../services/supplier-order.service';
@@ -1647,5 +1652,130 @@ describe('PurchaseUploadComponent duplicate warning (issue #1247)', () => {
     harness.component.checkForPossibleDuplicate();
 
     expect(harness.component.duplicateWarning).toBeNull();
+  });
+});
+
+describe('PurchaseUploadComponent unsaved changes (issue #1392)', () => {
+  let confirmSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  });
+
+  afterEach(() => confirmSpy.mockRestore());
+
+  it('lets an untouched form go without asking', () => {
+    const { component } = createHarness(null);
+
+    expect(component.hasUnsavedChanges).toBe(false);
+    expect(component.confirmLeave()).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('asks before leaving a changed form, and keeps every entered value when the operator declines', () => {
+    const { component } = createHarness(null);
+
+    component.form.title = 'Weekly restock';
+
+    expect(component.confirmLeave()).toBe(false);
+    expect(confirmSpy).toHaveBeenCalledWith(PURCHASE_UNSAVED_LEAVE_WARNING);
+    expect(component.form.title).toBe('Weekly restock');
+  });
+
+  it('counts a chosen receipt file alone as unsaved work', () => {
+    const { component } = createHarness(null);
+
+    component.onReceiptChange(new File(['content'], 'invoice.pdf', { type: 'application/pdf' }));
+
+    expect(component.hasUnsavedChanges).toBe(true);
+  });
+
+  it('counts a scanned receipt as unsaved work', () => {
+    const { component } = createHarness(null);
+    const file = new File(['content'], 'invoice.pdf', { type: 'application/pdf' });
+
+    component.onScanned({
+      file,
+      draft: { lines: [], usage: { month: '2026-11', used: 1, remaining: 99, limit: 100 } }
+    });
+
+    expect(component.hasUnsavedChanges).toBe(true);
+  });
+
+  it('does not count a supplier order prefill as unsaved work', () => {
+    const { component } = createHarness('9');
+
+    expect(component.hasUnsavedChanges).toBe(false);
+  });
+
+  it('asks the browser to confirm a reload only while there is something to lose', () => {
+    const { component } = createHarness(null);
+
+    const clean = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    component.onBeforeUnload(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    component.form.title = 'Renamed';
+    const dirty = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    component.onBeforeUnload(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+
+  it('asks while a save is in progress', () => {
+    const pending = new Subject<Purchase>();
+    const harness = readyToUpload();
+    harness.purchaseService.upload = jest.fn(() => pending.asObservable());
+
+    harness.component.upload();
+
+    expect(harness.component.leaveWarning()).toBe(PURCHASE_SAVE_IN_FLIGHT_LEAVE_WARNING);
+    expect(harness.component.confirmLeave()).toBe(false);
+    expect(confirmSpy).toHaveBeenCalledWith(PURCHASE_SAVE_IN_FLIGHT_LEAVE_WARNING);
+  });
+
+  it('asks nothing on the way out after a successful save, and sends the same payload as before', () => {
+    const { component, upload } = readyToUpload();
+
+    component.upload();
+
+    expect(component.leaveWarning()).toBeNull();
+    expect(component.confirmLeave()).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(uploadedItems(upload)).toEqual([{ productId: 5, quantity: 3, unitCost: 2 }]);
+  });
+
+  it('keeps asking after a failed save, because nothing was stored', () => {
+    const upload = jest.fn(() => throwError(() => new Error('refused')));
+    const harness = createHarness(null);
+    harness.purchaseService.upload = upload;
+    harness.component.selectedFile = new File(['content'], 'invoice.pdf', { type: 'application/pdf' });
+    harness.component.form.title = 'Weekly restock';
+    harness.component.addItem();
+    const item = harness.component.items[0];
+    item.productId = 5;
+    harness.component.onLineQuantityChange(item, 3);
+    harness.component.onLineTotalChange(item, 6);
+
+    harness.component.upload();
+
+    expect(harness.component.leaveWarning()).toBe(PURCHASE_UNSAVED_LEAVE_WARNING);
+  });
+
+  it('asks nothing on an explicit Cancel, even though it discards what was typed', () => {
+    const { component, navigate } = createHarness(null);
+
+    component.form.title = 'Weekly restock';
+    component.cancel();
+
+    expect(navigate).toHaveBeenCalledWith(['/purchases']);
+    expect(component.confirmLeave()).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('is wired as the canDeactivate guard of both purchase upload routes', () => {
+    const guarded = { confirmLeave: jest.fn(() => false) };
+
+    expect(TestBed.runInInjectionContext(() => confirmPurchaseUploadLeave(guarded, null!, null!, null!))).toBe(false);
+    expect(guarded.confirmLeave).toHaveBeenCalled();
   });
 });

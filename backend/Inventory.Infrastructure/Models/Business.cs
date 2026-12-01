@@ -195,6 +195,42 @@ public class Business
     [JsonIgnore]
     public ExternalProvider? SalesProvider { get; set; }
 
+    /// <summary>
+    /// When this business's first Nayax sales file import fully succeeded (issue #1354): the uploaded
+    /// import once its cost rebuild and the save of the rebuilt costs finished, or the background
+    /// history import once its job was recorded as finished - in either case with at least one row
+    /// imported or updated. Written once, by one conditional update that fills it only while it is
+    /// <c>null</c>, together with <see cref="FirstSalesImportByDirectoryTenantId"/> and
+    /// <see cref="FirstSalesImportByObjectId"/>; never changed afterwards. <c>null</c> for every
+    /// business that existed before the column, and nothing backfills it.
+    /// </summary>
+    [JsonIgnore]
+    public DateTime? FirstSalesImportAtUtc { get; set; }
+
+    /// <summary>The Entra tenant (<c>tid</c>) of the member who ran that first import.</summary>
+    [JsonIgnore]
+    public string? FirstSalesImportByDirectoryTenantId { get; set; }
+
+    /// <summary>The Entra object id (<c>oid</c>) of the member who ran that first import.</summary>
+    [JsonIgnore]
+    public string? FirstSalesImportByObjectId { get; set; }
+
+    /// <summary>
+    /// When an Owner or Manager dismissed the sales history reminder for the whole business
+    /// (issue #1354). Set once, like <see cref="FirstSalesImportAtUtc"/>, together with the two
+    /// columns naming who dismissed it; there is no undo in this release.
+    /// </summary>
+    [JsonIgnore]
+    public DateTime? SalesImportReminderDismissedAtUtc { get; set; }
+
+    /// <summary>The Entra tenant (<c>tid</c>) of the member who dismissed the reminder.</summary>
+    [JsonIgnore]
+    public string? SalesImportReminderDismissedByDirectoryTenantId { get; set; }
+
+    /// <summary>The Entra object id (<c>oid</c>) of the member who dismissed the reminder.</summary>
+    [JsonIgnore]
+    public string? SalesImportReminderDismissedByObjectId { get; set; }
+
     public DateTime CreatedAtUtc { get; set; }
 
     [JsonIgnore]

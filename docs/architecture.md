@@ -30,6 +30,28 @@ default; a different value can only come from an App Service application setting
 (`ConnectionStrings__DefaultConnection`), which is Azure configuration outside this repository and
 not verifiable from source.
 
+**The native engine.** The SQLite engine itself is pinned, not inherited: `InventoryApi.csproj`
+references `SQLitePCLRaw.lib.e_sqlite3` **2.1.13** directly — whose bundled native SQLite is
+**3.53.3** — and `SQLitePCLRaw.core` in `Inventory.Infrastructure` is held on the same stable
+version, so every SQLitePCLRaw package in the graph (`core`, `bundle_e_sqlite3`,
+`provider.e_sqlite3`, `lib.e_sqlite3`) resolves to one stable 2.1.13 (issue #1290). The direct
+reference exists because the engine version is a deployment fact rather than a package-graph
+accident: `InventoryApi`'s publish output is what carries the native library
+(`runtimes/<rid>/native/[lib]e_sqlite3.*`) to App Service, so the composition root is where that
+version is chosen — exactly as it chooses the EF provider and the connection string. Never express
+it as a version range or a prerelease; `NativeSqliteLibraryTests`
+(`backend/Inventory.IntegrationTests/Infrastructure/Sqlite/`) reports `SELECT sqlite_version()` and
+fails if a pin ever moves the engine below 3.53.3.
+
+Only two of those four packages are pinned directly and NuGet enforces no version equality between
+package ids, so the alignment itself is a checked invariant rather than a property of a green build:
+`SqlitePclRawPackageAlignmentTests`, beside the test above, reads the `obj/project.assets.json` that
+`dotnet restore` writes for every project of `backend/InventoryApi/InventoryApi.slnx` and fails if
+the family resolves to more than one version, to a prerelease, or without one of its four members —
+and if an assets file is missing, rather than passing vacuously. It reports the resolved
+package/version set to the test output, so every `scripts/validate.sh` run records which engine
+package the backend actually resolved.
+
 **Where the file lives and what persists.** Azure App Service keeps exactly one directory durable
 across process restarts and reboots, and shared across every instance if the plan ever scales to
 more than one: `/home` (Windows: `d:\home`), mounted from the platform's own storage rather than
@@ -92,6 +114,73 @@ over the same file. That is one more reason — independent of the single-writer
 App Service plan for this app must stay pinned to a single instance: scaling out would not just
 exceed SQLite's single-writer model, it would put WAL's own coordination mechanism on storage it
 does not support.
+
+**Reads that must not grow with the whole sales table.** About fourteen queries in
+`Inventory.Infrastructure` — the dashboards, the money reports and reconciliation — select sales by a
+`MachineAuthorizationTime` range, and no index held that instant, so each of them read every sale the
+business had ever stored: 145–226 ms for a one-day or one-month total on a synthetic database of
+500,000 sales per business (audit #1226, finding DB-02). Migration
+`20261123120000_AddNayaxSalesDateRangeIndex` adds `IX_NayaxSales_BusinessId_MachineAuthorizationTime`
+(issue #1287), which leads with the business like every other tenant-owned index here and cost 21.4%
+of the file (131.9 MB → 160.2 MB) and 0.80 s to build at that size
+(`NayaxSalesDateRangeIndexSizeBenchmark`, the opt-in measurement).
+
+The index alone was not enough, and this is the part worth understanding. A date range that *names*
+its business searches the index outright, but the reports and dashboards do not name it: the tenant
+query filter is translated as `(@unrestricted OR "BusinessId" = @business)`, which constrains the
+index's leading column not at all — the same `OR` that made issue #1304 index `ProductId` on its own.
+SQLite reaches the index for those reads by *skip-scan*, and it enables a skip-scan only for an index
+that carries planner statistics, so on a database that has never run `ANALYZE` the planner keeps
+choosing the full table scan. **The application therefore collects those statistics itself** (the
+repository owner's decision of 24 November 2026 on issue #1287), and the policy is deliberately small:
+
+- **What is collected.** `ANALYZE "IX_NayaxSales_BusinessId_MachineAuthorizationTime"` — that one
+  index and nothing else, which is the narrowest scope SQLite offers. One `sqlite_stat1` row is
+  written. `Inventory.Infrastructure.Persistence.SqliteSalesDateRangeStatistics` is the only thing
+  that issues it, behind the Application port `ISalesDateRangeStatistics`; its three statements are
+  raw SQL that names no business, no entity and no tenant column, and it is unreachable from a request
+  path.
+- **The two triggers.** API startup, immediately after the schema step that may just have applied the
+  index migration (`InventoryApi.Bootstrap.SalesDateRangeStatisticsStartup`); and a *finished*
+  background sales history import, which is the one path that can add 250,000 sales between two
+  restarts (`Inventory.Application.Imports.ProcessNayaxSalesHistoryImportJob`, after the job is
+  recorded Completed and outside every batch transaction). There is no timer, no cron entry, no new
+  scheduler and no request path that collects anything, and sales trickling in from the Nayax queue
+  reader deliberately trigger nothing.
+- **The bounds.** `Inventory.Domain.Maintenance.SalesDateRangeStatisticsPolicy` decides from two
+  numbers — what the recorded statistics say the table holds, and what it holds now. It collects when
+  there are no statistics and the table holds at least 1,000 sales, or when the table has grown or
+  shrunk by a factor of four since the last collection; otherwise it collects nothing and takes no
+  write lock. So the number of collections over the life of a database is about `log₄(sales / 1,000)`
+  — nine of them between the floor and 250 million sales — and an ordinary restart pays one
+  `COUNT(*)`.
+- **An initial database collects nothing.** A brand-new deployment with no sales is below the floor,
+  at this startup and every later one, until the business has actually traded.
+- **Cancellation and failure.** A host that is stopping stops: cancellation propagates. A database
+  failure does not — a write lock held past the 30-second busy timeout is reported as `Unavailable`
+  and logged, never raised, because a slower query plan must not stop the API from starting or turn a
+  completed import into a failed one. The next trigger decides again from the state it finds.
+- **Write lock and storage.** Measured at the audit's size (1,000,000 sales): the initial collection
+  holds the write lock 0.10 s and adds one 4 KB page; a refresh holds it 0.11 s and adds nothing,
+  overwriting the row it already had; deciding the statistics are current takes no write lock at all.
+  Index creation, initial collection and refresh are measured and reported separately by
+  `NayaxSalesDateRangeIndexSizeBenchmark`.
+- **The one wider planner effect.** Loading an index's statistics also sets SQLite's row estimate for
+  the *table* that index is on, so every query over `NayaxSales` now costs its alternatives against a
+  true row count instead of SQLite's built-in guess. No other table is described at all, and the other
+  three `NayaxSales` indexes gain no statistics and therefore no skip-scan of their own.
+- **It cannot change a row or a figure.** `ANALYZE` reads index keys and writes aggregate counts, and
+  SQLite's results do not depend on which plan produced them. No query, report, dashboard, tenant
+  predicate, authorization rule or existing index changed for any of this.
+
+What guards all of it is `NayaxSalesDateRangeIndexMigrationTests`, on a real database file: it starts
+from a populated database with no statistics whatsoever, exercises the real collection path — no test
+runs `ANALYZE` — and then runs `EXPLAIN QUERY PLAN` on the SQL EF actually generates for the shared
+business-date sales selection (issue #1250) and for the Dashboard summary card, asserting that both
+search the index. Beside it, the bounded refresh is exercised as history grows, a brand-new database is
+asserted to collect nothing, and both businesses' rows and money-report figures are asserted identical
+either side of a collection. No operator-facing step or configuration setting is introduced: there is
+nothing for a human to run, which is why `README.md` and the operator documentation are unaffected.
 
 **Monitoring signals that indicate SQLite pressure** — none of these are wired into automated
 alerting today (that is future work, not part of this change), but are the observable evidence
@@ -1603,6 +1692,8 @@ There is exactly one exception to the two bullets above, and it exists so the br
 
 **What the host swaps, and nothing else.** `AddInventoryApiAuthentication` (`InventoryApiAuthenticationExtensions`) makes one either/or decision: the E2E host registers `E2ETestAuthenticationHandler` and no other scheme, and **every** other environment — Production, Development, the backend suite's `Testing`, and any future one — registers the real `AddMicrosoftIdentityWebApi` bearer scheme this composition always registered — and, in those other environments alone and only when one is configured, the pinned customer identity scheme of issue #710, which this host never gets whatever is configured. There is no public method that registers the test scheme, so no other part of the application can add it to a host. The same gate also registers `E2ETestNayaxLynxClient` (`Adapters/Nayax/`) in place of the real Nayax HTTP client, so the E2E host has nothing configured that could call the live operator account, and `E2ETestFixture` seeds the suite's two synthetic businesses into the disposable database that host was pointed at.
 
+**`GET api/settings/nayax-connection/status` answers this host's own fail-closed state, not a 500 (issue #1276).** `NayaxConnectionController`'s one constructor binds all four of its actions, two of which (`Test` and `Retest`) take `INayaxConnectionCheckRunner` — a port `AddNayaxLynxClient` registers beside the real Nayax HTTP client everywhere else, and that the E2E host, by design, never calls `AddNayaxLynxClient` at all. Before this issue that left the port unregistered in this host, so the controller could not be constructed for *any* of its actions — including the one read-only status read, which touches no Nayax port itself and depends only on `INayaxConnectionStore`, registered unconditionally. Every status read therefore answered `500`, and the frontend's shared availability signal (`ProviderAvailabilityService`) reads a failed status probe as `unknown`, which fails **open** (`providerFeatureOffered`) — so a page that must lock without Nayax opened anyway, and the one case audited on #1225 (FE-05/FE-12) was the Machines page going on to show the provider machine review panel and call `POST /api/machine-link-review`, which 500s for a business with no connection at all, a state production never reaches. `E2ETestNayaxConnectionCheckRunner` (`Adapters/Nayax/`) is the fix, on the same pattern as `E2ETestNayaxLynxClient`: it is registered only in this host, lets the controller resolve, and throws rather than invent a result for the one member (`RunAsync`) a test or re-test would call, because no seeded E2E business has a live operator account to test one against. For a seeded business that stores no Nayax credentials (Business B, below), the status this host now answers is the same one production gives such a business — `NotConfigured`, with no outbound call — which is what lets the browser suite assert the real locked states instead of the old fail-open ones. Production and Development are unchanged: both still register `INayaxConnectionCheckRunner` through `AddNayaxLynxClient`, exactly as before. The Dashboard is the one page that does not decide from that status read: it takes its provider answer from its own summary, whose live-fleet "Needs refill" section is withheld with `NayaxNotConnected` only when the fleet read is refused. `E2ETestNayaxLynxClient` therefore asks the production `INayaxRequestCredentialProvider` for the business's credential before every read, as the real client's credential handler does, and so refuses a business with no stored connection with the same `NayaxNotConnectedException`; reorder and the Dashboard then answer storage-only, as production does for such a business. The credential is never sent anywhere — this host still has no Nayax HTTP client. **One connected business, one without.** With the status answered for real and the fleet read gated, a business with no stored connection sees every provider-locked page locked, so the journeys that test a provider page itself (the AVCO transition layout, the Pick List products dropdown) need a business that has one. `E2ETestFixture` therefore stores a synthetic `Ready` connection for Business A — a synthetic operator id and token, encrypted with the host's own `INayaxTokenProtector` — and none for Business B, which is the business `business-without-nayax-pages.e2e.ts` uses. When the E2E host is given no token key, `E2ETestNayaxTokenProtection` generates one random 256-bit key in memory per process; the E2E database is deleted before every run, so no ciphertext outlives its key, and no key material is configured, committed or logged. Every other environment keeps its configured key or the fail-closed protector, unchanged. The synthetic token can never be sent anywhere: this host registers no Nayax HTTP client, and Business A's fleet reads answer an empty fleet.
+
 **It authenticates; it does not authorise.** The synthetic principal carries the same `(tid, oid)` claim pair and the same `scp: access_as_user` scope a real access token carries, from a closed, compile-time set of three synthetic actors (`E2ETestActors`). Everything after authentication is the production pipeline: `[Authorize]`, `[RequiredScope]`, `BusinessScopeMiddleware`, the `BusinessMembership` lookup, the tenant query filters and `BusinessOwnershipEnforcer`. One of the three actors is deliberately given no membership, so the suite proves that an authenticated caller outside every business is refused `403`. The `X-E2E-Test-Actor` header only chooses between those three already-permitted identities, exactly as a bearer token identifies a user; a missing, unknown, blank or repeated value authenticates nobody and the request is answered `401`. The fixture itself never runs unscoped: businesses and memberships are not tenant-owned rows, and every tenant-owned row it writes goes through a `BusinessScope` resolved to one business, so `UnscopedBusinessScope` stays reserved for the three human-invoked commands.
 
 **The frontend half is a build replacement, not a runtime flag.** `src/app/auth/browser-auth-providers.ts` holds the real MSAL wiring (`MSAL_INSTANCE`, `MsalGuard`, `MsalInterceptor`, …) that `app.config.ts` spreads into the application config. The `e2e` build configuration in `angular.json` — and only that configuration — replaces that one module with `browser-auth-providers.e2e.ts`, which lets the router through, stubs `MsalService`/`MsalBroadcastService` so no MSAL call reaches `login.microsoftonline.com`, and registers no HTTP interceptor and therefore attaches no token. A production or development bundle does not contain that module at all, so there is nothing in it to enable.
@@ -1753,6 +1844,7 @@ Issue #526 is #502's second and last enforcement slice. The twelve controllers #
 | Admin → Reimbursement Report (`/admin/imports/reimbursement-report`, issue #1152) | `POST api/imports/reimbursement-report`, `GET api/imports/reimbursement-report/jobs`, `GET api/imports/reimbursement-report/jobs/{jobId}` | `Imports.Run` | ✘ | ✔ | ✔ |
 | Products → Import products (`/products/import`, issue #888) | the catalogue import, which is `POST api/catalogue-review` and `POST api/catalogue-review/apply` since issue #739 | `Imports.Run` | ✘ | ✔ | ✔ |
 | Dashboard → Needs attention, "Nayax products are selling but aren't in your products" (issue #1352) | `GET api/catalogue-review/attention` | `Imports.Run` | ✘ | ✔ | ✔ |
+| Dashboard → Needs attention, "Import your Nayax sales history" (issue #1354) | `GET api/imports/sales-history-reminder`, `POST api/imports/sales-history-reminder/dismiss` | `Imports.Run` | ✘ | ✔ | ✔ |
 | Reports → Site Commissions, Admin → Site Commission Agreements | `api/site-commissions` (report, agreements, and `POST api/site-commissions/agreements/{agreementId}/end` since issue #1254) | `SiteCommissions.Manage` | ✘ | ✔ | ✔ |
 | Admin → Integrations (called Nayax Settings until issue #729) | `api/settings/nayax-processing-fee-rates` (read and save) | `Integration.Manage` | ✘ | ✘ | ✔ |
 | Business Settings (the page is issue #549) | `GET`/`PUT api/business/settings` (issue #548) | `Business.Manage` | ✘ | ✘ | ✔ |
@@ -1938,13 +2030,13 @@ A person belongs to one business at a time. That was always the resolution rule 
 
 The boundary above fails closed, and until this slice it also failed *silently*: an authenticated person with no usable membership got the same public `403` whether nobody had ever approved them, their membership had been revoked, their business had been deactivated — or, since issue #540's lifecycle status, was still awaiting a decision on its application or had been refused — or their records were ambiguous. That response is right for every business endpoint — the caller has earned no detail — but it leaves the frontend nothing to show them but a bare error. Issue #523 adds one endpoint that tells the caller about their own account, and the marker that lets them reach it.
 
-**`GET /api/me/account-state`** returns exactly three fields and nothing else:
+**`GET /api/me/account-state`** returns exactly four fields and nothing else:
 
 ```json
-{ "state": "Member", "onboardingEnabled": false, "rejectionReason": null }
+{ "state": "Member", "onboardingEnabled": false, "rejectionReason": null, "legalVersion": "2026-11-13" }
 ```
 
-`state` is a published `Inventory.Domain.Tenancy.AccountState` name. `onboardingEnabled` is the deployment's `SelfServiceOnboarding:Enabled` flag, read through the same `ISelfServiceOnboardingFlag` port the apply endpoint reads (issue #541, see [Self-service business application](#self-service-business-application-issue-541)) — it describes the deployment and never the caller, so a member sees it too while the endpoint still refuses them — and `rejectionReason` is non-null only for `ApplicationRejected`, which issue #540's business lifecycle status made reachable — it is the business's own recorded reason, and the only thing about that business the response ever carries. The response names **no business** — not a name, not an id, not whether one exists — because the caller may be somebody no business has approved, and the state alone is what decides the screen. The middleware's public `403` body is unchanged: this endpoint is the only place the distinction is visible, and only for the caller's own identity.
+`state` is a published `Inventory.Domain.Tenancy.AccountState` name. `onboardingEnabled` is the deployment's `SelfServiceOnboarding:Enabled` flag, read through the same `ISelfServiceOnboardingFlag` port the apply endpoint reads (issue #541, see [Self-service business application](#self-service-business-application-issue-541)) — it describes the deployment and never the caller, so a member sees it too while the endpoint still refuses them — and `rejectionReason` is non-null only for `ApplicationRejected`, which issue #540's business lifecycle status made reachable — it is the business's own recorded reason, and the only thing about that business the response ever carries. `legalVersion` (issue #1259) is `Inventory.Domain.Legal.LegalTerms.CurrentVersion`, reported for every state for the same reason `onboardingEnabled` is: it describes the published documents rather than the caller. It is here because this is the one endpoint the two callers who have to agree to something — somebody applying for a business and somebody accepting an invite — can reach, and because the frontend sending back what it read is what stops the two sides drifting; see [Recorded acceptance of the Terms of Use](#recorded-acceptance-of-the-terms-of-use-issue-1259). The response names **no business** — not a name, not an id, not whether one exists — because the caller may be somebody no business has approved, and the state alone is what decides the screen. The middleware's public `403` body is unchanged: this endpoint is the only place the distinction is visible, and only for the caller's own identity.
 
 **The precedence is the rule, and first match wins.** `AccountStatePolicy` (Domain) decides:
 
@@ -2109,6 +2201,8 @@ A late refusal is the same refusal as every other unusable invite: the generic `
 
 **What the response says, and what it refuses to say.** `200 { "role": "…" }`, and nothing else — no business name, no business id, no membership key, no token. The caller is a member from the next request onwards and reads their business's name from `GET /api/me/access` like everybody else, which keeps the one endpoint a person with no membership may call from publishing a business in *any* of its three answers.
 
+**Since issue #1259 the request also carries the accepted legal version, and the redemption also records it.** `acceptedLegalVersion` has to be `Inventory.Domain.Legal.LegalTerms.CurrentVersion`, and that is checked **first of all** — before the token's own shape, before the eligibility read and before the transaction — so a page serving the previous Terms is told to reload rather than told something about an invite it cannot act on, and so the refusal reveals nothing about any invite. A missing or stale version is `400` with `LegalTerms.StaleVersionMessage` and writes nothing; the invite is left live, so the same link still works once the page has been reloaded. On the committed path exactly one acceptance row is appended inside the same transaction, after `MarkUsedAsync` has succeeded, for the business the **invite** named and at the instant the invite was consumed — so a late refusal takes it back with the membership write. See [Recorded acceptance of the Terms of Use](#recorded-acceptance-of-the-terms-of-use-issue-1259).
+
 **What this slice does not do.** No invite creation or cancellation (#531 above), no member management (#533), and no self-service application or approval (#507/#509/#541). The invite acceptance page is issue #535's task, which is what now calls this route — see [Invite acceptance page](#invite-acceptance-page-issue-535). There is **no schema change**: the ownership change is declared in the model and the index set is the one the `AddMemberInvites` migration already created, which `MigrationRelocationTests`' no-pending-model-changes assertion confirms.
 
 **What proves this slice.** `InviteRedemptionApiTests` (the whole pipeline over two seeded businesses and the real migration history: the Owner-creates-then-stranger-joins workflow end to end with the account state before and after, the response carrying only the role, the joiner's own display name and email stored on the new membership, a revoked member rejoining by reactivating their own row rather than gaining a second, the invite deciding which business is joined, every unusable invite and every blank or near-miss token answered with one `400` and writing nothing, the same link refused the second time, an existing member and a pending-business member refused with `409` while keeping their own access and leaving the invite live, the deactivated-business caller's own sentence, a rejected applicant admitted, `401` unauthenticated, `403` without the delegated scope, the same business-less caller refused by every other endpoint, and the audit event carrying neither the token nor any name while a refused redemption is audited as nothing), `EfMemberInviteRedemptionStoreTests` (the relational adapter under the denied scope every redemption carries: the lookup by hash and not by the token, an unknown and an ambiguous token both not found, closed invites and closed businesses reported exactly as stored, the membership lookup confined to one business and one identity, the creation's columns and instants, the filtered index still refusing a second active membership, the conditional reactivation declining for an active row and another business's, display values refreshed without erasing what a silent token did not report, the conditional close declining for every non-live state and another business's invite, a rolled-back transaction leaving no membership and no used invite, and the denied context still reading and writing no business data), `MemberInviteRedemptionConcurrencyTests` (two real writers on a real SQLite file through the shared `MembershipWriteRaceHarness`: the same invite twice leaving exactly one membership and one correctly-attributed row, two invites from two businesses for one identity leaving one membership and one *unused* invite, the same race on two revoked rows reactivating exactly one, and the sequential replay changing nothing), `RedeemMemberInviteTests` (the decisions over fakes: the order of the reads and writes inside the transaction, every write naming the business the invite reported, the lookup by hash and never the token, the three admitted and four refused account states with their two sentences, an invite used or a row reactivated between the read and the write granting nothing, and nothing audited for a refused redemption — and issue #608's timing regressions, where a hook moves a `FakeClock` past the expiry while the write lock is awaited and again between the authoritative read and the consumption, at the expiry instant and one tick past it, with a still-live redemption recording the instants it really happened at), `MemberInviteRedemptionExpiryTests` (the same boundary against a real SQLite file and the real stores, which is where the rollback is actually proved: a membership this attempt inserted and a revoked row it reactivated are both gone when the consumption is refused, the invite is exactly as it was seeded, nothing is audited, and a live redemption persists the admission instant on the membership and the consumption instant on the invite and the audit event) and `MemberInviteRedemptionPolicyTests` plus `BusinessOwnershipCoverageTests` (the deterministic rules, and the ownership decision itself: four declared global tables, the invite carrying no query filter, and its token hash still unique per business).
@@ -2209,9 +2303,37 @@ Until this slice a business existed in exactly one way: a human ran `bootstrap-b
 
 **Rate-limited per applicant, and audited.** `Inventory.Application.Onboarding.BusinessApplicationRateLimiter` is a sliding window — five submissions per identity per ten minutes — claimed *before* the membership read and the write, so simultaneous submissions cost one allowance each rather than all passing a count nothing has incremented yet. The identity is the bucket because there is no business to rate-limit by and the validated `(tid, oid)` pair is the only thing a request cannot choose; validation failures are deliberately *not* counted, so correcting a typo in a form is not what runs somebody out of attempts. It is in-process state, like `NayaxConnectionTestRateLimiter` and `MemberProfileRefreshThrottle`, and holds one lock over the whole table because this endpoint is called a handful of times per person in a lifetime and an indivisible "expire, decide, record, clear out" is worth more than concurrency here. The refusal is `429` with `Retry-After` and a fixed sentence naming no count, no window and no business. `Inventory.Application.Onboarding.IBusinessApplicationAudit`, emitted by `InventoryApi.Adapters.Onboarding.LoggingBusinessApplicationAudit` as one structured `ILogger` event with the request's correlation id, records one committed application: the actor's `(tid, oid)` pair, the new business id and the instant — and structurally **no business name, contact address, ABN, GST registration, display name or email address**, because the entry type has no field for any of them. A refused submission and a resubmission are audited as nothing, since neither created a business.
 
+**Since issue #1259 the request also carries the accepted legal version, and the write also records it.** `acceptedLegalVersion` has to be `Inventory.Domain.Legal.LegalTerms.CurrentVersion`, and that is checked **before** the form's own rules and before the allowance is claimed: a page serving the previous Terms has nothing to correct, so telling it what is wrong with a field would send the person back to a screen whose submission is refused whatever they type. A missing or stale version is `400` with `LegalTerms.StaleVersionMessage` — "Our Terms of Use have been updated. Please refresh the page and try again." — and writes nothing at all. On the committed path exactly one acceptance row is appended inside the same transaction, after the business whose key it names has been created, stamped with the same instant; a resubmission appends none, because it writes no application either. See [Recorded acceptance of the Terms of Use](#recorded-acceptance-of-the-terms-of-use-issue-1259) for the record, the write window and why the version is a Domain constant.
+
 **What this slice does not do.** Approving or rejecting an application (#509) and the application form itself (#543 now calls this route from the form at `/apply`; see [Business application form](#business-application-form-issue-543)), email notifications, billing and tenant switching are all out of scope. It changes no existing business, no membership but the applicant's own new one, and no schema.
 
 **What proves this slice.** `BusinessApplicationPolicyTests` (the delegation to the settings policy including its own length bound, the resubmission comparison over validated values, and the refusal wording for every account state — none of which names a business, a role or a member), `ApplyForBusinessTests` (the decisions over fakes with the real write guard: the flag checked before anything is read or validated, validation before an allowance is spent, the creation happening inside the transaction in the order `begin → eligibility read → create → commit`, the application instant sampled after the write lock was granted, one audit event after the commit, every refusal and its sentence, the pending-business row missing or no longer `Pending` refused rather than reported back, and the rate limit refusing without reading or writing anything), `BusinessApplicationRateLimiterTests` (the window, its edge, the per-identity bucket including two GUID spellings of one identity, a clock that moved backwards, and the clear-out never resetting a live allowance), `EfBusinessApplicationStoreTests` (the relational adapter under the denied scope every application carries: the created columns and instants, the applicant's display values stored and absent ones left absent, no Nayax connection and no business data created, the existing business untouched, the filtered one-active-membership index still refusing, both central enforcers refusing and storing nothing, the read reporting a business that never applied and an undeclared status exactly as stored, and the denied context still reading and writing no business data), `BusinessApplicationConcurrencyTests` (two real writers on a real SQLite file through the shared `MembershipWriteRaceHarness`: an invite and an application by one identity leaving exactly one active membership with the loser leaving nothing behind, the same race for a revoked identity, two applications by one identity creating exactly one business whichever way they interleave — with every attempt answered either by that one application or by the membership conflict, and the conflicting interleaving itself proved deterministically by an application whose eligibility read missed a committed one, which is refused and leaves no business row behind — two applications by two identities both succeeding, and the sequential resubmission changing nothing), `BusinessApplicationApiTests` (the whole pipeline on a host with the flag on: the first-sign-in workflow end to end with the account state before and after, the response naming no business id or contact detail, the applicant's own display values on the new membership, every validation rule answering `400` and writing nothing, the same unbindable bodies still answering `[ApiController]`'s `400` (and `401`/`403` without authentication or scope) with the flag on, each refusal with its sentence and the existing member keeping their own access, the released and the rejected applicant both admitted with the rejected application kept, the resubmission answered with the waiting application and the differing one refused, `401`, the missing-scope `403`, the same business-less caller refused by every other endpoint, a pending applicant refused by every normal endpoint, the `429` with `Retry-After`, and the audit event carrying no name or email address while a refusal and a resubmission are audited as nothing), `BusinessApplicationDisabledApiTests` (the shipped default on its own host: the generic `404` for a well-formed, a malformed and an ineligible submission alike, and for every body MVC cannot bind — truncated JSON, a wrongly typed field, an empty body and one with no media type — with nothing written, authentication and the scope still required and still `401`/`403` for those unbindable bodies, `onboardingEnabled` reported as `false`, and the existing business unaffected) and `EndpointAuthorizationClassificationTests`/`MembershipNotRequiredEndpointAllowlistTests` (the reviewed allowlist entry and the marker's own rules).
+
+#### Recorded acceptance of the Terms of Use (issue #1259)
+
+The published Terms of Use say "By accepting these terms when registering or joining a business, you agree to them". Until this slice nothing showed, linked or recorded that acceptance: the only links to `/terms-of-use` and `/privacy-policy` were in the signed-out landing footer, neither request body carried an accepted version, and nothing was stored. Issue #1259 makes the sentence true at both of the moments it names.
+
+**The version is one Domain constant, and the frontend never holds a copy.** `Inventory.Domain.Legal.LegalTerms.CurrentVersion` is `2026-11-13` — the documents' effective date as an ISO-8601 calendar date, which is what the acceptance row stores and what a request carries. It is a published fact about the documents this build shipped rather than a deployment setting, so it is a constant and not a port: a deployment that could configure its own Terms version could record an agreement to something nobody published. `GET /api/me/account-state` reports it as `legalVersion`, for **every** account state, because it describes the documents rather than the caller — exactly as `onboardingEnabled` describes the deployment. That endpoint is the right place for it because it carries the same membership-not-required marker the two endpoints that collect an agreement do, so the two callers who have no other endpoint can read it. The frontend sends back what it read, so what a page offered and what the server accepts cannot drift. The one value that *is* duplicated by necessity is the human-readable effective date the published pages show (`public/legal/legal-effective-date.ts`, "13 November 2026"), and `frontend/inventory-app/src/app/architecture/legal-version-contract.guard.spec.ts` reads the real `LegalTerms.cs` and fails if the two ever name different dates.
+
+**The comparison is exact, and a mismatch is a `400` asking for a refresh.** `LegalTerms.RequireCurrent` accepts the constant and nothing else — not a blank, not surrounding whitespace, not another spelling of the same date — and throws `DomainValidationException` with `LegalTerms.StaleVersionMessage` otherwise. It returns the **constant** rather than the submitted string, so a stored row can only ever name the version this build published. The sentence names no version: which version a stale page held is not something the person who has to refresh can act on. Both use cases apply it before anything is read or written, so a refused request writes nothing and — on the application path — spends no rate-limit allowance.
+
+**The deploy window this exists for is accepted, not engineered around.** The API deploys about five minutes before the frontend, and open tabs keep old code, so for a short window an old page can submit without a version. The owner's decision (14 November 2026) is one release, with that window answered by the refusal above rather than by a two-release rollout that accepted a missing version first. Applications and invite redemptions are rare, and the old page gets a sentence that says exactly what to do.
+
+**One row per committed application or redemption.** `Inventory.Infrastructure.Models.BusinessLegalAcceptance` records the agreeing person's Entra `(tid, oid)` pair, the business the agreement was given for, the version, the UTC instant and the context — `BusinessApplication` or `InviteRedemption` (`Inventory.Domain.Legal.LegalAcceptanceContext`, spaced like `BusinessStatus` with no `0`). It carries **no display name and no email address**, for the reason the invite and application audit entries carry none: an identifier is what an agreement has to be attributable to, and a name is mutable, reassignable and personal. Nothing updates or deletes a row and nothing in the application reads one back — the port, `Inventory.Application.Legal.ILegalAcceptanceStore`, has one method and it is an insert — because an agreement that could be edited or withdrawn would not be evidence. A Super Admin view of them is explicitly out of this issue's scope.
+
+**There is deliberately no unique index.** One person may legitimately accept more than once for one business: a revoked member who rejoins on a new invite agreed again, and that is a separate fact rather than a duplicate. A uniqueness constraint over the actor pair would turn a correct redemption into a database error. What keeps the count right is the use cases — an application or a redemption writes exactly one row, and a resubmission that writes no application writes no acceptance either.
+
+**It is written in the operation's own transaction, which is why it is a row rather than a log event.** A log is delivered by a pipeline nobody can roll back, and "a business somebody started with no record of the agreement they gave" and "a record of an agreement whose application was rolled back" are both states this must not be able to reach. The application path writes it after `EfBusinessApplicationStore.CreateAsync` — the business id it names is the key the database assigned to the row that operation created — and stamps it with the same instant as the business and the membership. The redemption path writes it after `MarkUsedAsync` has succeeded, for the business the invite row named and at the instant the invite was consumed, so a late refusal takes it back with everything else.
+
+**The sixth reviewed denied-scope write window.** The row is a fact about one business, so it is tenant-owned with nothing added — `AppDbContext` gives it the business key, the index, the query filter and the ownership stamp. But both paths that write one carry a **denied** `BusinessScope`, because somebody applying for a business has no membership and somebody joining one does not have it yet, and `BusinessOwnershipEnforcer` refuses every tenant-owned write under a denied scope. `AppDbContext.BeginLegalAcceptanceWrite(businessId)` is the narrow, reviewed exception, and it is the narrowest of the six: **one** entity type, **one** state — an insert, never an update and never a delete — and one business, whose id is the key the operation's own write transaction produced or read off the invite, never a value a request supplied. The method is `internal`, its only caller is `Inventory.Infrastructure.Persistence.EfLegalAcceptanceStore`, which takes it around one `SaveChanges`; a lease may be taken only while the scope is `Denied`, so no member's request and no support session can open one; and only one lease of any kind may be open at a time. Nothing becomes readable: the query filters do not consult the lease, so a tenant-owned read still matches nothing and there is no `IgnoreQueryFilters` over the acceptance table anywhere. Stamping goes through the same `StampOrVerifyNewRow` every ordinary insert uses, so a row arriving with another business's key is refused rather than silently re-owned. See [AGENTS.md § Tenant ownership and data isolation](../AGENTS.md#tenant-ownership-and-data-isolation).
+
+**The migration is additive and backfills nothing.** `AddBusinessLegalAcceptances` creates the table with the central `BusinessId` index and one `(BusinessId, AcceptedAtUtc)` index — a business's acceptances in the order they happened, which is how the evidence is read. No existing member is asked to accept and no row is invented for anybody: asking existing members is a follow-up, and a backfilled acceptance would record an agreement nobody gave.
+
+**Its designer carries a frozen target model, written out rather than borrowed.** The environment this migration was authored in has no `dotnet ef` tool, so the body, the snapshot and the designer were written by hand — but a designer's `TargetModel` is *this migration's* schema, a historical fact, and a designer that returned `new AppDbContextModelSnapshot().Model` would make that fact change every time a later migration updated the snapshot. `20261122000000_AddBusinessLegalAcceptances.Designer.cs` therefore holds a self-contained generated-style `BuildTargetModel` — the complete model as of this migration, the form `dotnet ef migrations add` emits — and refers to nothing mutable. It is the first hand-written designer in this history to record a model; the earlier ones record none at all and say so, which is a different and weaker answer that this migration does not repeat and does not change (`AddPriceCollectorResults`' designer explains that older convention).
+
+**Where the agreement is collected, and where the documents are linked.** `access/legal-agreement.component.ts` is the unticked, required checkbox reading "I agree to the Terms of Use and the Privacy Policy" with both documents linked and opening in a new tab; `/apply` and `/invite` both compose it, and both disable their submit button until it is ticked. Each page captures `legalVersion` from the account state it already reads and sends that captured value, so what is stored is the version the page showed when the box was ticked. An account state that could not be read leaves the version `null`, which the API refuses with the refresh sentence — the honest answer, rather than a page inventing a version. Signed-in pages link both documents from the account menu (`layout/user-menu.component.ts`), which is on every one of them. The sign-in page is untouched: it is the Microsoft-hosted flow. See [docs/design/restockroo-legal-pages.md § Where the two pages are linked from](design/restockroo-legal-pages.md#where-the-two-pages-are-linked-from-issue-1259).
+
+**What proves this slice.** `LegalTermsTests` (the published constant's form, the exact comparison and every near miss, and the refusal sentence naming no version), `ApplyForBusinessTests` and `RedeemMemberInviteTests` (the version judged before the form's rules and before the token, a refusal spending no allowance and writing nothing, the acceptance written inside the transaction in order, the instant it carries, and a resubmission or a late refusal recording none), `GetAccountStateTests` (the version reported for every state, including for an unidentifiable caller), `EfLegalAcceptanceStoreTests` (the relational adapter under the denied scope both paths carry, on a database migrated from empty to latest: the stamped row and its columns, a rolled-back transaction leaving nothing, two acceptances for one business both kept, the window unlocking nothing else while open and closing again afterwards, a resolved scope unable to take one at all, and the row unreadable from a denied scope and from another business), `AddBusinessLegalAcceptancesMigrationTests` (the upgrade from the migration immediately before it over a database that already holds two businesses, three memberships and two invites: the table and its two indexes added, every one of those rows preserved, the table arriving empty, an acceptance then recorded against a business that predates the upgrade and readable only from it, and `Down` dropping that table and nothing else), `BusinessApplicationApiTests` and `InviteRedemptionApiTests` (the whole pipeline: the account state publishing the version, a missing and a stale version refused with the sentence and writing nothing — with the invite left live — exactly one acceptance written on success with no display name or email address in it, and none written for a resubmission or any refusal), `MeAccountStateApiTests` (the response's exact field set), and the frontend's `legal-version-contract.guard.spec.ts`, `legal-agreement`-bearing `business-application.component.spec.ts` and `invite-acceptance.component.spec.ts`, and `user-menu.component.spec.ts` (the unticked required checkbox, both links and their `target`/`rel`, the disabled button, nothing sent while unticked, the refresh message shown as written, and the two signed-in links).
 
 ### Platform diagnostics (issue #336)
 
@@ -5073,6 +5195,110 @@ flowchart TD
     Client --> API["Backend API"]
 ```
 
+### Installable app (PWA) (issue #1386)
+
+Restockroo can be added to a phone or desktop home screen and opened in its own window, with no
+change to how the site works in an ordinary browser tab. This is static install metadata only —
+there is no service worker, no caching, no offline behaviour, and `@angular/service-worker` is not a
+dependency. The in-app **Install Restockroo** entry (issue #1387) is described below the table.
+
+| Piece | What it is |
+| --- | --- |
+| `src/manifest.webmanifest` | The web app manifest: `id`, `start_url` and `scope` of `/`, `display: "standalone"`, `name`/`short_name` "Restockroo", the theme/background colours below, and the four icons below |
+| `src/assets/brand/restockroo-symbol.svg` | The vector source of the kangaroo-and-box symbol: the outline of the original `restockroo-symbol.png` traced into two `<path>`s in the same 81×96 frame (issue #1386, decision D1; that PNG and `restockroo-logo.png` are unchanged) |
+| `src/assets/icons/icon-192-any.png`, `icon-512-any.png` | `purpose: "any"` icons, exported from the SVG |
+| `src/assets/icons/icon-192-maskable.png`, `icon-512-maskable.png` | `purpose: "maskable"` icons, exported from the SVG with the symbol kept inside the safe zone |
+| `src/assets/icons/apple-touch-icon-180.png` | The 180 px icon iOS uses for the home-screen tile, referenced from `index.html` |
+| `src/favicon.ico` | The real favicon (16 and 32 px), replacing the previous 1-byte placeholder |
+| `index.html` | The manifest `<link>`, `theme-color`, the Apple touch icon link, `apple-mobile-web-app-capable`/`mobile-web-app-capable`, `apple-mobile-web-app-title`, and `viewport-fit=cover` |
+| `angular.json` build assets | `src/manifest.webmanifest` is listed explicitly; `src/assets` is listed as a glob with `ignore: ["**/*.ts"]` so a stray source file can never ship as a static asset |
+| `src/staticwebapp.config.json` | A `mimeTypes` entry for `.webmanifest` (`application/manifest+json`), and `.webmanifest` added to `navigationFallback.exclude` alongside the pre-existing extensions, so a missing manifest 404s instead of serving `index.html` |
+
+`theme_color` and the HTML `theme-color` are both the app's primary teal, `#0F766E` (the `rr.teal`
+token in `tailwind.config.js`); `background_color` is white, `#FFFFFF` — decision D2 of issue #1386.
+Do not use any other colour for either. The *artwork* keeps the two colours of the original symbol
+instead, because decision D1 requires the redraw to keep its shape and colours: the body is
+`#02635D` and the parcel is `#A8E7DA`, both sampled from `restockroo-symbol.png`. The `any` icons
+and the favicon are drawn on a transparent background; the maskable icons and the Apple touch icon
+are drawn on an opaque white background, the maskable ones at half the canvas height so the whole
+symbol stays inside the maskable safe zone. Regenerate every icon from the SVG, never by hand, if
+the artwork ever changes. `src/app/architecture/pwa-install-assets.guard.spec.ts`
+reads the manifest, every icon's real PNG header and pixels, the SVG, `angular.json`, `index.html`
+and `staticwebapp.config.json` directly, so a future edit that breaks one of them — including an
+icon that loses its transparent or opaque background, or leaves the maskable safe zone — fails
+there rather than only being caught by a manual phone install. Whether a missing manifest actually 404s on the
+deployed Static Web App, and real-device install on iPhone Safari and Android Chrome, are the
+manual checks in issue #1389.
+
+**The Install Restockroo entry (issue #1387)** lives in `src/app/pwa/`. `InstallPromptService`
+(root-provided) is the one shared install state: it saves `beforeinstallprompt` (preventing the
+browser's own mini-infobar) and calls `prompt()` on it only when the person chooses the entry,
+clearing the event whatever the outcome and using a fresh one if the browser fires it again; it
+hides the entry once the app runs installed (`display-mode: standalone` or `navigator.standalone`)
+or after `appinstalled`. With no prompt event it opens help instead: Share, Add to Home Screen and
+Open as Web App on iPhone/iPad Safari (an iPadOS Mac user agent with `maxTouchPoints > 1` counts as
+iPad), short browser help elsewhere. Its only `localStorage` key is
+`restockroo.installPromptDismissed` (`INSTALL_PROMPT_DISMISSED_KEY`), set to `"true"` after a
+dismissed prompt and removed after an accepted one, read and written inside `try`/`catch`; it only
+adds a sentence to the help and never hides the entry. `InstallAppEntryComponent` renders the entry
+in the landing page header (`LandingHeaderComponent`, wide bar and narrow menu) and, projected by the
+shell, in the signed-in `UserMenuComponent` (decision D3); `InstallHelpDialogComponent` is rendered
+once by `AppComponent` outside both layouts, on the shared `ModalDialogComponent`. The user menu and
+the landing header ignore an Escape the dialog already handled, and the user menu ignores clicks
+inside an open modal dialog, so the menu that opened the help stays open behind it. The window the
+service reads is injected through `INSTALL_PROMPT_HOST`, so tests use a fake event and stubbed
+`matchMedia`/user agent.
+
+**Unsaved work is protected on New/Edit Product, Add/Edit Expense, Pick List's Record refill, and
+since issue #1392, New/Edit purchase, Machine refill and Sync Restock review** — which is what
+will let the PWA update banner (#1388) reload the app without losing anything the operator has not
+saved. Issue #1392 extended the existing New/Edit Product (#1111), Add/Edit Expense (#1167) and
+Pick List (#996) pattern to New purchase (`purchases/new`, `PurchaseUploadComponent`), Edit
+purchase (`purchases/:id/edit`, `PurchaseEditPageComponent`/`PurchaseEditFormComponent`), Machine
+refill (`StockAdjustmentFormComponent`, only while its reason is Machine refill; shown inside the
+Stock History page's Adjust stock panel) and Sync Restock review (`MachineRestockSyncComponent`,
+on Machine Details). Every one of these screens follows the same `PendingWorkGuarded` pattern: a
+`confirmLeave()` method the route's `canDeactivate` guard asks before an in-app navigation, and a
+`window:beforeunload` handler that marks the event only while there is something to lose — a
+changed field, a chosen or scanned file, an unselected product-change row's own edited draft, an
+unresolved review decision, or a save still in flight. A screen that is a panel inside another page
+rather than a route of its own (Machine refill, Sync Restock) has no guard of its own: the hosting
+page (`StockHistoryPageComponent`, `MachineDetailComponent`) implements `PendingWorkGuarded` itself
+and asks the panel directly, through a `@ViewChild` reference, exactly as `PickListComponent`
+already asked its own Record refill panel. Confirming a save or an explicit Cancel bypasses the
+question — the departure is already decided — but any other in-app navigation still asks. The
+update banner itself, the service worker it needs, and reloading automatically remain **#1388**,
+not yet implemented: this task only makes sure that whenever #1388 does reload the page, it is
+never reloading over work one of these screens has not saved.
+
+**The offline indicator (issue #1391, decision D5 of #1385)** is a compact, non-modal strip at the
+top of the signed-in shell's sticky header: "You're offline. Reconnect to continue using
+Restockroo." `ConnectionStatusService` (`src/app/pwa/connection-status.service.ts`, root-provided)
+is the one shared connection state. Its initial value is the browser's `navigator.onLine` (treated
+as online where the browser exposes none) and every change is the window's own `online`/`offline`
+event; it registers exactly one pair of listeners however many components read it, removes them
+when the root injector is destroyed, and emits only actual changes. `OfflineBannerComponent`
+(`src/app/pwa/offline-banner.component.ts`) is rendered once by `AppComponent`, as the first row of
+the header, outside the routed page, so a route change never duplicates it and it pushes the user
+control and the page down instead of covering them or another banner; the public layout (landing
+page) has none. Its `role="status"`/`aria-live="polite"` region is always on the page and only its
+text changes, so going offline is announced; the state is said in words, not colour alone.
+
+The signal is **advisory and limited**: `navigator.onLine` being `true` only means the device has
+some network, never that the API is reachable (a captive portal, a down API or a blocked host all
+still read as online), and `false` is only as reliable as the platform's own report. So the
+indicator changes nothing else. There is no backend health polling, no retry, no write queue, no
+cached API response and no service-worker change; a request that fails keeps the error handling it
+already had, and a failed or uncertain write is never described as successful. Reconnecting hides
+the strip and does nothing else: no reload, no navigation, no resubmission, no "back online"
+message, and whatever the operator had typed stays in the page. It behaves the same in a browser tab
+and in the installed app, because it reads only those standard browser signals. Real-device
+airplane-mode checks belong to #1390. The specs are `pwa/connection-status.service.spec.ts`,
+`pwa/offline-banner.component.spec.ts`, the `issue #1391` block of `app.component.spec.ts`, and the
+browser test `e2e/tests/offline-banner-layout.e2e.ts`, which uses Playwright's `setOffline` at 390px
+and 1280px to check the strip fits, covers no header control, keeps a typed draft and causes no
+navigation when the connection returns. Screenshots are in `docs/screenshots/issue-1391/`.
+
 ### Application shell and navigation (issue #391)
 
 The shell is a left sidebar plus a slim header, and it is the only navigation system in the
@@ -6919,6 +7145,13 @@ in if needed, joins the business with one click. The redemption endpoint it call
 `POST /api/invites/redeem`, is issue #532's ([Invite redemption](#invite-redemption-issue-532));
 this slice is the one caller `frontend/inventory-app/src` has for it.
 
+Since issue #1259 the page also shows the agreement to the published Terms of Use and Privacy
+Policy - an unticked, required checkbox with both documents linked and opening in a new tab - and
+the Accept button is disabled until it is ticked. The redemption carries the version the page read
+from the account state it already reads, and a refusal because that version is no longer current is
+shown exactly as the API writes it, like every other refusal here. See
+[Recorded acceptance of the Terms of Use](#recorded-acceptance-of-the-terms-of-use-issue-1259).
+
 | File | Responsibility |
 | --- | --- |
 | `access/invite-acceptance.component.ts` | `InviteAcceptanceComponent`, at `/invite`: takes the tab's pending invite token into memory, decides Accept-button vs. redirect from the cached account state, calls the redemption endpoint, and refreshes both caches before landing on the dashboard |
@@ -7086,6 +7319,13 @@ business, over `POST /api/onboarding/business-applications` (issue #541). The we
 "Start a new business", the rejected page's "Apply again" and the access-unavailable page's
 "Start a new business" for a revoked member all link to it, each only when `onboardingEnabled` is
 true.
+
+Since issue #1259 the form also shows the agreement to the published Terms of Use and Privacy
+Policy - the same unticked, required checkbox with both documents linked and opening in a new tab -
+and the submit button is disabled until it is ticked. The submission carries the version the page
+read from the account state it already reads, and a refusal because that version is no longer
+current is shown exactly as the API writes it, like every other `400` here. See
+[Recorded acceptance of the Terms of Use](#recorded-acceptance-of-the-terms-of-use-issue-1259).
 
 | File | Responsibility |
 | --- | --- |
@@ -9010,6 +9250,8 @@ so nothing held them to the total beside them. Issue #1257 (audit #1223, finding
 closed both. Neither half changes the schema, and neither repairs data that already exists —
 listing existing inconsistent expenses is explicitly a person's job, out of scope here.
 
+**Length limits (issue #1286).** An operating expense's description is at most 500 characters and its notes 2,000, after trimming (`OperatingExpenseFieldLengthPolicy`); `POST` and `PUT api/operating-expenses` refuse a longer value with `400` naming the field and the limit and store nothing (an attachment uploaded with a refused edit is removed again), while an edit that sends back a longer stored value unchanged is accepted. See [Free-text length limits on the main records](#free-text-length-limits-on-the-main-records-issue-1286).
+
 **An expense's three amounts have to describe one expense.**
 `Inventory.Domain.Expenses.OperatingExpenseDetails.TryCreate` — the one rule create and update
 share — refuses a submission whose ex GST plus GST is more than `$0.01` from its total, with
@@ -10465,6 +10707,25 @@ renders it as five parts:
    grants `Imports.Run` but cannot run the import. A failed read shows nothing, the same rule the
    other two alerts follow. See
    [Nayax products selling without a local product](#nayax-products-selling-without-a-local-product-issue-1352).
+
+   A fourth, `SalesHistoryReminderAlertComponent` (#1354), says "Import your Nayax sales history.
+   Syncing only brings in recent sales; import your sales file from Nayax Core to add older ones."
+   with **Import sales** (`/admin/imports`) and **Don't remind me**. Whether it shows is split in
+   two on purpose. **Server eligibility** is `shown` from `GET api/imports/sales-history-reminder`:
+   true only while the business has a Nayax connection, its plan includes
+   `PlanFeature.SalesFileImport`, and neither a first sales file import nor a dismissal is recorded.
+   **Client checks** are about the person looking: the read is made only while the member holds
+   `Imports.Run`, the Imports destination is offered to them under the menu's own visibility rule,
+   and no support session is active. The visibility rule is read from the menu's declaration of the
+   Imports entry and applied as `navigationFor` and the Admin hub apply it: a switched-off
+   `admin.imports` withholds it from every member except the platform administrator, who keeps the
+   entry (with an `Off` pill) and therefore the alert too - unless they are previewing a business
+   role. "Don't remind me" calls
+   `POST api/imports/sales-history-reminder/dismiss`, which dismisses it for the whole business; the
+   tile hides as soon as that succeeds, stays with an error toast if it fails, and other members and
+   devices pick the change up on their next Dashboard load (nothing pushes or polls). A failed read
+   shows nothing. See
+   [Recording the first sales file import](#recording-the-first-sales-file-import-and-the-dashboard-reminder-issue-1354).
 3. **Site and machine performance**, one card composed from `SiteMachinePerformanceComponent` and
    described in [its own section](#site-and-machine-performance-issue-987) below. It replaced the
    separate **Site performance** and **Machine performance** cards this issue shipped, and the
@@ -12078,6 +12339,8 @@ client-side filter/paging.
    same transaction and without recording anything for the goods that never arrived (see
    [Completing a partially delivered supplier order](#completing-a-partially-delivered-supplier-order-issue-974)).
 
+**Length limits (issue #1286).** A purchase's submitted title is at most 200 characters and its notes 2,000, after trimming (`PurchaseFieldLengthPolicy`); create and edit refuse a longer value with `400` naming the field and the limit and write nothing, an edit that sends back longer stored text unchanged is accepted, and a title that falls back to the uploaded document's file name is not judged. See [Free-text length limits on the main records](#free-text-length-limits-on-the-main-records-issue-1286).
+
 **A purchase create may carry an idempotency key, and a retry under one saves nothing twice (issue
 #1247).** Create records the purchase, its lines, one restock movement per line and the cost rebuild
 those movements cause, so a phone that lost the response and retried - or an operator who pressed
@@ -12116,7 +12379,8 @@ one stored beside a key, so a create with no key never opens the upload a second
 **The claim is taken inside the write transaction, and that is the point.** `UploadPurchase` reads
 the key first, before storage is reserved and before a byte of the document is written, so an
 ordinary retry costs no storage - but that read is only the cheap half. `EfPurchaseStore.CreateAsync`
-opens `SqliteWriteLockTransaction` (`BEGIN IMMEDIATE`) whenever a key is present and re-reads the key
+opens `SqliteWriteLockTransaction` (`BEGIN IMMEDIATE`) - since issue #1249 for every create, not only
+a keyed one - and re-reads the key
 inside it, so two copies of one submission arriving together are serialised: the loser waits, reads
 the winner's committed purchase and is answered with it, having written nothing. The filtered
 per-business unique index on `(BusinessId, IdempotencyKey)` is the backstop under that claim, and
@@ -12200,7 +12464,7 @@ that records no movement and changes no quantity:
 | `Restock` | positive, with a non-negative unit cost | `RestockAddsStockMessage` - names the sign and points at Correction, Damaged or Expired for removing stock |
 | `Damaged`, `Expired`, `Sale` | negative | `RemovesStockMessage(reason)` - names the reason and the sign it expects |
 | `Correction` | negative, as it always had to | `CorrectionRemovesStockMessage`, the sentence this policy has always thrown |
-| `MachineRefill` | either sign, including zero | none; see below |
+| `MachineRefill` | either sign, including zero | a refill that names no machine, with `MachineRequiredMessage` (issue #1331); the sign itself is never refused, see below |
 
 `MachineRefill` is deliberately the one reason that keeps both signs: it is an internal transfer
 whose sign is storage's point of view - negative out to a machine, positive for units returned - and
@@ -12214,6 +12478,17 @@ mistyped sign. The replay's treatment of the rows already stored is **unchanged*
 historical negative `Restock` or positive write-off is a separate decision after a read-only count -
 and the rule binds only what is recorded from now on.
 
+**A manual `MachineRefill` must name its machine (issue #1331).** The sign rules above are
+unchanged, and this is the policy's only other refusal: `machineId` is required for a manual
+`MachineRefill`, refused with `ManualStockAdjustmentPolicy.MachineRequiredMessage` as a `400` that
+writes nothing. A refill is a transfer between storage and one named machine, and
+[the machine stock ledger](#machine-stock-ledger-and-shrinkage-reconciliation-issue-56) reads only
+the refill movements that recorded a machine, so a refill without one moved storage stock and
+reached no machine's stock at all. Every other reason records no machine and is unaffected, and the
+refills written by a pick list refill and by machine Sync Restock already carry theirs. Existing rows
+- including any recorded with no machine - are left exactly as recorded; the rule binds what is
+written from now on.
+
 **The Adjust stock form applies the same direction** (`stock-adjustment-form.component.ts`). It
 opens with **no reason chosen** (`Select a reason…`, and Apply is disabled until one is picked), it
 takes a **positive** quantity for every reason that removes stock - Damaged, Expired, Sale and
@@ -12223,6 +12498,21 @@ would. The quantity hint follows the chosen reason and no longer offers a negati
 to remove stock: it names Correction, Damaged and Expired instead. The form still creates no
 movement of its own and the endpoint stays the sole authority (see [Page composition
 boundary](#page-composition-boundary-issue-191)).
+
+**A Machine refill asks for its direction, not for a sign (issue #1331).** It was the one reason
+left where the operator had to type a minus sign, and the most common one: "Machine refill 5" typed
+the natural way recorded a *return*, putting 5 units back into storage and taking 5 off the
+machine's expected stock. The form now shows a required **Direction** choice under that reason -
+*Into the machine (from storage)*, which it defaults to, or *Back to storage (from the machine)* -
+takes the quantity as a positive number of units (minimum 1) for both, strips a typed minus sign so
+the direction alone decides the sign, and submits the quantity **negative** into the machine and
+**positive** back to storage. The hint states the effect in words ("Storage goes down by 5 and the
+machine goes up by 5."). The direction is form state and never a field of the request: it is held
+outside the form object, is cleared when the reason changes away from Machine refill, and the
+movement that is posted is the same signed `quantityChange` the endpoint always took - the stored
+sign is still storage's point of view. The form also requires the machine for a refill (its label is
+`Machine *`), refusing an unnamed one before the request with "Choose the machine this refill moves
+stock to or from.", which is the endpoint's own refusal said in the form's words.
 
 **A manual adjustment's stock check runs inside the write lock** (issue #1241).
 `EfStockAdjustmentStore.ApplyAsync` opens `SqliteWriteLockTransaction` (`BEGIN IMMEDIATE`) *before*
@@ -12309,11 +12599,13 @@ save leaves cannot be two answers. The only change to the query itself is that i
 order, which is closed and must receive nothing more. The Angular purchase form formats the projection and
 calculates nothing: it subtracts no receipt from any order.
 
-**Concurrency.** When - and only when - a completion decision rides along, `CreateAsync` opens
-`SqliteWriteLockTransaction` (`BEGIN IMMEDIATE`) instead of the deferred transaction a purchase save has
-always used, so SQLite's write lock is held *before* the authoritative read the decision is checked against
-rather than at the first write after it. The ordinary purchase *creation* is unchanged; a purchase edit and a
-purchase delete do take that lock, because what has to be serialised against a completion is the correction
+**Concurrency.** `CreateAsync` opens `SqliteWriteLockTransaction` (`BEGIN IMMEDIATE`) rather than the
+deferred transaction a purchase save originally used, so SQLite's write lock is held *before* the
+authoritative read the decision is checked against rather than at the first write after it. A completion
+decision was the first reason for that lock, and the storage reservation (issue #968), the idempotency key
+(issue #1247) and the retired-product refusal (issue #1249) are the others; since #1249 every create takes
+it, because that refusal applies to every create. A purchase edit and a
+purchase delete take the same lock, because what has to be serialised against a completion is the correction
 guard below. A competing receipt, a
 cancellation, a completion or an edited order landing between the preview and the save changes the
 fingerprint and is refused with `SupplierOrderCompletionPolicy.StaleDecisionMessage`; an order that is no
@@ -14432,9 +14724,10 @@ out on the Products list's `rr` scale and changes no request, rule or contract a
   adjustment is saving, and the form ignores a second Apply while the first is in flight. A failed
   save keeps everything entered and shows the server's message. Since this issue the **Machine field
   is enabled only for Machine refill**: changing the reason away from it drops the chosen machine,
-  and the form never submits a machine with another reason. Since issue #1242 the form opens with
-  **no reason chosen** and each reason moves stock in one direction only; see [Product purchase and
-  restock](#product-purchase-and-restock). After a successful save the panel closes, a status
+  and the form never submits a machine with another reason. Since issue #1331 a Machine refill
+  **requires** that machine and asks for a **Direction** rather than a signed quantity. Since issue
+  #1242 the form opens with **no reason chosen** and each reason moves stock in one direction only;
+  see [Product purchase and restock](#product-purchase-and-restock). After a successful save the panel closes, a status
   message is announced, and the product list and the history are re-read with the filters
   unchanged, so a new movement outside them stays outside the results.
 
@@ -14996,6 +15289,19 @@ instead of files.
   those rows. An attempt that fails is queued again with a safe reason (the exception's *type* name,
   never its message, which can quote a statement's parameter values - and those are a business's
   sales); after `MaxAttempts` the job is `Failed`, keeps every batch it committed, and says so.
+- **A finished job asks for the sales date-range statistics to be refreshed** (issue #1287, the
+  repository owner's decision of 24 November 2026). This is the one path that can add 250,000 sales
+  between two restarts, so it is the second of that policy's two triggers — the other being startup —
+  and the only one inside a feature. The ask is made through the Application port
+  `ISalesDateRangeStatistics` *after* the job is recorded Completed and outside every batch
+  transaction; whether anything is collected is
+  `Inventory.Domain.Maintenance.SalesDateRangeStatisticsPolicy`'s decision, so most imports collect
+  nothing at all and the usual cost is one `COUNT(*)`. Nothing it answers can change the import: an
+  attempt that was requeued or stopped asks for nothing, and a refresh that could not be made —
+  including a write lock held past the busy timeout — leaves the job Completed with every row
+  imported and is reported on the attempt's result and in its log line. See [SQLite operating
+  assumptions and scale strategy](#sqlite-operating-assumptions-and-scale-strategy-issue-53) for the
+  policy, the bounds and the measured write-lock cost.
 - **The worker is the fifth hosted background service**, and is
   `ReimbursementImportJobRunner`'s shape exactly: `NayaxSalesHistoryImportJobRunner` takes the oldest
   unfinished job across every business, one at a time, each in a service scope resolved to that one
@@ -15014,6 +15320,75 @@ instead of files.
   is the same import done in the background - and the status read is plan-gated too, so a locked
   business is not offered a list the backend would refuse. The Imports page composes
   `SalesHistoryImportComponent` behind the same inline plan lock as the sales card.
+
+#### Recording the first sales file import and the Dashboard reminder (issue #1354)
+
+Nothing used to record that a Nayax sales file was ever imported: the upload writes `NayaxSales`
+rows only, records no provider coverage (#730), and a stored sale says nothing about whether it came
+from the file, the sync or SQS. Issue #1354 adds exactly two facts per business, as six nullable
+columns on `Businesses` (migration `AddSalesHistoryReminderFacts`, no backfill):
+
+- **First sales import** - `FirstSalesImportAtUtc`, `FirstSalesImportByDirectoryTenantId`,
+  `FirstSalesImportByObjectId`: when the business's first *fully successful* sales file import was
+  confirmed and which member ran it.
+- **Reminder dismissed** - `SalesImportReminderDismissedAtUtc` and the two `...By...` columns: when an
+  Owner or Manager chose "Don't remind me" for the whole business, and who.
+
+**When the first-import fact is recorded.** Both imports feed the same fact, through
+`IFirstSalesImportRecorder`, and only once their work is durably done:
+
+- The uploaded import (`ImportNayaxSales`) records it after the cost replay *and* the save of the
+  replayed costs, and only when at least one row was imported or updated. An import that throws at
+  any point - including the `InventoryCostDataQualityException` that leaves the sales saved and the
+  costs unsaved - reads no rows, or skips every row never reaches that line. It is credited to the
+  request's member and timed by the injected clock.
+- The background history import (`ProcessNayaxSalesHistoryImportJob`) only *stages* its cost
+  replays: each batch commits its sales with pending rebuild rows, and the existing drain
+  (`ILatestNayaxSalesStore.RebuildInventoryCostsAsync`, run by the sync, the hourly reconciliation,
+  the SQS reader and the sale review) replays them later. So a job recorded Completed is not yet a
+  fully successful import. It is credited by a **settlement** (`FirstSalesImportSettlement`, behind
+  `ISalesHistoryReminderStore.SettleCompletedHistoryImportAsync`): the business's earliest Completed
+  job that created or updated at least one row **and whose completion this release recorded**
+  (`NayaxSalesHistoryImportJobs.CreditsFirstSalesImport`, set in the same save that records the job
+  Completed; the migration leaves it `false` on every existing job, so a history imported before the
+  upgrade is never credited later - no backfill - and never wins over, or blocks, a newer job) is
+  credited once **no pending rebuild of the business
+  recorded at or before that job's finish instant remains**. A pending row is removed only in the
+  transaction that saves its rebuilt costs, and a row recorded after the finish cannot hold the job's
+  work, so that condition is exactly "every replay the job staged has been run and saved". It is
+  deliberately conservative: an older pending replay of another product - or one that keeps failing -
+  holds the credit back too, and the reminder stays (it can still be dismissed).
+- The settlement is asked for at the end of every drain (the moment a job's cost work becomes done),
+  by the job itself straight after it is recorded Completed (in case nothing was left to replay), and
+  by every read of the reminder. Its evidence is the Completed job row with its counts and stored
+  submitter (`UploadedByDirectoryTenantId`/`UploadedByObjectId`), which is durable already - so a
+  process that stops after the job completes, or a settlement that fails, loses nothing: the next
+  drain, job or read credits it, and a rerun of the final job is not needed. The credit goes to the
+  job's submitter and never to the worker; a job whose stored submitter cannot be read is passed over,
+  never credited to anybody else. The instant recorded is the moment the success was confirmed - the
+  drain, job end or read that settled it - because the moment the last replay finished is not stored
+  anywhere else. An accepted, queued, requeued or failed job is never credited. Neither a failed
+  settlement nor a settlement in a read-only support session (which writes nothing) fails the drain,
+  the job or the read. Nothing about the row rules, size limits, batching, transaction boundaries,
+  statistics refresh or the drain's own costing changed.
+
+**Both writes are set-once in the database.** `EfSalesHistoryReminderStore` makes each one a single
+conditional `UPDATE ... WHERE Id = @business AND <AtUtc> IS NULL` - the shape the sales-provider
+claim uses - never a read followed by a write. Two simultaneous successful imports, or two
+simultaneous dismissals, keep whichever committed first; a later import or a repeat dismissal matches
+no row and is a successful no-op. `Businesses` carries no query filter, so the business predicate is
+the context's own resolved scope (`AppDbContext.CurrentBusinessId`), never a request value; an
+unresolved context reads nothing and writes nothing, and because `ExecuteUpdate` bypasses
+`BusinessOwnershipEnforcer`, `SetBasedWriteEnforcer.RequireWritableScope` refuses both writes in a
+read-only support session.
+
+**The endpoints** (`SalesHistoryReminderController`, `Imports.Run`, no plan requirement):
+`GET api/imports/sales-history-reminder` answers
+`{ shown, firstSalesImportAtUtc, firstSalesImportBy, dismissedAtUtc, dismissedBy }` - `shown` is the
+server's eligibility described in the Dashboard section above, and each `...By` is the recorded
+member as `{ directoryTenantId, objectId }` (or `null`), for the caller's own business only - and
+`POST api/imports/sales-history-reminder/dismiss` answers `204`. A plan without the sales file import is answered `shown: false` rather than refused, and an
+Operator gets `403` from both.
 
 ### Reimbursement import and reconciliation
 
@@ -15926,6 +16301,8 @@ event's, a timestamp repair's, an inventory-cost transition's — was Nayax's ow
 with no sales provider therefore had no machines, in an application whose whole purpose is the
 machines it refills.
 
+**Length limit (issue #1286).** A machine name a person creates or renames is at most 200 characters after trimming (`MachineFieldLengthPolicy`); a longer one is refused with `400` naming the field and the limit, and a rename that sends back a longer stored name is not refused. See [Free-text length limits on the main records](#free-text-length-limits-on-the-main-records-issue-1286).
+
 **The table.** `Machines`, mapped by `Inventory.Infrastructure.Models.LocalMachine`:
 
 | Column | What it is |
@@ -16187,7 +16564,7 @@ a machine the provider does not know.
 | `StockAdjustment.MachineId`, `MachineStockCount.MachineId` | the raw Nayax machine number, no foreign key | `Machines.Id`, each with `(BusinessId, MachineId)` a foreign key on the `(BusinessId, Id)` key of `Machines`, restricted on delete |
 | `api/machines/{id}` (detail, products, latest-sales, sync-restock and its apply/resolve routes, stock-ledger, counts) | the provider's number | the local machine id; an id that is not a machine of this business — including a provider number an older client sends — is a `404` |
 | `GET api/machines/{id}` | `localMachineId` always `null` | answers the route's local id beside `machineID` |
-| Stock adjustment body, stock history filter | the provider's number | the local machine id; a machine that is not one of this business's is refused with `ManualStockAdjustmentPolicy.UnknownMachineMessage` |
+| Stock adjustment body, stock history filter | the provider's number | the local machine id; a machine that is not one of this business's is refused with `ManualStockAdjustmentPolicy.UnknownMachineMessage`, and since issue #1331 a manual `MachineRefill` that names no machine at all is refused with `ManualStockAdjustmentPolicy.MachineRequiredMessage` |
 | `NayaxSales.MachineID`, `NayaxMachineStockEvent.MachineId`, `NayaxSaleTimestampRepair.MachineId`, `InventoryCostTransitionMachineStock.MachineId` | the provider's number | **unchanged** |
 | Pick list, report machine filters, admin cost-transition and timestamp-repair screens | the provider's number | **unchanged** |
 
@@ -16760,6 +17137,8 @@ must not have the provider's values quietly overwritten locally. Issue #736 (par
 P2) settles both with one idea: **a local row's fields are this business's, except the ones the
 provider's import rewrites on every run.**
 
+**Length limits (issue #1286).** A product's name is at most 200 characters, its SKU and unit label 100 and its description 2,000 (`ProductFieldLengthPolicy`), and a category's name 200 and description 2,000 (`CategoryFieldLengthPolicy`), all after trimming; `POST` and `PUT` refuse a longer value with `400` naming the field and the limit and save nothing, while an update that sends back a longer stored value unchanged is accepted. See [Free-text length limits on the main records](#free-text-length-limits-on-the-main-records-issue-1286).
+
 **The write surface.** `POST api/products`, `PUT api/products/{id}` and `DELETE api/products/{id}`
 on `ProductsController`, and `POST api/categories`, `PUT api/categories/{id}` and
 `DELETE api/categories/{id}` on `CategoriesController`. They declare the same `Inventory.Operate`
@@ -16986,6 +17365,60 @@ reads of the catalogue, and every caller says which one it wants —
   `ListMachineProducts`, where a machine slot or a refill alert naming a retired product must still
   be able to describe it. Narrowing `None` would silently stop both describing those rows.
 
+**Every manual write that moves stock refuses a retired product, with the product named, in its
+own domain policy rather than only in a screen** (issue #1249, audit #1222 finding INV-14 — the
+Pick List was the only write that already checked `IsActive`, in `PickListRefillPolicy`):
+
+- **Purchase create**, and **purchase edit adding a new line**, are refused `400` by
+  `Inventory.Domain.Purchases.PurchaseRetiredProductPolicy` — `NewLineRefusal` over the retired
+  products among the submission, read through `IPurchaseStore.FindRetiredProductsAsync`. A create is
+  checked twice, and only the second check is the guarantee: `UploadPurchase.Handle` answers early,
+  so an ordinary submission naming a retired product is refused before a document byte is written,
+  and `EfPurchaseStore.CreateAsync` then refuses **inside its own write transaction**, which every
+  create now opens as `BEGIN IMMEDIATE` (issue #1249) rather than only the ones carrying a key, a
+  storage reservation or a supplier-order completion. Without that, a retirement committing between
+  the early read and the insert was followed by exactly the receipt, restock movements and cost
+  rebuild the rule forbids. The in-transaction refusal comes **after** the idempotency replay, so a
+  purchase already recorded under its key still replays with no new stock once its product has been
+  retired, and a refused create leaves no document or reservation behind — `UploadPurchase` removes
+  what it staged, as it does for any failed save. An edit's new lines are refused by
+  `EfPurchaseStore.UpdateAsync`, which has always held the write lock across its reads and its write.
+- **Purchase edit on a line already naming a retired product** is not a new purchase of it, so it
+  stays allowed to remove the line, lower its quantity, or correct its cost — none of which adds to
+  what a retired product moved. Only **raising its quantity** is refused `400`, by
+  `PurchaseRetiredProductPolicy.QuantityIncreaseRefusalMessage`
+  (`PurchaseRetiredProductPolicy.IsExistingLineQuantityAllowed` is the comparison
+  `EfPurchaseStore.UpdateAsync` applies it with, over the stored quantity and the submitted one).
+- **Manual stock adjustment** is refused `400` by
+  `Inventory.Domain.Stock.ManualStockAdjustmentPolicy.RetiredProductMessage`, applied in
+  `AdjustStock.Handle` once `IStockAdjustmentStore.FindProductFactsAsync` has read the product's
+  name and active flag — and applied again, authoritatively, inside
+  `EfStockAdjustmentStore.ApplyAsync`'s `BEGIN IMMEDIATE` transaction, from the same tenant-scoped
+  read, before the movement, the quantity change or the cost rebuild is staged (issue #1249). The
+  use case's own read happens before that lock is taken, so it is the friendly early answer and not
+  the guarantee. The check deliberately does **not** live in the shared
+  `IRecordInventoryMovement`: Sync Restock records its movement through that use case and must stay
+  allowed for a retired product.
+- **Take Inventory apply** is refused `400` by
+  `Inventory.Domain.InventoryCounting.InventoryCountAdjustmentPolicy.RetiredProductMessage`, applied
+  in `ApplyInventoryCount.Handle` against the same authoritative `IsActive` its stock read already
+  carries.
+- **Sync Restock apply is unchanged.** `ApplyMachineStockSync.ApplyProductBatchAsync` reads the
+  product's storage quantity through `FindStorageProductAsync` rather than the active-only
+  `FindActiveStorageProductAsync` issue #1326 added for the replacement path, and
+  `EfMachineStockEventStore.ApplyProductRefillsAsync` records the movement with no `IsActive` read
+  at all: the machine really was refilled, whatever the product's catalogue status, so none of the
+  policies above apply to it.
+
+**Retiring a product with stock or value on hand is warned about before the confirmation is taken.** The Angular catalogue
+page's existing deactivation confirmation (`ProductListComponent.deactivationMessage`, issue #825)
+now names the product's stock on hand and its inventory value when either is above zero, so an
+operator cannot deactivate a product that still carries either by mistake without being told; a
+product with neither shows the confirmation unchanged. `inventoryValue` is absent from the read for
+a caller without `Dashboard.ViewFinancials` (issue #698), so that caller's warning only ever names
+the stock. The write itself, and what it decides, are unchanged - a retirement never removes stock
+or value, which stays explicitly out of scope.
+
 **The name/SKU search ignores ASCII letter case** (issue #827), on both `GET api/products` and
 `GET api/products/alerts/low-stock` — the two callers of `ProductCatalogFilter.Search` through the
 same `EfProductCatalogStore.Filtered`. It is matched with `EF.Functions.Like` rather than
@@ -17173,11 +17606,84 @@ and [The catalogue review screen](#the-catalogue-review-screen-issue-739) below.
 this section changed: the provider still owns a linked row's name and category, the price is still
 local and still editable, and a row with no external id is still the business's own in full.
 
+### Free-text length limits on the main records (issue #1286)
+
+Audit #1226 (finding DB-03) saved a category whose name and description were each 5,000,000
+characters: SQLite ignores a declared column length, EF Core does not check `HasMaxLength` on save,
+and these columns declare none, so nothing bounded the text a person could store. Every business
+shares one database file, one daily backup and one storage quota, so issue #1286 bounds the free
+text of the records people maintain by hand. The limits are the repository owner's decision of 14
+November 2026, as written in the issue:
+
+| Record | Field | Maximum characters (after trimming) | Domain policy |
+|---|---|---|---|
+| Product | Name | 200 | `Inventory.Domain.Products.ProductFieldLengthPolicy` |
+| Product | Sku, Unit | 100 | |
+| Product | Description | 2,000 | |
+| Category | Name | 200 | `Inventory.Domain.Categories.CategoryFieldLengthPolicy` |
+| Category | Description | 2,000 | |
+| Supplier | Name, ContactName | 200 | `Inventory.Domain.Suppliers.SupplierFieldLengthPolicy` |
+| Supplier | Phone | 50 | |
+| Supplier | Email | 254 | |
+| Supplier | Address | 500 | |
+| Purchase | Title | 200 | `Inventory.Domain.Purchases.PurchaseFieldLengthPolicy` |
+| Purchase | Notes | 2,000 | |
+| Operating expense | Description | 500 | `Inventory.Domain.Expenses.OperatingExpenseFieldLengthPolicy` |
+| Operating expense | Notes | 2,000 | |
+| Machine (local) | Name | 200 | `Inventory.Domain.Machines.MachineFieldLengthPolicy` |
+
+**One rule, measured one way.** Each limit is a named constant in its record's policy, and the
+arithmetic they share is `Inventory.Domain.FieldLengths.FieldLengthLimit`: a value is measured after
+trimming (nothing stored is changed by it — each record keeps its own normalisation), a value exactly
+at the limit is accepted, a blank value is never too long, and a longer one is refused with the
+sentence "*Field* must be *N* characters or fewer." (for example "Notes must be 2,000 characters or
+fewer."). The blank-name and required-description rules that already existed run first and are
+unchanged.
+
+**Create is judged on the request; update against the stored row.** A create use case
+(`CreateProduct`, `CreateCategory`, `CreateSupplier`, `UploadPurchase`, `CreateOperatingExpense`,
+`CreateLocalMachine`) applies the policy before anything is written. An update is judged against
+the row it changes, because rows saved before the limits may already hold a longer value and **no
+stored value is shortened or migrated**: `FieldLengthLimit.ChangeRefusal` accepts a field whose
+submitted value is the stored one (compared trimmed, blank and none being one state) — the edit
+forms send every field back, changed or not — and refuses only a new over-long value. That
+comparison reads a stored value, so it is made inside the store's own write, on the row the write
+read (`EfProductStore`, `EfCategoryStore`, `EfSupplierStore`, `EfPurchaseStore` under its write lock,
+`EfOperatingExpenseStore`, `EfLocalMachineStore.RenameAsync`), the same reason the provider-managed
+and unit-label refusals are decided there: the read, the comparison and the write are one operation.
+
+**The answer is the record's existing `400`.** Each endpoint returns the refusal through the channel
+it already uses for validation: a plain-text `400` for products, categories, purchases, operating
+expenses and local machines, and for suppliers the `ValidationProblemDetails` of issue #847 with the
+message against the refused field (`name`, `contactName`, `phone`, `email` or `address`,
+`SupplierFieldLengthPolicy.RefusedField`). Nothing is written when a value is refused; an operating
+expense edit that also uploaded an attachment removes that file and releases its quota reservation.
+
+**The forms match.** Each matching Angular input carries a `maxlength` equal to the server limit,
+from `components/shared/field-length-limits.ts`. Angular's `maxlength` validator would mark a loaded
+over-long value invalid, so `editableMaxLength` lifts the limit while an input still holds a value
+the server returned longer than it, and applies it again as soon as that field is changed — the form
+allows exactly the edit the API allows.
+
+**Out of scope.** No column, `HasMaxLength` or migration changes; no global request-body cap for
+JSON endpoints; Nayax-imported names, price-collector data, platform records and the upload
+file-name fields are not judged by these policies; category-name uniqueness is unchanged.
+
+**What proves it.** `FieldLengthLimitTests` and one `*FieldLengthPolicyTests` class per policy
+(at the limit, one over, trailing whitespace, blank, and the stored-value-unchanged and new-value
+update cases); `FieldLengthLimitsApiTests` shows, per record type over the real HTTP pipeline and
+SQLite, the `400` and that nothing was written on create and on update, a value at the limit being
+accepted, and a row holding a longer value (written straight to the database) saved with another
+field changed; and a component test per form shows the loaded over-long value is neither limited nor
+invalid until it is changed.
+
 ### A supplier's optional website (issue #847)
 
 A supplier record carries an optional website, `Supplier.Url`, so a buyer can open the supplier's
 own ordering page from the Suppliers list. It is child A of #835 and independent of that issue's
 other children.
+
+**Length limits (issue #1286).** Beside the website's own 2048-character rule, a supplier's name and contact name are at most 200 characters, its phone 50, its email 254 and its address 500, after trimming (`SupplierFieldLengthPolicy`); a longer value is refused with `400` as a `ValidationProblemDetails` against that field, and an update that sends back a longer stored value unchanged is accepted. See [Free-text length limits on the main records](#free-text-length-limits-on-the-main-records-issue-1286).
 
 **The schema.** `AddSupplierUrl` adds one nullable `Url` column of at most 2048 characters to
 `Suppliers`. It is purely additive: no backfill, no table rebuild, no index and no other table.
@@ -20189,7 +20695,8 @@ by exactly two reviewed openings, each described in AGENTS.md § Tenant ownershi
   nothing else — an insert, and an update of the sender row, **never a delete of either**. The method
   is `internal`, its only caller is `EfPlatformNayaxSqsSenderStore`, it can be taken only while the
   scope is `Denied`, and only one lease may be open at a time, never beside a provisioning, matching,
-  review or plan-grant lease.
+  review, plan-grant or legal-acceptance lease (issue #1259 added the sixth; see
+  [Recorded acceptance of the Terms of Use](#recorded-acceptance-of-the-terms-of-use-issue-1259)).
 - **the seventh reviewed `IgnoreQueryFilters` read.** `EfPlatformNayaxSqsSenderStore` reads
   `BusinessNayaxSqsSenders` through one statement, in one place (`SendersOf`), pinned to the single
   business id the route named, projecting that row's sender id, enabled flag, last-message instant,

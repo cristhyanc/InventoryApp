@@ -2,6 +2,7 @@ import { Component, ElementRef, EventEmitter, HostListener, Input, Output, ViewC
 import { RouterLink } from '@angular/router';
 import { BrandLogoComponent } from '../../components/shared/brand-logo.component';
 import { IconComponent } from '../../components/shared/icon.component';
+import { InstallAppEntryComponent } from '../../pwa/install-app-entry.component';
 import { LANDING_SECTIONS, LandingSection } from './landing-content';
 import { APP_ENTRY_URL, PUBLIC_HOME_ROUTE } from './landing-routes';
 
@@ -21,7 +22,7 @@ import { APP_ENTRY_URL, PUBLIC_HOME_ROUTE } from './landing-routes';
 @Component({
   selector: 'app-landing-header',
   standalone: true,
-  imports: [BrandLogoComponent, IconComponent, RouterLink],
+  imports: [BrandLogoComponent, IconComponent, InstallAppEntryComponent, RouterLink],
   template: `
     <header class="sticky top-0 z-30 border-b border-rr-line bg-white/95 backdrop-blur">
       <div class="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-8">
@@ -44,6 +45,7 @@ import { APP_ENTRY_URL, PUBLIC_HOME_ROUTE } from './landing-routes';
         </nav>
 
         <div class="ml-auto flex items-center gap-2">
+          <app-install-app-entry placement="landing-bar" />
           @if (isSignedIn) {
             <a [routerLink]="appEntry" class="rr-button-primary" data-testid="landing-open-app">Open app</a>
           } @else {
@@ -90,6 +92,8 @@ import { APP_ENTRY_URL, PUBLIC_HOME_ROUTE } from './landing-routes';
               </button>
             }
           </div>
+          <!-- Install Restockroo (issue #1387), below the account actions; hidden once installed. -->
+          <app-install-app-entry class="mt-2 block" placement="landing-menu" />
         </nav>
       </div>
     </header>
@@ -133,9 +137,13 @@ export class LandingHeaderComponent {
     this.sectionRequested.emit(section.id);
   }
 
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
-    if (this.isMenuOpen) {
+  /**
+   * An Escape that something else already handled - the install help dialog (issue #1387), opened
+   * from this menu - is that dialog's, so the menu stays as it was behind it.
+   */
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event?: Event): void {
+    if (this.isMenuOpen && !event?.defaultPrevented) {
       this.closeMenu(true);
     }
   }

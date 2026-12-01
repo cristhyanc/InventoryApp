@@ -22,7 +22,13 @@
             "assets": [
               "src/favicon.ico",
               "src/staticwebapp.config.json",
-              "src/assets"
+              "src/manifest.webmanifest",
+              {
+                "glob": "**/*",
+                "input": "src/assets",
+                "output": "assets",
+                "ignore": ["**/*.ts"]
+              }
             ],
             "styles": [
               "@fontsource/inter/400.css",

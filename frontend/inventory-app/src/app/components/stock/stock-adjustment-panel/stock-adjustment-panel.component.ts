@@ -75,6 +75,16 @@ import { StockAdjustmentFormComponent } from '../stock-adjustment-form/stock-adj
 export class StockAdjustmentPanelComponent implements AfterViewInit, OnDestroy {
   private static instances = 0;
 
+  @ViewChild(StockAdjustmentFormComponent) private readonly form?: StockAdjustmentFormComponent;
+
+  /**
+   * Whether leaving the page now would lose a Machine refill in progress (issue #1392), asked by
+   * the hosting page's own `canDeactivate` guard - this panel is a drawer, not a route of its own.
+   */
+  get hasUnsavedRefillWork(): boolean {
+    return !!this.form?.hasUnsavedRefillWork;
+  }
+
   /** The product being adjusted; its name and current stock head the panel. */
   @Input({ required: true }) product!: Product;
   @Input() machines: LocalMachine[] = [];

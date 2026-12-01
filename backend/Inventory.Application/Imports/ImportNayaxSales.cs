@@ -178,6 +178,7 @@ public sealed class ImportNayaxSales
     private readonly NayaxSalesRowApplier _rows;
     private readonly IRebuildProductCost _inventoryCostRebuild;
     private readonly INayaxProductLinkStore _productLinks;
+    private readonly IFirstSalesImportRecorder _firstImport;
 
     public ImportNayaxSales(
         INayaxSalesWorkbookReader workbook,
@@ -185,7 +186,8 @@ public sealed class ImportNayaxSales
         INayaxSalesImportTransactions transactions,
         ICostSale saleCosting,
         IRebuildProductCost inventoryCostRebuild,
-        INayaxProductLinkStore productLinks)
+        INayaxProductLinkStore productLinks,
+        IFirstSalesImportRecorder firstImport)
     {
         _workbook = workbook;
         _store = store;
@@ -198,6 +200,7 @@ public sealed class ImportNayaxSales
         _rows = new NayaxSalesRowApplier(store, saleCosting);
         _inventoryCostRebuild = inventoryCostRebuild;
         _productLinks = productLinks;
+        _firstImport = firstImport;
     }
 
     /// <summary>
@@ -282,6 +285,14 @@ public sealed class ImportNayaxSales
         {
             await RebuildPostTransitionProductsAsync(affected, cancellationToken);
             await _store.SaveChangesAsync(cancellationToken);
+
+            // The whole import has now succeeded - at least one row imported or updated, the cost
+            // replay finished and its costs saved - so this business has done a first sales file
+            // import (issue #1354). Never earlier: a replay that throws, including the
+            // InventoryCostDataQualityException that leaves the sales saved and the costs unsaved,
+            // never reaches this line, and the Dashboard keeps reminding. The write is set-once in
+            // the database, so a later import leaves the first one's member and instant alone.
+            await _firstImport.RecordForCurrentActorAsync(cancellationToken);
         }
 
         return new NayaxSalesImportResult(

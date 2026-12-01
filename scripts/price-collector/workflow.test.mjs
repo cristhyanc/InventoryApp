@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { sampleWork, sampleLimits, fullRunLimits, fullRunWork, fullRunRequested, workBatches, collectBatches, FULL_RUN, collectorEnvironment, collectorDeadlineMinutes, collectorTarget, scheduleRequested, runWasIssued, NOTHING_DUE, productionApiOrigin, finaliseSample, launchClaude, toolUseReport, searchDetails, supplierCounts, issuedCountsBySupplier, toolTimeline, claudeResult } from './workflow.mjs';
+import { sampleWork, sampleLimits, fullRunLimits, fullRunWork, fullRunRequested, workBatches, collectBatches, FULL_RUN, CLAUDE_LIMIT, collectorEnvironment, collectorDeadlineMinutes, collectorTarget, scheduleRequested, runWasIssued, NOTHING_DUE, productionApiOrigin, finaliseSample, launchClaude, toolUseReport, searchDetails, supplierCounts, issuedCountsBySupplier, toolTimeline, claudeResult } from './workflow.mjs';
 import { JB_METRO_CAPS, failureCode, jbMetroFlags, permittedCommand, recordDecision, toolDecision, toolLabel, TOOL_LOG_FILE } from './workflow-tool-guard.mjs';
 import { LEDGER_FILE, MAX_POLLS_PER_RUN, leadingJsonObject, runFromResponse } from './workflow-run-ledger.mjs';
 import { collectorToken } from './workflow-auth.mjs';
@@ -42,15 +42,46 @@ test('sample limits retain disabled actors unless explicitly requested, cap call
 });
 
 test('Claude inherits neither collector nor GitHub/OIDC credentials or arbitrary environment configuration', () => {
-  const env = collectorEnvironment({ PATH: '/bin', HOME: '/private', ANTHROPIC_API_KEY: 'claude-key', APIFY_TOKEN: 'apify-key',
-    PRICE_COLLECTOR_API_TOKEN: 'api-key', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'oidc', GITHUB_TOKEN: 'github',
+  const env = collectorEnvironment({ PATH: '/bin', HOME: '/private', CLAUDE_CODE_OAUTH_TOKEN: 'subscription-token', ANTHROPIC_API_KEY: 'console-key',
+    APIFY_TOKEN: 'apify-key', PRICE_COLLECTOR_API_TOKEN: 'api-key', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'oidc', GITHUB_TOKEN: 'github',
     NODE_OPTIONS: '--import malicious.mjs', BASH_ENV: '/evil', PRICE_COLLECTOR_STATE_DIR: '/state' }, '/isolated');
-  assert.equal(env.ANTHROPIC_API_KEY, 'claude-key');
+  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, 'subscription-token');
   assert.equal(env.APIFY_TOKEN, 'apify-key');
-  for (const key of ['PRICE_COLLECTOR_API_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_TOKEN', 'NODE_OPTIONS', 'BASH_ENV']) assert.equal(env[key], undefined);
+  // The collector runs on the owner's Claude subscription (30 November 2026). A Console API key
+  // would take precedence over the subscription token in the CLI, so it is never passed on.
+  for (const key of ['ANTHROPIC_API_KEY', 'PRICE_COLLECTOR_API_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'GITHUB_TOKEN', 'NODE_OPTIONS', 'BASH_ENV']) assert.equal(env[key], undefined);
   assert.equal(env.HOME, '/isolated');
   // The runner's PATH is not inherited: only Node's own directory and the system directories.
   assert.equal(env.PATH, [dirname(process.execPath), '/usr/bin', '/bin'].join(':'));
+});
+
+test('a subscription session or weekly limit is reported as a Claude limit, not a failed search', () => {
+  for (const text of ["You've hit your session limit · resets 3:45pm", "You've hit your weekly limit", "You've hit your Sonnet limit · resets 3:45pm",
+    "You've hit your Opus limit · resets 3:45pm", 'Claude AI usage limit reached',
+    '{"subtype":"error_max_turns"}', '{"subtype":"error_max_budget_usd"}']) assert.match(text, CLAUDE_LIMIT, text);
+  for (const text of ['JB Metro answered HTTP 403', 'the search was limited to 5 results']) assert.doesNotMatch(text, CLAUDE_LIMIT, text);
+});
+
+test('a session that ends on the subscription\'s Sonnet limit resolves to claude_limit and keeps the file it finished', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'collector-sonnet-limit-'));
+  try {
+    const sandbox = join(dir, 'sandbox');
+    mkdirSync(join(sandbox, 'scripts/price-collector'), { recursive: true });
+    mkdirSync(join(sandbox, 'price-collector-out'));
+    writeFileSync(join(sandbox, 'scripts/price-collector/prompt.md'), 'test prompt');
+    // A stand-in CLI: no network and no paid call. It finishes one search, then ends the session the
+    // way the CLI does when the model-family quota runs out: a terminal stream-json error result.
+    const fake = join(dir, 'fake-claude');
+    writeFileSync(fake, `#!/usr/bin/env node\nconst fs = require('node:fs');
+fs.writeFileSync('price-collector-out/1.json', JSON.stringify({runId:41,workItemId:1,supplierPresetId:3,outcome:'no_matches',rows:[]}));
+console.log(JSON.stringify({type:'system',subtype:'init'}));
+console.log(JSON.stringify({type:'result',subtype:'success',is_error:true,num_turns:3,total_cost_usd:0.02,result:"You've hit your Sonnet limit · resets 3:45pm"}));
+process.exit(1);\n`, { mode: 0o700 });
+    const status = await launchClaude({ executable: fake, sandbox, env: { PATH: process.env.PATH, PRICE_COLLECTOR_STATE_DIR: dir }, timeoutMs: 30000 });
+    assert.deepEqual(status, { status: 'claude_limit', costUsd: 0.02, turns: 3, subtype: 'success' });
+    // The finished file stays for finalisation; searches no session reached become not_searched there.
+    assert.ok(existsSync(join(sandbox, 'price-collector-out', '1.json')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('Claude is launched only by absolute path', async () => {
@@ -658,10 +689,11 @@ test('JB Metro calls get the run\'s own page caps, appended last, and the sample
 });
 
 test('the run log masks every credential and keeps long answers to their head and tail', () => {
-  const secrets = secretsOf({ APIFY_TOKEN: 'abcdefgh12345678', ANTHROPIC_API_KEY: 'short', PRICE_COLLECTOR_API_TOKEN: 'api-token-value-1' });
-  assert.deepEqual(secrets, ['api-token-value-1', 'abcdefgh12345678']);
-  const masked = redact('token abcdefgh12345678 and api-token-value-1; Authorization: Bearer xyz123456789 apify_api_ABCDEFGHIJ sk-ant-api03-ABCDEFGHIJ eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2lnbmF0dXJlMTIz', secrets);
-  for (const leaked of ['abcdefgh12345678', 'api-token-value-1', 'xyz123456789', 'ABCDEFGHIJ', 'eyJhbGciOiJIUzI1']) assert.ok(!masked.includes(leaked), leaked);
+  const secrets = secretsOf({ APIFY_TOKEN: 'abcdefgh12345678', ANTHROPIC_API_KEY: 'short', PRICE_COLLECTOR_API_TOKEN: 'api-token-value-1',
+    CLAUDE_CODE_OAUTH_TOKEN: 'subscription-value-12' });
+  assert.deepEqual(secrets, ['subscription-value-12', 'api-token-value-1', 'abcdefgh12345678']);
+  const masked = redact('token abcdefgh12345678 and api-token-value-1 and subscription-value-12; Authorization: Bearer xyz123456789 apify_api_ABCDEFGHIJ sk-ant-api03-ABCDEFGHIJ sk-ant-oat01-KLMNOPQRST eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2lnbmF0dXJlMTIz', secrets);
+  for (const leaked of ['abcdefgh12345678', 'api-token-value-1', 'subscription-value-12', 'xyz123456789', 'ABCDEFGHIJ', 'KLMNOPQRST', 'eyJhbGciOiJIUzI1']) assert.ok(!masked.includes(leaked), leaked);
   assert.match(masked, /Bearer \*\*\*/);
   assert.equal(clip('short', 10), 'short');
   const long = clip('a'.repeat(30) + 'b'.repeat(30), 20);

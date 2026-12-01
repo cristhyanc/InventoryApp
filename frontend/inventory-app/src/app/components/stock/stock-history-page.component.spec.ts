@@ -1,7 +1,10 @@
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
-import { StockHistoryPageComponent } from './stock-history-page.component';
+import { STOCK_HISTORY_UNSAVED_LEAVE_WARNING, StockHistoryPageComponent } from './stock-history-page.component';
+import { confirmStockHistoryLeave } from './stock-history-leave.guard';
+import { StockAdjustmentFormComponent } from './stock-adjustment-form/stock-adjustment-form.component';
 import { StockService } from '../../services/stock.service';
 import { ProductService } from '../../services/product.service';
 import { LocalMachineService } from '../../services/local-machine.service';
@@ -723,5 +726,98 @@ describe('StockHistoryPageComponent value labels (issue #1156)', () => {
     expect(component.unitLabel(product({ unit: '  ' }))).toBe('Not set');
     expect(component.unitLabel(product({ unit: null }))).toBe('Not set');
     expect(component.unitLabel(product({ unit: '45 g' }))).toBe('45 g');
+  });
+});
+
+describe('StockHistoryPageComponent unsaved Machine refill work (issue #1392)', () => {
+  let confirmSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    confirmSpy.mockRestore();
+    TestBed.resetTestingModule();
+  });
+
+  /**
+   * Rendered rather than bare-constructed, because {@link
+   * StockHistoryPageComponent.hasUnsavedChanges} reads the open Adjust stock panel through
+   * `@ViewChild`, which only Angular's own component tree populates.
+   */
+  async function render(queryParams: Record<string, string> = { productId: '1' }) {
+    await TestBed.configureTestingModule({
+      imports: [StockHistoryPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: ActivatedRoute, useValue: routeStub(queryParams) },
+        { provide: StockService, useValue: { historyPage: jest.fn(() => of(page())) } },
+        { provide: ProductService, useValue: { getAll: jest.fn(() => of([product()])) } },
+        { provide: LocalMachineService, useValue: { getAll: jest.fn(() => of([machine(41, 'Lobby')])) } },
+        { provide: SupportSessionService, useValue: { active$: of(false) } },
+        provideNayaxConnectionStatus()
+      ]
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(StockHistoryPageComponent);
+    fixture.detectChanges();
+
+    return { fixture, component: fixture.componentInstance };
+  }
+
+  function innerForm(fixture: Awaited<ReturnType<typeof render>>['fixture']): StockAdjustmentFormComponent {
+    return fixture.debugElement.query(By.directive(StockAdjustmentFormComponent)).componentInstance;
+  }
+
+  it('lets leaving the page go without asking while the panel is closed', async () => {
+    const { component } = await render();
+
+    expect(component.hasUnsavedChanges).toBe(false);
+    expect(component.confirmLeave()).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('lets leaving go while the panel is open on a reason other than Machine refill', async () => {
+    const { fixture, component } = await render();
+    component.openAdjustment();
+    fixture.detectChanges();
+
+    expect(component.hasUnsavedChanges).toBe(false);
+    expect(component.confirmLeave()).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('asks before leaving while a Machine refill is in progress on the open panel', async () => {
+    const { fixture, component } = await render();
+    component.openAdjustment();
+    fixture.detectChanges();
+
+    innerForm(fixture).form.reason = StockAdjustmentReason.MachineRefill;
+
+    expect(component.confirmLeave()).toBe(false);
+    expect(confirmSpy).toHaveBeenCalledWith(STOCK_HISTORY_UNSAVED_LEAVE_WARNING);
+  });
+
+  it('asks the browser to confirm a reload only while there is something to lose', async () => {
+    const { fixture, component } = await render();
+    component.openAdjustment();
+    fixture.detectChanges();
+
+    const clean = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    component.onBeforeUnload(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    innerForm(fixture).form.reason = StockAdjustmentReason.MachineRefill;
+    const dirty = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    component.onBeforeUnload(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+
+  it('is wired as the canDeactivate guard of both Stock History routes', () => {
+    const guarded = { confirmLeave: jest.fn(() => false) };
+
+    expect(TestBed.runInInjectionContext(() => confirmStockHistoryLeave(guarded, null!, null!, null!))).toBe(false);
+    expect(guarded.confirmLeave).toHaveBeenCalled();
   });
 });
