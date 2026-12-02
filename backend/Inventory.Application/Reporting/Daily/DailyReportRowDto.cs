@@ -31,4 +31,17 @@ public record DailyReportRowDto(
     int ExcludedByReviewTransactionCount = 0)
 {
     public decimal PartialCostOfGoods { get; init; }
+
+    /// <summary>
+    /// The day's card sales less its Nayax processing fees and the GST on them: what a payout
+    /// settling this day alone should pay, from the shared reimbursement rule (issue #1262).
+    /// </summary>
+    public decimal ExpectedReimbursement { get; init; }
+
+    /// <summary>
+    /// The imported net payout (<see cref="NetReimbursement"/>) less <see cref="ExpectedReimbursement"/>,
+    /// signed; <c>null</c> when no payout settles this day alone - including a "Period only" day,
+    /// which has no per-day difference.
+    /// </summary>
+    public decimal? ReimbursementDifference { get; init; }
 }

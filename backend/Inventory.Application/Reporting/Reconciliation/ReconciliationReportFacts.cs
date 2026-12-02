@@ -70,6 +70,18 @@ public sealed record ReconciliationReportFacts(
     public int ExcludedByReviewTransactionCount { get; init; }
 
     /// <summary>
+    /// Completed card sales in scope whose business date lies in no imported reimbursement's
+    /// coverage period at all (issue #1262).
+    /// </summary>
+    public decimal NotYetReimbursedCardSales { get; init; }
+
+    /// <summary>
+    /// Completed card sales in scope covered by an imported reimbursement that is not one of
+    /// <see cref="Periods"/>, because its period extends past the requested range (issue #1262).
+    /// </summary>
+    public decimal PartlyCoveredPayoutCardSales { get; init; }
+
+    /// <summary>
     /// How well recorded provider coverage accounts for the requested range (issue #731, extending
     /// issue #730's model to this report). Both families matter here: the recorded card sales come
     /// from stored provider sales, and the Nayax-reported gross, its transaction count, the fees and

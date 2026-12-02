@@ -274,3 +274,34 @@ describe('ReconciliationReportComponent diagnostics and calculation help (issue 
     expect(text).toContain('coverage dates');
   });
 });
+
+/**
+ * Issue #1262: the headline compares only the matched payout periods, so card sales on days Nayax
+ * has not paid yet, and in a payout that extends past the selected dates, are shown as their own
+ * figures beside it rather than as a difference.
+ */
+describe('ReconciliationReportComponent card sales outside the compared periods (issue #1262)', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('shows card sales not yet reimbursed and those in a cut payout beside the headline', async () => {
+    const { host } = await render([period()], { notYetReimbursedCardSales: 60, partlyCoveredPayoutCardSales: 40 });
+
+    expect(host.querySelector('[data-testid="not-yet-reimbursed"]')!.textContent).toContain('60.00');
+    expect(host.querySelector('[data-testid="partly-covered-payout-sales"]')!.textContent).toContain('40.00');
+  });
+
+  it('shows neither line when every card sale is in a compared period', async () => {
+    const { host } = await render([period()], { notYetReimbursedCardSales: 0, partlyCoveredPayoutCardSales: 0 });
+
+    expect(host.querySelector('[data-testid="not-yet-reimbursed"]')).toBeNull();
+    expect(host.querySelector('[data-testid="partly-covered-payout-sales"]')).toBeNull();
+  });
+
+  it('explains the one shared rule and the not-yet-reimbursed figure in the calculation help', async () => {
+    const { host } = await render();
+
+    const text = host.querySelector('[data-testid="calculation-help"]')!.textContent ?? '';
+    expect(text).toContain('same rule the Daily and Bookkeeping reports use');
+    expect(text).toContain('not yet reimbursed');
+  });
+});

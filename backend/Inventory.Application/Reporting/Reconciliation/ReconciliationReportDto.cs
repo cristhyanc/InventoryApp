@@ -35,8 +35,27 @@ public record ReconciliationReportDto(
     public bool AdjustmentsSupported { get; init; }
     public decimal ExpectedNetReimbursement { get; init; }
     public decimal ActualNetReimbursement { get; init; } = NetReimbursement;
-    public decimal SettlementDifference { get; init; }
+    /// <summary>
+    /// Actual net reimbursement less expected, over the matched periods, signed as in the Daily and
+    /// Bookkeeping reports (issue #1262): negative means Nayax paid less than expected. <c>null</c>
+    /// when no imported payout period was matched, because there is nothing to compare against.
+    /// </summary>
+    public decimal? SettlementDifference { get; init; }
     public string SettlementStatus { get; init; } = "Pending";
+    /// <summary>
+    /// Recorded card sales in the requested range whose business date no imported Nayax
+    /// reimbursement covers at all (issue #1262): sales Nayax has not paid out yet, or whose payout
+    /// has not been imported. They are outside every compared period, so they are reported here
+    /// rather than counted as a difference against the matched payouts.
+    /// </summary>
+    public decimal NotYetReimbursedCardSales { get; init; }
+
+    /// <summary>
+    /// Recorded card sales in the requested range that an imported payout does cover, but a payout
+    /// whose own period extends past the range, so it is not one of this report's matched periods
+    /// (issue #1253's rule) and is compared with nothing here (issue #1262).
+    /// </summary>
+    public decimal PartlyCoveredPayoutCardSales { get; init; }
     public string Status { get; init; } = IsMatch ? "Reconciled" : "Mismatch";
     public int PendingTransactionCount { get; init; }
     public int RefundedTransactionCount { get; init; }

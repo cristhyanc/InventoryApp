@@ -2,7 +2,6 @@ using System.Globalization;
 using Inventory.Application.Reporting.Shared;
 using Inventory.Domain.Reporting;
 using Inventory.Domain.Reporting.Bookkeeping;
-using Inventory.Domain.Reporting.Dashboard;
 using Inventory.Domain.Reporting.Gst;
 
 namespace Inventory.Application.Reporting.Bookkeeping;
@@ -10,9 +9,9 @@ namespace Inventory.Application.Reporting.Bookkeeping;
 /// <summary>
 /// The bookkeeping report use case: resolves the requested date range/machine scope, retrieves
 /// report facts through the narrow <see cref="IBookkeepingReportFactsProvider"/> port, applies the
-/// Domain profit/margin/GST policy and the Domain
-/// <see cref="DashboardReimbursementPolicy"/> that decides the expected-versus-actual reimbursement
-/// comparison (issue #805), and builds the authoritative <see cref="BookkeepingReportDto"/>
+/// Domain profit/margin/GST policy and the shared Domain
+/// <see cref="ReimbursementComparisonPolicy"/> that decides the expected-versus-actual reimbursement
+/// comparison (issues #805 and #1262), and builds the authoritative <see cref="BookkeepingReportDto"/>
 /// consumed by both the API response and the CSV/XLSX export.
 /// </summary>
 public sealed class GetBookkeepingReport : IGetBookkeepingReport
@@ -56,21 +55,19 @@ public sealed class GetBookkeepingReport : IGetBookkeepingReport
         var salesGst = SalesGstPolicy.Calculate(facts.SalesByProductGstRule);
 
         // The expected-versus-actual reimbursement comparison (issue #805), from the same imported
-        // settlement facts this report already reads for its fees and net settlement. The policy is
-        // the Domain one the reporting dashboard introduced and still publishes - named for that
-        // feature, but a deterministic rule over already-aggregated facts, so this report reuses it
-        // rather than writing a second tolerance or status rule. The dependency direction is
-        // unchanged: the dashboard composes this report, and this report does not know it exists.
+        // settlement facts this report already reads for its fees and net settlement, decided by
+        // the one rule the Daily and Reconciliation reports also call (issue #1262): card sales
+        // less processing fees and the GST on them, against the imported Total as the net payout.
         //
         // Since issue #1253 only a payout whose own period lies wholly inside the requested range
         // is an actual reimbursement for it, so the actual is absent rather than zero for a range
-        // that merely cuts a payout period - and the policy then reports what happened instead of a
+        // that merely cuts a payout period - and the policy then reports "Period only" instead of a
         // difference nobody can act on.
-        var reimbursement = DashboardReimbursementPolicy.Calculate(new DashboardReimbursementInputs(
+        var reimbursement = ReimbursementComparisonPolicy.Compare(new ReimbursementComparisonInputs(
             CardSales: facts.CardSales,
             FeesIncludingGst: facts.ProcessingFees.TotalFeeIncGst,
-            ActualReimbursement: facts.ImportedHasNetSettlement ? facts.ImportedNetSettlement : null,
-            HasPartlyCoveredPayout: facts.ImportedPartlyCoveredPeriods.Count > 0));
+            ActualNetReimbursement: facts.ImportedHasNetSettlement ? facts.ImportedNetSettlement : null,
+            IsPeriodOnly: facts.ImportedPartlyCoveredPeriods.Count > 0));
 
         // How well recorded provider coverage accounts for this period (issue #730). The two
         // families are decided separately, from the sources that actually feed them: sale instants
@@ -127,12 +124,12 @@ public sealed class GetBookkeepingReport : IGetBookkeepingReport
             // The calculated expectation, the imported actual and the signed difference between
             // them (issue #805). NetSettlement above keeps its own established meaning and is not
             // one of these: it prefers the imported amount when the period has one.
-            ExpectedReimbursement = reimbursement.ExpectedReimbursement,
-            ActualReimbursement = reimbursement.ActualReimbursement,
+            ExpectedReimbursement = reimbursement.ExpectedNetReimbursement,
+            ActualReimbursement = reimbursement.ActualNetReimbursement,
             ReimbursementDifference = reimbursement.Difference,
             IsReconciled = reimbursement.IsReconciled,
             ReconciliationStatus = reimbursement.Status,
-            ReconciliationTolerance = DashboardReimbursementPolicy.Tolerance,
+            ReconciliationTolerance = ReimbursementComparisonPolicy.Tolerance,
             // What the actual reimbursement is made of, and what the range cut (issue #1253). The
             // periods are published rather than described so the presentation can label the figure
             // with the dates it settles, and the partly covered payouts are listed beside it

@@ -253,7 +253,7 @@ public class ReportingContractJsonSerializationTests
                 "nayaxFeesGst", "importedReimbursement", "netReimbursement", "isReconciled", "reconciliationStatus",
                 "completedTransactionCount", "pendingTransactionCount", "declinedOrCancelledTransactionCount",
                 "refundedTransactionCount", "unknownStatusTransactionCount", "nayaxFeeSource", "excludedByReviewTransactionCount",
-                "partialCostOfGoods",
+                "partialCostOfGoods", "expectedReimbursement", "reimbursementDifference",
             },
             PropertyNames(json));
 

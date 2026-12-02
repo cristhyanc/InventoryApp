@@ -11,7 +11,8 @@ public readonly record struct DailyRowInputs(
     decimal PartialCostOfGoods,
     bool IsCogsComplete,
     decimal CardSales,
-    decimal ImportedReimbursement,
+    decimal FeesIncludingGst,
+    decimal NetReimbursement,
     bool HasImportedReimbursement,
     bool HasPeriodOnlyImportedData,
     bool HasDataQualityWarning,
@@ -23,11 +24,19 @@ public readonly record struct DailyRowResult(
     decimal AverageSale,
     decimal? GrossMarginPercent,
     bool IsReconciled,
-    string ReconciliationStatus);
+    string ReconciliationStatus,
+    decimal ExpectedReimbursement,
+    decimal? ReimbursementDifference);
 
 /// <summary>
 /// Computes one daily report row's profit/margin and reconciliation status. Mirrors
 /// <see cref="Bookkeeping.BookkeepingProfitPolicy"/>'s role for the bookkeeping report.
+///
+/// <para>The reimbursement comparison is not decided here: it is the shared
+/// <see cref="ReimbursementComparisonPolicy"/> every report calls (issue #1262). A day is compared
+/// only with a payout that settles that day alone, as its net <c>Total</c>; a day settled only by a
+/// multi-day payout is <see cref="ReimbursementComparisonPolicy.PeriodOnlyStatus"/> with no
+/// per-day difference, because a week's payout is not one day's money.</para>
 /// </summary>
 public static class DailyRowPolicy
 {
@@ -42,14 +51,18 @@ public static class DailyRowPolicy
             : null;
         var averageSale = ReportingCalculations.Average(inputs.GrossSales, inputs.TransactionCount);
 
-        var difference = inputs.CardSales - inputs.ImportedReimbursement;
-        var isReconciled = inputs.HasImportedReimbursement &&
-            ReconciliationStatusPolicy.IsReconciled(difference, inputs.Tolerance);
-        var status = ReconciliationStatusPolicy.StatusFor(
-            !inputs.HasImportedReimbursement && !inputs.HasPeriodOnlyImportedData,
-            difference, inputs.Tolerance,
-            inputs.HasDataQualityWarning || inputs.HasPeriodOnlyImportedData);
+        // A day that also lies inside a multi-day payout is still compared with its own single-day
+        // payout, but the overlap makes the result provisional rather than reconciled.
+        var comparison = ReimbursementComparisonPolicy.Compare(new ReimbursementComparisonInputs(
+            CardSales: inputs.CardSales,
+            FeesIncludingGst: inputs.FeesIncludingGst,
+            ActualNetReimbursement: inputs.HasImportedReimbursement ? inputs.NetReimbursement : null,
+            IsPeriodOnly: inputs.HasPeriodOnlyImportedData,
+            Warning: inputs.HasDataQualityWarning ||
+                (inputs.HasImportedReimbursement && inputs.HasPeriodOnlyImportedData)),
+            inputs.Tolerance);
 
-        return new DailyRowResult(costOfGoods, grossProfit, averageSale, marginPercent, isReconciled, status);
+        return new DailyRowResult(costOfGoods, grossProfit, averageSale, marginPercent,
+            comparison.IsReconciled, comparison.Status, comparison.ExpectedNetReimbursement, comparison.Difference);
     }
 }

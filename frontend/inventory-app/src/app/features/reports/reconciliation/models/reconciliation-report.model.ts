@@ -10,7 +10,7 @@ export interface ReconciliationPeriod {
   pendingTransactionCount?: number; refundedTransactionCount?: number;
   declinedOrCancelledTransactionCount?: number; unknownStatusTransactionCount?: number;
   missingStatusTransactionCount?: number; expectedNetReimbursement: number;
-  actualNetReimbursement: number; settlementDifference: number; settlementStatus: string;
+  actualNetReimbursement: number; settlementDifference: number | null; settlementStatus: string;
   status: string; payoutDate?: string; dataQuality: ReportQuality;
 }
 export interface ReconciliationTotals {
@@ -20,7 +20,8 @@ export interface ReconciliationTotals {
   totalTransactionCount: number; cashTransactionCount: number;
   grossDifference: number; processingFeesExGst: number; feeGst: number; otherFees: number;
   adjustments: number; adjustmentsSupported: boolean; expectedNetReimbursement: number; actualNetReimbursement: number;
-  settlementDifference: number; grossStatus: string; settlementStatus: string; status: string;
+  settlementDifference: number | null; grossStatus: string; settlementStatus: string; status: string;
+  notYetReimbursedCardSales?: number; partlyCoveredPayoutCardSales?: number;
 }
 export interface ReconciliationReport {
   from: string; to: string; nayaxSales: number; importedReimbursement: number; difference: number;
@@ -31,8 +32,13 @@ export interface ReconciliationReport {
   cardTransactionSales: number; nayaxReportedGrossCardSales: number;
   nayaxReportedCardTransactionCount: number; grossDifference: number; grossStatus: string;
   processingFeesExGst: number; feeGst: number; otherFees: number; adjustments: number;
-  expectedNetReimbursement: number; actualNetReimbursement: number; settlementDifference: number;
+  expectedNetReimbursement: number; actualNetReimbursement: number; settlementDifference: number | null;
   adjustmentsSupported: boolean;
+  /**
+   * Card sales outside the compared payout periods (issue #1262): on dates no imported payout covers,
+   * and inside a payout that extends past the selected dates. Neither is a reconciliation difference.
+   */
+  notYetReimbursedCardSales?: number; partlyCoveredPayoutCardSales?: number;
   pendingTransactionCount?: number; refundedTransactionCount?: number;
   declinedOrCancelledTransactionCount?: number; unknownStatusTransactionCount?: number;
   missingStatusTransactionCount?: number;

@@ -3,7 +3,7 @@ using Inventory.Application.Reporting.Dashboard;
 using Inventory.Application.Reporting.ProductProfitability;
 using Inventory.Application.Reporting.Shared;
 using Inventory.Domain.Reporting.Availability;
-using Inventory.Domain.Reporting.Dashboard;
+using Inventory.Domain.Reporting;
 using InventoryApi.Tests.Application.Reporting.Gst;
 using InventoryApi.Tests.Application.Reporting.ProductProfitability;
 using Xunit;
@@ -24,9 +24,9 @@ public class GetDashboardReportTests
         // issue #805, decided there by the same Domain policy this summary used to call. The fake
         // applies that policy, so the figures this summary composes are the ones the real
         // bookkeeping report would publish for these card sales, fees and imported settlement.
-        var reimbursement = DashboardReimbursementPolicy.Calculate(new DashboardReimbursementInputs(
+        var reimbursement = ReimbursementComparisonPolicy.Compare(new ReimbursementComparisonInputs(
             CardSales: cardSales, FeesIncludingGst: nayaxFeesIncludingGst,
-            ActualReimbursement: importedNetSettlement, HasPartlyCoveredPayout: hasPartlyCoveredPayout));
+            ActualNetReimbursement: importedNetSettlement, IsPeriodOnly: hasPartlyCoveredPayout));
         return new(
         From: new DateTime(2025, 8, 1), To: new DateTime(2025, 8, 31), FinancialYear: "FY2025-26",
         Sales: sales, CostOfGoods: isCogsComplete ? partialCostOfGoods : null, GrossProfit: grossProfit,
@@ -42,8 +42,8 @@ public class GetDashboardReportTests
             // report's own figures since issue #804; this summary republishes them.
             TransactionCount = transactionCount,
             AverageSale = transactionCount == 0 ? 0m : sales / transactionCount,
-            ExpectedReimbursement = reimbursement.ExpectedReimbursement,
-            ActualReimbursement = reimbursement.ActualReimbursement,
+            ExpectedReimbursement = reimbursement.ExpectedNetReimbursement,
+            ActualReimbursement = reimbursement.ActualNetReimbursement,
             ReimbursementDifference = reimbursement.Difference,
             IsReconciled = reimbursement.IsReconciled,
             ReconciliationStatus = reimbursement.Status,
@@ -217,7 +217,7 @@ public class GetDashboardReportTests
 
     /// <summary>
     /// And a range that only cuts a payout period republishes that status, so the reports dashboard
-    /// cannot show "Needs Review" for a difference nothing measured (issue #1253).
+    /// cannot show "Mismatch" for a difference nothing measured (issue #1253).
     /// </summary>
     [Fact]
     public async Task A_range_that_only_cuts_a_payout_period_republishes_that_status()
@@ -228,7 +228,7 @@ public class GetDashboardReportTests
 
         var report = await useCase.Handle(new ReportingFilterDto(new DateTime(2025, 8, 1), new DateTime(2025, 8, 31)), CancellationToken.None);
 
-        Assert.Equal("Range cuts a payout period", report.ReconciliationStatus);
+        Assert.Equal("Period only", report.ReconciliationStatus);
         Assert.False(report.IsReconciled);
         Assert.Null(report.ActualReimbursement);
     }
