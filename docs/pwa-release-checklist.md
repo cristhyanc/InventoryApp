@@ -4,7 +4,7 @@ This is the blank form a person fills in before a release that includes the inst
 service worker goes from `develop` to `main` (issue #1390, part of #1385). It records what happened
 on real phones and computers, so the release decision rests on written results instead of
 assumptions. Nothing in this file is a result: every Result and Notes cell starts empty, apart from
-the installation steps of the ordinary browser table, which are not applicable there and say why.
+step 1 (Install) of the ordinary browser table, which cannot apply to a browser tab and says why.
 
 What is being tested is described elsewhere and is not repeated here:
 
@@ -75,13 +75,18 @@ in Notes, or record `NOT TESTED`.
 - For [step 23](#23-new-version-banner) and [step 24](#24-update-while-work-is-unsaved-or-being-saved),
   a second `develop` deployment: any merged pull request that changes the frontend bundle produces a
   new version. Plan the run so that one happens while you are testing.
+- For [step 25](#25-rollback-and-worker-recovery-on-the-testing-site) and
+  [step 26](#26-deployed-worker-switch-off-and-recovery), the reviewed `develop` changes they
+  describe (a revert of a frontend change, the two switch-off bundles and the later change that
+  restores the worker), arranged by a human. They change what every tester sees, so run steps 25
+  and 26 last, on all platforms together.
 - A machine on the testing business with something to refill, and at least one machine where Sync
   Restock has restock events to review, or a note that none was available.
 
 ## The steps
 
 Each step says what to do and what counts as `PASS`. Run them in this order on each platform: the
-later ones assume you are signed in, and the update steps need the second deployment.
+later ones assume you are signed in, and the update and recovery steps need the deployments above.
 
 ### Install and sign in
 
@@ -232,12 +237,27 @@ example Purchases): **nothing was saved twice**.
 
 #### 20. Uncertain write, reconciled before retry
 
-Start a save (purchase, refill or Sync Restock apply) and turn airplane mode on immediately after
-pressing Save, so the request may or may not have reached the server. Reconnect.
+This step needs a save whose answer genuinely never reached the device. Racing airplane mode against
+Save does not reliably give one: if the server's answer arrived before the connection dropped, the
+page shows its normal success (or its normal error), and that is the ordinary path, not this one.
 
-PASS: Restockroo does not say the save succeeded, and does not resubmit it. Before saving again, you
-check the list or the record and find out whether it was saved; if it was, it exists exactly once
-and you do not save it again. Write in Notes whether the save had reached the server.
+Make the attempt reproducible: on desktop Chrome or Edge, or a phone connected to them for remote
+inspection, set DevTools → **Network** throttling to a slow profile (for example "Slow 3G"), press
+Save on a purchase, refill or Sync Restock apply, and switch the throttling to **Offline** while the
+request is still shown as pending in the Network panel. On a device with no way to hold a request
+pending, try airplane mode immediately after Save and look at the outcome.
+
+Record in Notes which of these happened:
+
+- **The answer arrived** (the page showed its normal success or error before the connection
+  dropped): not an application failure, and not this scenario. Try again; if you cannot produce an
+  interrupted attempt on this device, record `NOT TESTED` with that reason.
+- **The answer never arrived** (the request failed with no response): this is the scenario.
+
+PASS (only for an attempt whose answer never arrived): Restockroo does not say the save succeeded and
+does not resubmit it by itself. Reconnect, then check the list or the record before saving again and
+record whether the change had reached the server. It exists at most once, and if it was saved you do
+not save it again; after any retry you make, it still exists exactly once.
 
 ### Updates and caching
 
@@ -288,23 +308,51 @@ happened, and a lost draft is a `FAIL`.
 The testing site never deploys an older commit (Deploy Testing refuses one, see
 [docs/testing-environment.md § Ordering and concurrency](testing-environment.md#ordering-and-concurrency)),
 so a rollback there is a fix-forward: a reviewed pull request into `develop` that restores the
-earlier frontend. Check each of these, and record each sub-result in Notes:
+earlier frontend. Check both of these, and record each sub-result in Notes:
 
 1. **Client recovery.** In developer tools, unregister the service worker and clear site data, then
    reopen the app. PASS: it loads from the network, signs in, and registers the worker again.
 2. **Rollback to a worker-enabled bundle.** After a revert of a frontend change is merged to
    `develop` and deployed, PASS: the device is offered it through the "new version" banner like any
    other version (step 23).
-3. **Worker switch-off.** Only when a human has decided to exercise it, through its own reviewed
-   change on `develop` that serves a genuine 404 for `/ngsw.json` (or Angular's `safety-worker.js` at
-   `/ngsw-worker.js`) and a later change that restores the worker, as docs/automation.md
-   [§ How a release reaches installed apps](automation.md#how-a-release-reaches-installed-apps-the-service-worker-issue-1388)
-   describes. PASS: on the next open, the worker unregisters itself, its caches are gone, the app
-   keeps working from the network with no banner, and after the restoring change it registers
-   again. Otherwise record this sub-check as `NOT TESTED` with the reason.
+The step's Result is `PASS` only if both sub-checks were run and both passed. Client recovery in
+developer tools does not prove that a deployed switch-off works; that is step 26.
 
-The step's Result is `PASS` only if every sub-check that was run passed and sub-checks 1 and 2 were
-run.
+#### 26. Deployed worker switch-off and recovery
+
+This is the deployed recovery check that docs/automation.md
+[§ How a release reaches installed apps](automation.md#how-a-release-reaches-installed-apps-the-service-worker-issue-1388)
+assigns to this checklist: what an installed app does when the testing site serves a bundle that
+switches the worker off. It is **required**. It needs deployments that only a human arranges, each a
+normal reviewed pull request into `develop` deployed by Deploy Testing; no agent opens, merges or
+deploys them, and this checklist does not ask anyone to skip that review. Until they have happened
+and every device has been checked, the step is `NOT TESTED`, which blocks sign-off.
+
+Before the switch-off, open the app on every device in this run so each holds the current worker
+(step 22). Then record two sub-results in Notes, each with the `develop` commit deployed:
+
+1. **Genuine 404 for `/ngsw.json`** (the same situation as a rollback to a pre-worker bundle). With a
+   deployed bundle that has no `ngsw.json`, check in a browser or with `curl -I` that `/ngsw.json`
+   returns a real HTTP 404, not the app page. Then open the app on each device. PASS: the worker
+   unregisters itself, its caches are gone (Cache Storage empty for the site, where you can inspect
+   it), no "new version" banner appears, and the app keeps working from the network, signed in.
+2. **Angular's `safety-worker.js` served at `/ngsw-worker.js`.** With a deployed bundle whose
+   `ngsw-worker.js` is a copy of `safety-worker.js`, open the app on each device and let the browser
+   check for a worker update (open the app, navigate, close and reopen it). PASS: the device installs
+   the safety worker, which unregisters itself and clears the caches, and the app keeps working from
+   the network.
+
+Precautions from docs/automation.md, which hold on the testing site too:
+
+- A device only runs the switch-off when it next opens the app. **Do not restore the worker** until
+  every device in this run has opened the app under the switch-off and its sub-result is recorded; a
+  device that was not opened keeps its old worker and must be listed in Notes.
+- Restoring the worker afterwards is its own reviewed change with a working worker, not a revert of
+  the switch-off, and once it is deployed run step 22 again on each device to confirm the worker
+  registers again. On production, the default stays as docs/automation.md says: the safety worker is
+  kept at the old worker URL until every affected client has unregistered.
+
+The step's Result is `PASS` only if both sub-results are `PASS` on that platform.
 
 ## iPhone Safari home-screen app
 
@@ -335,6 +383,7 @@ run.
 | 23 | New version banner | Yes | | | | |
 | 24 | Update while work is unsaved or being saved | Yes | | | | |
 | 25 | Rollback and worker recovery | Yes | | | | |
+| 26 | Deployed worker switch-off and recovery (404 and safety worker) | Yes | | | | |
 
 ## Android Chrome installed app
 
@@ -365,6 +414,7 @@ run.
 | 23 | New version banner | Yes | | | | |
 | 24 | Update while work is unsaved or being saved | Yes | | | | |
 | 25 | Rollback and worker recovery | Yes | | | | |
+| 26 | Deployed worker switch-off and recovery (404 and safety worker) | Yes | | | | |
 
 ## Desktop Chrome or Edge installed app
 
@@ -395,12 +445,19 @@ run.
 | 23 | New version banner | Yes | | | | |
 | 24 | Update while work is unsaved or being saved | Yes | | | | |
 | 25 | Rollback and worker recovery | Yes | | | | |
+| 26 | Deployed worker switch-off and recovery (404 and safety worker) | Yes | | | | |
 
 ## Ordinary browser (not installed)
 
 Any phone or desktop browser tab, not the installed app. The production build registers the same
 service worker here, so the caching and update steps apply in full. Name the browser in the OS /
 browser version column; running it in more than one browser is welcome, one row set per browser.
+
+Run this table on **at least one phone browser**. Steps 14 to 16 then follow the same rule as the
+installed tables: on a phone or tablet they are required as written; on a desktop browser they
+follow the desktop installed table (resize the window for 14; 15 is not required, use a touch-screen
+laptop's on-screen keyboard where there is one or record `N/A` with the reason; window edges for
+16), so a desktop run without a touch screen can still be signed off.
 
 | # | Step | Required | Device | OS / browser version | Result | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -417,9 +474,9 @@ browser version column; running it in more than one browser is welcome, one row 
 | 11 | Purchase with a receipt photo | Yes | | | | |
 | 12 | Machine refill | Yes | | | | |
 | 13 | Sync Restock | Yes | | | | |
-| 14 | Rotate the device (or resize the window) | Yes | | | | |
-| 15 | On-screen keyboard over inputs (phone browser) | Yes | | | | |
-| 16 | Safe areas | No | | | N/A | Installation-specific: in a tab the browser's own toolbars keep the page clear of the notch and home bar; record any overlap seen anyway as a defect |
+| 14 | Rotate the device (desktop: resize the window instead) | Yes | | | | |
+| 15 | On-screen keyboard over inputs | Yes on a phone or tablet; No on a desktop browser (see above) | | | | |
+| 16 | Safe areas: in landscape and in full-screen or minimal-toolbar modes the page can reach the notch, cut-out or home bar, so inspect it; desktop: window edges instead | Yes | | | | |
 | 17 | Offline strip appears | Yes | | | | |
 | 18 | Try to save while offline | Yes | | | | |
 | 19 | Reconnect: no reload, draft kept, no retry, nothing saved twice | Yes | | | | |
@@ -429,6 +486,7 @@ browser version column; running it in more than one browser is welcome, one row 
 | 23 | New version banner | Yes | | | | |
 | 24 | Update while work is unsaved or being saved | Yes | | | | |
 | 25 | Rollback and worker recovery | Yes | | | | |
+| 26 | Deployed worker switch-off and recovery (404 and safety worker) | Yes | | | | |
 
 ## Release sign-off
 
@@ -447,7 +505,7 @@ defect is not signed off by explanation alone.
 | --- | --- |
 | Release pull request (`develop` → `main`) | |
 | `develop` commit tested on the testing site | |
-| Second deployment used for steps 23 to 25 (commit) | |
+| Deployments used for steps 23 to 26 (commits) | |
 | Dates tested | |
 | Tested by | |
 | iPhone table complete, every required step `PASS` | |
