@@ -691,7 +691,8 @@ public class ReportingRegressionTests
             ReimbursementStartDate = new DateTime(2025, 8, 1),
             ReimbursementEndDate = new DateTime(2025, 8, 1),
             ReimbursementPayoutDate = new DateTime(2025, 8, 3),
-            Total = 10m,
+            // Total is the net payout (issue #1262): the 10.00 card sale less the 1.10 fee.
+            Total = 8.9m,
             Fees = { new ImportedFee { FeeTypeDescription = "Processing fee", TotalSum = 1m, TotalSumWithVat = 1.1m, VatPercentage = 10m } }
         });
         await db.SaveChangesAsync();
@@ -707,8 +708,9 @@ public class ReportingRegressionTests
         Assert.False(row.IsCogsComplete);
         Assert.Equal(1, row.UncostedTransactionCount);
         Assert.Equal(5m, row.UncostedSalesAmount);
-        Assert.Equal(10m, row.ImportedReimbursement);
+        Assert.Equal(8.9m, row.ImportedReimbursement);
         Assert.Equal(1.1m, row.NayaxFeesIncludingGst);
+        Assert.Equal(0m, row.ReimbursementDifference);
         Assert.Equal("Warning", row.ReconciliationStatus);
         Assert.Equal(15m, report.Totals!.GrossSales);
     }
