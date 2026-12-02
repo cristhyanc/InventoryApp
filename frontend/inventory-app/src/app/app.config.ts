@@ -5,6 +5,8 @@ import { routes } from './app.routes';
 import { ConfigService } from './services/config.service';
 import { FORBIDDEN_INTERCEPTORS } from './access/forbidden-interceptors';
 import { loadingInterceptor } from './interceptors/loading.interceptor';
+import { writeActivityInterceptor } from './pwa/write-activity.interceptor';
+import { provideRestockrooServiceWorker } from './pwa/service-worker-registration';
 import { rolePreviewInterceptor } from './role-preview/role-preview.interceptor';
 import { supportSessionInterceptor } from './support-session/support-session.interceptor';
 import { supportSessionMessageInterceptor } from './support-session/support-session-message.interceptor';
@@ -44,6 +46,10 @@ export const appConfig: ApplicationConfig = {
     // two `403` interceptors that would otherwise react to them exclude. It is outer to
     // `supportSessionInterceptor` for the same reason the message interceptor is - it must never
     // react to a response that one has already discarded as stale.
+    // `writeActivityInterceptor` runs right after `loadingInterceptor` (issue #1388): it only
+    // counts writes (anything but GET/HEAD/OPTIONS) while they are in flight and records whether the
+    // last one ended with no response or a 5xx, for the update banner's safe reload gate. It changes
+    // no request or response, so its place among the others alters none of their behaviour.
     // `supportSessionInterceptor` runs last - innermost, closest to the backend - so it is the
     // first to see a raw response on the way back: it can discard a stale one before any of the
     // interceptors above ever reacts to it, and `loadingInterceptor`'s `finalize` still runs
@@ -52,6 +58,7 @@ export const appConfig: ApplicationConfig = {
     provideHttpClient(
       withInterceptors([
         loadingInterceptor,
+        writeActivityInterceptor,
         ...FORBIDDEN_INTERCEPTORS,
         supportSessionMessageInterceptor,
         rolePreviewInterceptor,
@@ -69,6 +76,9 @@ export const appConfig: ApplicationConfig = {
     // How the browser authenticates. The real Microsoft Entra/MSAL wiring lives in
     // auth/browser-auth-providers.ts; the dedicated end-to-end build configuration replaces that
     // one module (issue #46), so this composition never has to know which of the two it got.
-    ...browserAuthProviders
+    ...browserAuthProviders,
+    // The static-only service worker (issue #1388): registered only outside dev mode, so only the
+    // production build - the one configuration that generates it - ever installs it.
+    provideRestockrooServiceWorker()
   ]
 };
