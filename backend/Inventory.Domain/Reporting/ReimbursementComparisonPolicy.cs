@@ -125,11 +125,19 @@ public static class ReimbursementComparisonPolicy
     /// One status for several comparisons of the same scope, most serious first: any mismatch, then
     /// anything not yet comparable, then any warning; reconciled only when every part is.
     /// </summary>
-    public static string Combine(params string[] statuses) =>
-        statuses.Contains(MismatchStatus) ? MismatchStatus :
-        statuses.Contains(PendingStatus) ? PendingStatus :
-        statuses.Contains(PeriodOnlyStatus) ? PeriodOnlyStatus :
-        statuses.Contains(WarningStatus) ? WarningStatus : ReconciledStatus;
+    public static string Combine(params string[] statuses)
+    {
+        foreach (var status in SeverityOrder)
+        {
+            if (statuses.Contains(status))
+                return status;
+        }
+
+        return ReconciledStatus;
+    }
+
+    /// <summary>The statuses <see cref="Combine"/> reports in preference to a reconciled one, most serious first.</summary>
+    private static readonly string[] SeverityOrder = [MismatchStatus, PendingStatus, PeriodOnlyStatus, WarningStatus];
 
     /// <summary>Whether a signed difference lies within the tolerance, inclusive.</summary>
     public static bool IsWithinTolerance(decimal difference, decimal tolerance) =>
@@ -142,9 +150,12 @@ public static class ReimbursementComparisonPolicy
     /// </summary>
     private static string StatusFor(bool hasActual, bool isWithinTolerance, bool isPeriodOnly, bool warning)
     {
-        if (hasActual)
-            return !isWithinTolerance ? MismatchStatus : warning ? WarningStatus : ReconciledStatus;
+        if (!hasActual)
+            return isPeriodOnly ? PeriodOnlyStatus : PendingStatus;
 
-        return isPeriodOnly ? PeriodOnlyStatus : PendingStatus;
+        if (!isWithinTolerance)
+            return MismatchStatus;
+
+        return warning ? WarningStatus : ReconciledStatus;
     }
 }
