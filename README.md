@@ -611,6 +611,12 @@ resubmitted for you, so check whether a save you made while offline actually wen
 trying again. The strip is only the device's own report; it cannot tell whether Restockroo's server
 is reachable.
 
+**Before a release (issue #1390).** The [PWA device test and release checklist](docs/pwa-release-checklist.md)
+is the blank form a person fills in on the testing site, on iPhone, Android, desktop Chrome or Edge
+and an ordinary browser, before a `develop` → `main` release that includes the installable app is
+merged: install, sign-in, the main screens, offline, the "new version" update and Cache Storage. A
+required step that fails or is not tested blocks the release sign-off.
+
 ## The dashboard and the menu
 
 Signed in, `/` is the **Dashboard** in the Restockroo design (issue #972). It changes how the page
