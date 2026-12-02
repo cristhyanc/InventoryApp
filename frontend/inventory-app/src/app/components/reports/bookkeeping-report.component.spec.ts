@@ -246,7 +246,7 @@ describe('BookkeepingReportComponent expected-versus-actual reimbursement (issue
     const host = await render({
       cardSales: 100, nayaxFeesIncludingGst: 5, netSettlement: 94,
       expectedReimbursement: 95, actualReimbursement: 94, reimbursementDifference: -1,
-      isReconciled: false, reconciliationStatus: 'Needs Review', reconciliationTolerance: 0.01,
+      isReconciled: false, reconciliationStatus: 'Mismatch', reconciliationTolerance: 0.01,
       providerAvailability: COMPLETE
     });
 
@@ -255,7 +255,7 @@ describe('BookkeepingReportComponent expected-versus-actual reimbursement (issue
     expect(section.querySelector('[data-testid="expected-reimbursement"]')!.textContent).toContain('$95.00');
     expect(section.querySelector('[data-testid="actual-reimbursement"]')!.textContent).toContain('$94.00');
     expect(section.querySelector('[data-testid="reimbursement-difference"]')!.textContent).toContain('-$1.00');
-    expect(section.querySelector('[data-testid="reconciliation-status"]')!.textContent).toContain('Needs Review');
+    expect(section.querySelector('[data-testid="reconciliation-status"]')!.textContent).toContain('Mismatch');
     // The established net reimbursement figure keeps its own card and its own meaning.
     expect(host.querySelector('[data-testid="net-reimbursement"]')!.textContent).toContain('$94.00');
     expect(section.textContent).toContain('Expected');
@@ -304,7 +304,7 @@ describe('BookkeepingReportComponent expected-versus-actual reimbursement (issue
   it('shows the settlement availability state instead of an actual reimbursement nothing measured', async () => {
     const host = await render({
       expectedReimbursement: 95, actualReimbursement: 0, reimbursementDifference: -95,
-      isReconciled: false, reconciliationStatus: 'Needs Review', reconciliationTolerance: 0.01,
+      isReconciled: false, reconciliationStatus: 'Mismatch', reconciliationTolerance: 0.01,
       providerAvailability: {
         sales: { state: 'Complete', asOfUtc: null, isComplete: true },
         fees: { state: 'Missing', asOfUtc: null, isComplete: false },
@@ -348,7 +348,7 @@ describe('BookkeepingReportComponent expected-versus-actual reimbursement (issue
     const host = await render({
       cardSales: 100, nayaxFeesIncludingGst: 2.75, netSettlement: 97.25, isNetSettlementEstimated: true,
       expectedReimbursement: 97.25, actualReimbursement: null, reimbursementDifference: null,
-      isReconciled: false, reconciliationStatus: 'Range cuts a payout period', reconciliationTolerance: 0.01,
+      isReconciled: false, reconciliationStatus: 'Period only', reconciliationTolerance: 0.01,
       reimbursementPeriods: [],
       partlyCoveredReimbursements: [{ periodStart: '2026-09-01', periodEnd: '2026-09-07', total: 680.75 }],
       providerAvailability: COMPLETE
@@ -358,8 +358,8 @@ describe('BookkeepingReportComponent expected-versus-actual reimbursement (issue
     expect(section.querySelector('[data-testid="actual-reimbursement"]')!.textContent).toContain('Not available');
     expect(section.querySelector('[data-testid="actual-reimbursement"]')!.textContent).not.toContain('680.75');
     expect(section.querySelector('[data-testid="reimbursement-difference"]')!.textContent).not.toContain('$');
-    expect(section.querySelector('[data-testid="reconciliation-status"]')!.textContent).toContain('Range cuts a payout period');
-    expect(section.querySelector('[data-testid="reconciliation-status"]')!.textContent).not.toContain('Needs Review');
+    expect(section.querySelector('[data-testid="reconciliation-status"]')!.textContent).toContain('Period only');
+    expect(section.querySelector('[data-testid="reconciliation-status"]')!.textContent).not.toContain('Mismatch');
     // The expected figure for the day is unchanged and stays on its own line.
     expect(section.querySelector('[data-testid="expected-reimbursement"]')!.textContent).toContain('$97.25');
 

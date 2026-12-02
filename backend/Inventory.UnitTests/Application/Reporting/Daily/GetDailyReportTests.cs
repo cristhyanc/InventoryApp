@@ -37,7 +37,7 @@ public class GetDailyReportTests
         Assert.Equal(4.4m, report.Totals.NayaxFeesIncludingGst);
         Assert.Equal(0.4m, report.Totals.NayaxProcessingFees.TotalFeeGst);
         Assert.Equal(80m, report.Totals.ImportedReimbursement);
-        Assert.Equal(78m, report.Totals.NetReimbursement);
+        Assert.Equal(75.6m, report.Totals.NetReimbursement);
         Assert.Equal(4, report.DataQuality.Notes!.Count);
     }
 
@@ -142,7 +142,7 @@ public class GetDailyReportTests
         var report = await useCase.Handle(
             new ReportingFilterDto(new DateTime(2025, 8, 1), new DateTime(2025, 8, 1)), CancellationToken.None);
 
-        AssertNoteContains(report, "Some reimbursements cover a period longer than one day and are not allocated to daily rows.");
+        AssertNoteContains(report, GetDailyReport.PeriodOnlyNote);
     }
 
     [Fact]

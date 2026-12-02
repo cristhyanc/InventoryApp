@@ -34,7 +34,7 @@ public sealed class FakeDailyReportFactsProvider : IDailyReportFactsProvider
         decimal uncostedSalesAmount = 0m,
         NayaxProcessingFeeResult? processingFees = null,
         decimal importedReimbursement = 80m,
-        decimal netReimbursement = 78m,
+        decimal netReimbursement = 75.6m,
         bool hasImportedReimbursement = true,
         bool importedContainsRows = true,
         bool hasPeriodOnlyImportedData = false,

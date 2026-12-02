@@ -21,7 +21,7 @@ public record ReconciliationPeriodDto(
     decimal Adjustments,
     decimal ExpectedNetReimbursement,
     decimal ActualNetReimbursement,
-    decimal SettlementDifference,
+    decimal? SettlementDifference,
     string SettlementStatus,
     string Status,
     DateTime? PayoutDate,

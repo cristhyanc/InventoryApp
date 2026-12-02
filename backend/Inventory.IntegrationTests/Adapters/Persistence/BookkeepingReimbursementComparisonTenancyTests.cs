@@ -124,7 +124,7 @@ public sealed class BookkeepingReimbursementComparisonTenancyTests : IDisposable
         Assert.Equal(10m, second.ActualReimbursement);
         Assert.Equal(-40m, second.ReimbursementDifference);
         Assert.False(second.IsReconciled);
-        Assert.Equal("Needs Review", second.ReconciliationStatus);
+        Assert.Equal("Mismatch", second.ReconciliationStatus);
     }
 
     /// <summary>

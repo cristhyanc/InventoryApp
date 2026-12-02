@@ -8,6 +8,10 @@ export interface DailyRow {
   nayaxFeesExGst?: number; nayaxFeesIncludingGst?: number;
   importedReimbursement?: number; netReimbursement?: number;
   isReconciled?: boolean; reconciliationStatus?: string;
+  /** Card sales less fees and fee GST, from the shared reimbursement rule (issue #1262). */
+  expectedReimbursement?: number;
+  /** Net payout less expected; null when no payout settles this day alone ("Period only" or "Pending"). */
+  reimbursementDifference?: number | null;
   completedTransactionCount?: number; pendingTransactionCount?: number;
   declinedOrCancelledTransactionCount?: number; refundedTransactionCount?: number;
   unknownStatusTransactionCount?: number;

@@ -1,6 +1,6 @@
 using Inventory.Application.Reporting.Bookkeeping;
 using Inventory.Application.Reporting.Shared;
-using Inventory.Domain.Reporting.Dashboard;
+using Inventory.Domain.Reporting;
 using Xunit;
 
 namespace InventoryApi.Tests.Application.Reporting.Bookkeeping;
@@ -8,7 +8,7 @@ namespace InventoryApi.Tests.Application.Reporting.Bookkeeping;
 /// <summary>
 /// Issue #805: the bookkeeping report carries the expected-versus-actual Nayax reimbursement
 /// comparison the reporting dashboard already showed, decided by the same Domain
-/// <see cref="DashboardReimbursementPolicy"/> rather than by a second status or tolerance rule.
+/// <see cref="ReimbursementComparisonPolicy"/> rather than by a second status or tolerance rule.
 /// Expected reimbursement is calculated from this period's card sales and fees; actual
 /// reimbursement is the imported settlement for the period, and the two must never be conflated -
 /// with each other or with <see cref="BookkeepingReportDto.NetSettlement"/>, which keeps its own
@@ -48,7 +48,7 @@ public class BookkeepingReimbursementComparisonTests
         Assert.Equal(74m, report.ActualReimbursement);
         Assert.Equal(-1.6m, report.ReimbursementDifference);
         Assert.False(report.IsReconciled);
-        Assert.Equal("Needs Review", report.ReconciliationStatus);
+        Assert.Equal("Mismatch", report.ReconciliationStatus);
     }
 
     /// <summary>
@@ -73,7 +73,7 @@ public class BookkeepingReimbursementComparisonTests
     /// 2.75, and the only imported payout settles 1-7 September while the report was asked about
     /// 7 September. Nothing lies wholly inside the day, so the actual reimbursement is not available,
     /// the net settlement stays the 97.25 estimate and says it is one, the status names what
-    /// happened instead of "Needs Review", and the payout is reported with its own dates and total.
+    /// happened instead of "Mismatch", and the payout is reported with its own dates and total.
     /// </summary>
     [Fact]
     public async Task A_day_inside_a_weekly_payout_reports_no_actual_an_estimate_and_the_payout_it_cut()
@@ -94,8 +94,8 @@ public class BookkeepingReimbursementComparisonTests
         Assert.Null(report.ActualReimbursement);
         Assert.Null(report.ReimbursementDifference);
         Assert.False(report.IsReconciled);
-        Assert.Equal("Range cuts a payout period", report.ReconciliationStatus);
-        Assert.NotEqual("Needs Review", report.ReconciliationStatus);
+        Assert.Equal("Period only", report.ReconciliationStatus);
+        Assert.NotEqual("Mismatch", report.ReconciliationStatus);
         Assert.Equal(97.25m, report.ExpectedReimbursement);
         Assert.Equal(97.25m, report.NetSettlement);
         Assert.True(report.IsNetSettlementEstimated);
@@ -197,12 +197,12 @@ public class BookkeepingReimbursementComparisonTests
     [Theory]
     [InlineData(100.02, 0.02)]
     [InlineData(99.98, -0.02)]
-    public async Task A_difference_beyond_the_tolerance_needs_review_and_keeps_its_sign(double imported, double difference)
+    public async Task A_difference_beyond_the_tolerance_is_a_mismatch_and_keeps_its_sign(double imported, double difference)
     {
         var report = await Report(WithImported((decimal)imported));
 
         Assert.False(report.IsReconciled);
-        Assert.Equal("Needs Review", report.ReconciliationStatus);
+        Assert.Equal("Mismatch", report.ReconciliationStatus);
         Assert.Equal((decimal)difference, report.ReimbursementDifference);
     }
 
@@ -211,7 +211,7 @@ public class BookkeepingReimbursementComparisonTests
     {
         var report = await Report(FakeBookkeepingReportFactsProvider.Complete());
 
-        Assert.Equal(DashboardReimbursementPolicy.Tolerance, report.ReconciliationTolerance);
+        Assert.Equal(ReimbursementComparisonPolicy.Tolerance, report.ReconciliationTolerance);
         Assert.Equal(0.01m, report.ReconciliationTolerance);
     }
 

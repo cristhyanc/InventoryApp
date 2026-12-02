@@ -12,7 +12,7 @@ namespace Inventory.Application.Reporting.Daily;
 /// </summary>
 public sealed class GetDailyReport
 {
-    private const decimal ReconciliationTolerance = 0.01m;
+    private const decimal ReconciliationTolerance = ReimbursementComparisonPolicy.Tolerance;
 
     private readonly IDailyReportFactsProvider _facts;
 
@@ -51,7 +51,7 @@ public sealed class GetDailyReport
         var note = facts.ImportedFeesMachineFilterLimited
             ? "Imported fees are account-level amounts and are not allocated to a selected machine."
             : facts.HasAnyPeriodOnlyImportedData
-                ? "Some reimbursements cover a period longer than one day and are not allocated to daily rows."
+                ? PeriodOnlyNote
                 : null;
         var qualityNotes = new List<string>();
         if (note is not null) qualityNotes.Add(note);
@@ -81,6 +81,15 @@ public sealed class GetDailyReport
         };
     }
 
+    /// <summary>
+    /// Why a day shows "Period only" (issue #1262): a payout covering several days is not split
+    /// into daily amounts, so those days are compared in the Reconciliation report, period by
+    /// period, rather than here.
+    /// </summary>
+    public const string PeriodOnlyNote =
+        "Some reimbursements cover a period longer than one day and are not allocated to daily rows; " +
+        "those days show \"Period only\" and are reconciled per payout period in the Reconciliation report.";
+
     /// <summary>The sales-sourced figures this report shows, named for its own columns.</summary>
     public const string SalesFigures =
         "Gross sales, the card/cash split, cost of goods and gross profit";
@@ -97,7 +106,8 @@ public sealed class GetDailyReport
             PartialCostOfGoods: day.PartialCostOfGoods,
             IsCogsComplete: day.IsCogsComplete,
             CardSales: day.CardSales,
-            ImportedReimbursement: day.ImportedReimbursement,
+            FeesIncludingGst: day.ProcessingFees.TotalFeeIncGst,
+            NetReimbursement: day.NetReimbursement,
             HasImportedReimbursement: day.HasImportedReimbursement,
             HasPeriodOnlyImportedData: day.HasPeriodOnlyImportedData,
             HasDataQualityWarning: day.HasDataQualityWarning,
@@ -117,7 +127,9 @@ public sealed class GetDailyReport
             day.RefundedTransactionCount, day.UnknownStatusTransactionCount, feeSource,
             day.ExcludedByReviewTransactionCount)
         {
-            PartialCostOfGoods = day.PartialCostOfGoods
+            PartialCostOfGoods = day.PartialCostOfGoods,
+            ExpectedReimbursement = result.ExpectedReimbursement,
+            ReimbursementDifference = result.ReimbursementDifference
         };
     }
 

@@ -219,6 +219,63 @@ public class GetReportExportRowsTests
         Assert.DoesNotContain("cancelled or declined", totalsRow[header.IndexOf("DataQualityNotes")]);
     }
 
+    /// <summary>
+    /// Issue #1262: the reconciliation download carries the same not-yet-reimbursed and
+    /// cut-payout card sales the screen shows, on the totals row only, and the settlement
+    /// difference with the same sign the API publishes.
+    /// </summary>
+    [Fact]
+    public async Task Reconciliation_export_carries_the_card_sales_outside_the_compared_periods_on_its_totals_row()
+    {
+        var facts = InventoryApi.Tests.Application.Reporting.Reconciliation.FakeReconciliationReportFactsProvider.SinglePeriod(
+            InventoryApi.Tests.Application.Reporting.Reconciliation.FakeReconciliationReportFactsProvider.Period()) with
+        {
+            NotYetReimbursedCardSales = 60m,
+            PartlyCoveredPayoutCardSales = 40m
+        };
+        var reconciliation = new Inventory.Application.Reporting.Reconciliation.GetReconciliationReport(
+            new InventoryApi.Tests.Application.Reporting.Reconciliation.FakeReconciliationReportFactsProvider(facts));
+        var filter = new ReportingFilterDto(new DateTime(2025, 8, 1), new DateTime(2025, 8, 31));
+        var apiResult = await reconciliation.Handle(filter, 0.01m, CancellationToken.None);
+
+        var table = await Sut(reconciliationReport: reconciliation).Handle("reconciliation", filter, CancellationToken.None);
+
+        var header = table.Rows[0].ToList();
+        Assert.All(table.Rows, row => Assert.Equal(header.Count, row.Count));
+        var periodRow = table.Rows[1];
+        var totalsRow = table.Rows[^1];
+        Assert.Equal(60m, apiResult.NotYetReimbursedCardSales);
+        Assert.Equal("60", totalsRow[header.IndexOf("NotYetReimbursedCardSales")]);
+        Assert.Equal("40", totalsRow[header.IndexOf("PartlyCoveredPayoutCardSales")]);
+        Assert.Equal(string.Empty, periodRow[header.IndexOf("NotYetReimbursedCardSales")]);
+        Assert.Equal(apiResult.Status, totalsRow[header.IndexOf("Status")]);
+        Assert.Equal(apiResult.SettlementDifference?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            totalsRow[header.IndexOf("SettlementDifference")]);
+    }
+
+    /// <summary>
+    /// Issue #1262: each daily row's export carries the expected reimbursement and difference the
+    /// screen shows, from the one shared rule, beside the status.
+    /// </summary>
+    [Fact]
+    public async Task Daily_export_rows_carry_the_expected_reimbursement_difference_and_status_the_api_publishes()
+    {
+        var daily = new Inventory.Application.Reporting.Daily.GetDailyReport(
+            new InventoryApi.Tests.Application.Reporting.Daily.FakeDailyReportFactsProvider(
+                InventoryApi.Tests.Application.Reporting.Daily.FakeDailyReportFactsProvider.SingleDay(netReimbursement: 75m)));
+        var filter = new ReportingFilterDto(new DateTime(2025, 8, 1), new DateTime(2025, 8, 1));
+        var apiRow = (await daily.Handle(filter, CancellationToken.None)).Rows[0];
+
+        var table = await Sut(daily: daily).Handle("daily", filter, CancellationToken.None);
+
+        var header = table.Rows[0].ToList();
+        var row = table.Rows[1];
+        Assert.Equal("75.6", row[header.IndexOf("ExpectedReimbursement")]);
+        Assert.Equal("-0.6", row[header.IndexOf("ReimbursementDifference")]);
+        Assert.Equal("Mismatch", row[header.IndexOf("ReconciliationStatus")]);
+        Assert.Equal(apiRow.ReconciliationStatus, row[header.IndexOf("ReconciliationStatus")]);
+    }
+
     [Fact]
     public async Task Reconciliation_export_of_a_clean_period_exports_no_data_quality_boilerplate()
     {
@@ -584,7 +641,7 @@ public class GetReportExportRowsTests
         Assert.Equal("Complete", Cell(table, "FeeDataAvailability"));
         Assert.Equal(string.Empty, Cell(table, "ActualReimbursement"));
         Assert.Equal(string.Empty, Cell(table, "ReimbursementDifference"));
-        Assert.Equal("Range cuts a payout period", Cell(table, "ReconciliationStatus"));
+        Assert.Equal("Period only", Cell(table, "ReconciliationStatus"));
         Assert.Equal("False", Cell(table, "IsReconciled"));
         // The estimate itself is still published - card sales 100.00 less fees 2.75 - and is labelled.
         Assert.Equal("97.25", Cell(table, "NetSettlement"));
@@ -637,7 +694,7 @@ public class GetReportExportRowsTests
 
         var headerLength = table.Rows[0].Count;
         // 20 report columns plus issue #731's five availability-state columns.
-        Assert.Equal(25, headerLength);
+        Assert.Equal(27, headerLength);
         Assert.All(table.Rows, row => Assert.Equal(headerLength, row.Count));
     }
 
@@ -688,7 +745,9 @@ public class GetReportExportRowsTests
         Assert.Equal(string.Empty, totalsRow[header.IndexOf("FeeSource")]);
         Assert.Equal(string.Empty, totalsRow[header.IndexOf("ReconciliationStatus")]);
         Assert.Equal("80", totalsRow[header.IndexOf("ImportedReimbursement")]);
-        Assert.Equal("78", totalsRow[header.IndexOf("NetReimbursement")]);
+        Assert.Equal("75.6", totalsRow[header.IndexOf("NetReimbursement")]);
+        Assert.Equal(string.Empty, totalsRow[header.IndexOf("ExpectedReimbursement")]);
+        Assert.Equal(string.Empty, totalsRow[header.IndexOf("ReimbursementDifference")]);
         Assert.Equal("4.4", totalsRow[header.IndexOf("NayaxFeeIncGST")]);
         Assert.Equal("4", totalsRow[header.IndexOf("NayaxFeeExGst")]);
     }
