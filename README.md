@@ -596,10 +596,14 @@ entry, the browser's own install feature works as before:
 - **Desktop (Chrome or Edge)**: open the site, then use the install icon in the address bar (or the
   browser menu's **Install Restockroo…** / **Apps → Install this site as an app**).
 
-An app update (once #1388 adds one) never reloads over unsaved work on New/Edit Product, Add/Edit
+**App updates (issue #1388).** When a new version has been deployed, Restockroo shows "A new
+version of Restockroo is ready." with a **Reload** button; it never reloads by itself. While a change
+is being saved the banner says "Saving… the update will be ready when this finishes." and Reload
+waits, and after a save that may not have reached the server the first tap asks you to check that
+your last change was saved. Reloading never discards unsaved work on New/Edit Product, Add/Edit
 Expense, Pick List's Record refill, New/Edit purchase, Machine refill or Sync Restock review
-(issue #1392): each of those screens asks first, the same way it already does for an accidental
-reload or a closed tab.
+(issue #1392): each of those screens asks first, the same way it does for an accidental reload or a
+closed tab.
 
 **Offline indicator (issue #1391).** When the phone or computer reports that it has lost its
 connection, a strip at the top of every signed-in page says "You're offline. Reconnect to continue
@@ -610,6 +614,13 @@ the page is not reloaded or changed, anything you had typed is still there, and 
 resubmitted for you, so check whether a save you made while offline actually went through before
 trying again. The strip is only the device's own report; it cannot tell whether Restockroo's server
 is reachable.
+
+**Before a release (issue #1390).** The [PWA device test and release checklist](docs/pwa-release-checklist.md)
+is the blank form a person fills in on the testing site, on iPhone, Android, desktop Chrome or Edge
+and an ordinary browser, before a `develop` → `main` release that includes the installable app is
+merged: install, sign-in, the main screens, offline, the "new version" update, Cache Storage and
+the deployed worker switch-off and recovery. A
+required step that fails or is not tested blocks the release sign-off.
 
 ## The dashboard and the menu
 
