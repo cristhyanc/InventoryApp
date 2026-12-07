@@ -194,6 +194,10 @@ public class RolePreviewApiTests : IClassFixture<RolePreviewApiTests.ApiFactory>
     // authorise it, because both are POSTs and the method rule refuses them before the endpoint.
     [InlineData("POST", "/api/products/gst-rule/bulk-preview")]
     [InlineData("POST", "/api/products/gst-rule/bulk")]
+    // The batch reorder-settings change of issue #1406, on the same terms: a previewed role cannot
+    // change what the business's products reorder at, because it is a POST and the method rule
+    // refuses it before the endpoint.
+    [InlineData("POST", "/api/products/reorder-settings/bulk")]
     // The product create, which issue #1051 let link a new product to a master product: a previewed
     // role cannot create a product, and so cannot decide what one of the business's products is.
     [InlineData("POST", "/api/products")]

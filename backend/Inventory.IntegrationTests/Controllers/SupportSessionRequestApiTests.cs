@@ -161,6 +161,10 @@ public class SupportSessionRequestApiTests
     // its answer is the confirmation the write is checked against.
     [InlineData("Inventory.Operate", "POST", "/api/products/gst-rule/bulk-preview")]
     [InlineData("Inventory.Operate", "POST", "/api/products/gst-rule/bulk")]
+    // The batch reorder-settings change of issue #1406, which declares no rule of its own: the method
+    // rule refuses it under the capability the session does grant, so somebody from outside the
+    // business cannot change what any of its products reorders at.
+    [InlineData("Inventory.Operate", "POST", "/api/products/reorder-settings/bulk")]
     // The product create, which issue #1051 let link a new product to a master product and so turn
     // that tracking on: the method rule refuses it for the same reason the switch beside it is
     // refused, so somebody from outside the business cannot create one of its products at all.

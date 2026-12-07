@@ -406,6 +406,10 @@ public static class InfrastructureServiceCollectionExtensions
         // a business at once, and its BEGIN IMMEDIATE count-compare-write belongs where it can be
         // read and reviewed as the one thing it is.
         services.AddScoped<IBulkProductGstRuleStore, EfBulkProductGstRuleStore>();
+        // The batch reorder-settings change (issue #1406). Its own adapter for the same reason: it is
+        // the other write in this folder that changes a list of products at once, and its
+        // BEGIN IMMEDIATE read-compare-write belongs where it can be read and reviewed on its own.
+        services.AddScoped<IBulkProductReorderSettingsStore, EfBulkProductReorderSettingsStore>();
         services.AddScoped<IProductCatalogStore, EfProductCatalogStore>();
         services.AddScoped<IPurchaseStore, EfPurchaseStore>();
         // The one read receipt scanning makes of the business's own data (issue #1163): two columns
