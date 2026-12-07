@@ -12,7 +12,7 @@ public class DailyRowPolicyTests
         bool isCogsComplete = true,
         decimal cardSales = 80m,
         decimal feesIncludingGst = 2.2m,
-        decimal netReimbursement = 77.8m,
+        decimal? netReimbursement = 77.8m,
         bool hasImportedReimbursement = true,
         bool hasPeriodOnlyImportedData = false,
         bool hasDataQualityWarning = false,
@@ -139,5 +139,19 @@ public class DailyRowPolicyTests
 
         Assert.True(result.IsReconciled);
         Assert.Equal("Warning", result.ReconciliationStatus);
+    }
+
+    /// <summary>
+    /// Review of PR #1405: a machine-filtered day has a single-day payout but no net amount for the
+    /// machine (Nayax's Total is account-level), so it is not compared at all.
+    /// </summary>
+    [Fact]
+    public void A_payout_with_no_net_for_this_scope_is_not_comparable_rather_than_a_mismatch()
+    {
+        var result = DailyRowPolicy.Calculate(Complete(cardSales: 100m, netReimbursement: null));
+
+        Assert.False(result.IsReconciled);
+        Assert.Equal("Not comparable", result.ReconciliationStatus);
+        Assert.Null(result.ReimbursementDifference);
     }
 }

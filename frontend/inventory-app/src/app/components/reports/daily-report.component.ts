@@ -56,7 +56,7 @@ export class DailyReportComponent extends ReportPageBase<DailyReport> {
   request(filter: ReportingFilter): Observable<DailyReport> { return this.reports.daily(filter); }
   reconciliationStatusClass(status?: string): string {
     if (status === 'Reconciled') return 'badge-success';
-    if (status === 'Warning' || status === 'Pending' || status === 'Period only') return 'badge-warning';
+    if (status === 'Warning' || status === 'Pending' || status === 'Period only' || status === 'Not comparable') return 'badge-warning';
     if (status === 'Mismatch') return 'badge-danger';
     return '';
   }

@@ -12,7 +12,7 @@ public readonly record struct DailyRowInputs(
     bool IsCogsComplete,
     decimal CardSales,
     decimal FeesIncludingGst,
-    decimal NetReimbursement,
+    decimal? NetReimbursement,
     bool HasImportedReimbursement,
     bool HasPeriodOnlyImportedData,
     bool HasDataQualityWarning,
@@ -52,14 +52,18 @@ public static class DailyRowPolicy
         var averageSale = ReportingCalculations.Average(inputs.GrossSales, inputs.TransactionCount);
 
         // A day that also lies inside a multi-day payout is still compared with its own single-day
-        // payout, but the overlap makes the result provisional rather than reconciled.
+        // payout, but the overlap makes the result provisional rather than reconciled. A day whose
+        // single-day payout has no net amount for this scope (a machine filter: Nayax's Total is
+        // account-level) is not compared at all rather than compared with the account's Total.
+        var isNetNotAllocated = inputs.HasImportedReimbursement && !inputs.NetReimbursement.HasValue;
         var comparison = ReimbursementComparisonPolicy.Compare(new ReimbursementComparisonInputs(
             CardSales: inputs.CardSales,
             FeesIncludingGst: inputs.FeesIncludingGst,
             ActualNetReimbursement: inputs.HasImportedReimbursement ? inputs.NetReimbursement : null,
             IsPeriodOnly: inputs.HasPeriodOnlyImportedData,
             Warning: inputs.HasDataQualityWarning ||
-                (inputs.HasImportedReimbursement && inputs.HasPeriodOnlyImportedData)),
+                (inputs.HasImportedReimbursement && inputs.HasPeriodOnlyImportedData),
+            IsActualNotAllocated: isNetNotAllocated),
             inputs.Tolerance);
 
         return new DailyRowResult(costOfGoods, grossProfit, averageSale, marginPercent,

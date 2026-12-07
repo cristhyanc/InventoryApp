@@ -168,9 +168,34 @@ public class ReimbursementComparisonPolicyTests
     [InlineData("Pending", "Warning", "Pending")]
     [InlineData("Warning", "Reconciled", "Warning")]
     [InlineData("Period only", "Reconciled", "Period only")]
+    [InlineData("Not comparable", "Reconciled", "Not comparable")]
+    [InlineData("Warning", "Not comparable", "Not comparable")]
+    [InlineData("Not comparable", "Mismatch", "Mismatch")]
     [InlineData("Reconciled", "Reconciled", "Reconciled")]
     public void Combine_reports_the_most_serious_status(string first, string second, string expected)
     {
         Assert.Equal(expected, ReimbursementComparisonPolicy.Combine(first, second));
+    }
+
+    /// <summary>
+    /// Review of PR #1405: a payout settles the scope's period, but its net Total is not allocated
+    /// to the scope (a selected machine). There is no measured actual, so no difference is
+    /// computed and the status is never a mismatch, whatever the card sales.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_unallocated_payout_is_not_comparable_with_no_difference(bool warning)
+    {
+        var result = ReimbursementComparisonPolicy.Compare(new ReimbursementComparisonInputs(
+            CardSales: 100m, FeesIncludingGst: 2.75m, ActualNetReimbursement: null,
+            Warning: warning, IsActualNotAllocated: true));
+
+        Assert.Equal(97.25m, result.ExpectedNetReimbursement);
+        Assert.Null(result.ActualNetReimbursement);
+        Assert.Null(result.Difference);
+        Assert.False(result.IsReconciled);
+        Assert.Equal("Not comparable", result.Status);
+        Assert.Equal(ReimbursementComparisonPolicy.NotComparableStatus, result.Status);
     }
 }

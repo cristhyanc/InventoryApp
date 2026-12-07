@@ -31,13 +31,21 @@ namespace Inventory.Domain.Reporting;
 /// Reimbursement adjustments the payout deducts. The imported model carries none, so every caller
 /// passes zero today; it is an input so the one formula keeps its place for them.
 /// </param>
+/// <param name="IsActualNotAllocated">
+/// Whether a payout settles the scope's period but its net <c>Total</c> is not allocated to the
+/// scope: a machine-filtered scope, because Nayax pays one account-level net amount and the import
+/// carries no authoritative per-machine net. The caller then passes no actual, and the result is
+/// <see cref="ReimbursementComparisonPolicy.NotComparableStatus"/> - never a payout of zero, a
+/// prorated share, or the account's whole Total compared with one machine's sales.
+/// </param>
 public readonly record struct ReimbursementComparisonInputs(
     decimal CardSales,
     decimal FeesIncludingGst,
     decimal? ActualNetReimbursement,
     bool IsPeriodOnly = false,
     bool Warning = false,
-    decimal Adjustments = 0m);
+    decimal Adjustments = 0m,
+    bool IsActualNotAllocated = false);
 
 /// <param name="ExpectedNetReimbursement">Card sales less fees, GST on fees and adjustments.</param>
 /// <param name="ActualNetReimbursement">The imported net payout compared, or <c>null</c>.</param>
@@ -90,6 +98,13 @@ public static class ReimbursementComparisonPolicy
     /// </summary>
     public const string PeriodOnlyStatus = "Period only";
 
+    /// <summary>
+    /// A payout settles the scope's period, but its net amount is not allocated to the scope (a
+    /// selected machine), so there is no measured actual to compare: no difference is computed, and
+    /// the status is never a mismatch.
+    /// </summary>
+    public const string NotComparableStatus = "Not comparable";
+
     /// <summary>Compared, within the tolerance, and nothing provisional about the figures.</summary>
     public const string ReconciledStatus = "Reconciled";
 
@@ -108,7 +123,9 @@ public static class ReimbursementComparisonPolicy
         var actual = inputs.ActualNetReimbursement;
         decimal? difference = actual.HasValue ? actual.Value - expected : null;
         var isWithinTolerance = difference.HasValue && IsWithinTolerance(difference.Value, tolerance);
-        var status = StatusFor(actual.HasValue, isWithinTolerance, inputs.IsPeriodOnly, inputs.Warning);
+        var status = !actual.HasValue && inputs.IsActualNotAllocated
+            ? NotComparableStatus
+            : StatusFor(actual.HasValue, isWithinTolerance, inputs.IsPeriodOnly, inputs.Warning);
         return new ReimbursementComparisonResult(expected, actual, difference, isWithinTolerance, status);
     }
 
@@ -125,19 +142,11 @@ public static class ReimbursementComparisonPolicy
     /// One status for several comparisons of the same scope, most serious first: any mismatch, then
     /// anything not yet comparable, then any warning; reconciled only when every part is.
     /// </summary>
-    public static string Combine(params string[] statuses)
-    {
-        foreach (var status in SeverityOrder)
-        {
-            if (statuses.Contains(status))
-                return status;
-        }
-
-        return ReconciledStatus;
-    }
+    public static string Combine(params string[] statuses) =>
+        SeverityOrder.FirstOrDefault(statuses.Contains) ?? ReconciledStatus;
 
     /// <summary>The statuses <see cref="Combine"/> reports in preference to a reconciled one, most serious first.</summary>
-    private static readonly string[] SeverityOrder = [MismatchStatus, PendingStatus, PeriodOnlyStatus, WarningStatus];
+    private static readonly string[] SeverityOrder = [MismatchStatus, PendingStatus, PeriodOnlyStatus, NotComparableStatus, WarningStatus];
 
     /// <summary>Whether a signed difference lies within the tolerance, inclusive.</summary>
     public static bool IsWithinTolerance(decimal difference, decimal tolerance) =>

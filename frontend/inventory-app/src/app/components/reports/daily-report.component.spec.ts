@@ -29,6 +29,10 @@ describe('DailyReportComponent reconciliationStatusClass (issue #419 Material re
     expect(createComponent().reconciliationStatusClass('Period only')).toBe('badge-warning');
   });
 
+  it('maps Not comparable, a machine-filtered day whose payout is account-level, to the warning badge class', () => {
+    expect(createComponent().reconciliationStatusClass('Not comparable')).toBe('badge-warning');
+  });
+
   it('maps Mismatch to the shared danger badge class', () => {
     expect(createComponent().reconciliationStatusClass('Mismatch')).toBe('badge-danger');
   });

@@ -38,10 +38,10 @@ public class OneReimbursementRuleAcrossReportsTests
     private static AppDbContext Db(SqliteConnection connection) =>
         TestAppDbContext.Unrestricted(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
 
-    private static NayaxSales CardSale(long id, DateTime when, decimal amount) => new()
+    private static NayaxSales CardSale(long id, DateTime when, decimal amount, long machineId = 10) => new()
     {
         TransactionID = id,
-        MachineID = 10,
+        MachineID = machineId,
         SettlementValue = amount,
         PaymentMethod = "Credit Card",
         TransactionStatusId = NayaxTransactionStatusIds.Completed,
@@ -83,9 +83,9 @@ public class OneReimbursementRuleAcrossReportsTests
         return file;
     }
 
-    private static Task<DailyReportDto> Daily(AppDbContext db, DateTime from, DateTime to) =>
+    private static Task<DailyReportDto> Daily(AppDbContext db, DateTime from, DateTime to, long? machineId = null) =>
         new GetDailyReport(new EfDailyReportFactsProvider(db, TestFinancialUseCases.ProcessingFees(db), TestFinancialUseCases.TrivialCalendar))
-            .Handle(new ReportingFilterDto(from, to), CancellationToken.None);
+            .Handle(new ReportingFilterDto(from, to, machineId), CancellationToken.None);
 
     private static Task<BookkeepingReportDto> Bookkeeping(AppDbContext db, DateTime from, DateTime to) =>
         new GetBookkeepingReport(new EfBookkeepingReportFactsProvider(
@@ -264,5 +264,49 @@ public class OneReimbursementRuleAcrossReportsTests
         Assert.Equal(40m, report.PartlyCoveredPayoutCardSales);
         Assert.Equal(0m, report.NotYetReimbursedCardSales);
         Assert.Equal("Reconciled", report.Status);
+    }
+
+    /// <summary>
+    /// Review of PR #1405: Nayax pays one account-level net <c>Total</c>, and the import carries
+    /// each machine's gross (<c>TotalBillableTransactionAmount</c>) but no per-machine net. Two
+    /// machines each sell $100 on a single-day payout reporting $200 gross, $5 fees plus $0.50 GST
+    /// and paying $194.50. The account reconciles; filtered to either machine, the day must not
+    /// publish $194.50 as that machine's payout or call it a mismatch because the other machine
+    /// sold too - it is "Not comparable", with no net reimbursement and no difference.
+    /// </summary>
+    [Fact]
+    public async Task A_machine_filtered_day_is_not_compared_with_the_account_level_net_payout()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using var db = Db(connection);
+        db.NayaxSales.Add(CardSale(1, FixtureDay, 100m, machineId: 10));
+        db.NayaxSales.Add(CardSale(2, FixtureDay, 100m, machineId: 20));
+        var file = Payout(FixtureDay, FixtureDay, reportedGross: 200m, feeExGst: 5m, total: 194.50m);
+        var reimbursement = file.Reimbursements.Single();
+        reimbursement.Devices.Add(new ImportedReimbursementDevice { MachineNumber = "10", TotalBillableTransactionAmount = 100m });
+        reimbursement.Devices.Add(new ImportedReimbursementDevice { MachineNumber = "20", TotalBillableTransactionAmount = 100m });
+        db.ImportedFiles.Add(file);
+        await db.SaveChangesAsync();
+
+        var account = await Daily(db, FixtureDay, FixtureDay);
+        var accountDay = Assert.Single(account.Rows);
+        Assert.Equal("Reconciled", accountDay.ReconciliationStatus);
+        Assert.Equal(194.50m, accountDay.NetReimbursement);
+        Assert.Equal(0m, accountDay.ReimbursementDifference);
+
+        foreach (var machineId in new long[] { 10, 20 })
+        {
+            var filtered = await Daily(db, FixtureDay, FixtureDay, machineId);
+            var day = Assert.Single(filtered.Rows);
+            Assert.Equal(100m, day.CardSales);
+            Assert.Equal(100m, day.ImportedReimbursement);
+            Assert.Equal("Not comparable", day.ReconciliationStatus);
+            Assert.False(day.IsReconciled);
+            Assert.Null(day.NetReimbursement);
+            Assert.Null(day.ReimbursementDifference);
+            Assert.NotNull(filtered.Totals);
+            Assert.Null(filtered.Totals.NetReimbursement);
+            Assert.Contains(GetDailyReport.MachineNetNotAllocatedNote, filtered.DataQuality.Notes ?? []);
+        }
     }
 }

@@ -19,7 +19,7 @@ public record DailyReportRowDto(
     decimal NayaxFeesIncludingGst = 0m,
     decimal NayaxFeesGst = 0m,
     decimal ImportedReimbursement = 0m,
-    decimal NetReimbursement = 0m,
+    decimal? NetReimbursement = 0m,
     bool IsReconciled = false,
     string ReconciliationStatus = "Unavailable",
     int CompletedTransactionCount = 0,
@@ -41,7 +41,9 @@ public record DailyReportRowDto(
     /// <summary>
     /// The imported net payout (<see cref="NetReimbursement"/>) less <see cref="ExpectedReimbursement"/>,
     /// signed; <c>null</c> when no payout settles this day alone - including a "Period only" day,
-    /// which has no per-day difference.
+    /// which has no per-day difference - and on a machine-filtered row ("Not comparable"), whose
+    /// <see cref="NetReimbursement"/> is also <c>null</c>: Nayax's net <c>Total</c> is one
+    /// account-level amount and is never published as a selected machine's payout.
     /// </summary>
     public decimal? ReimbursementDifference { get; init; }
 }

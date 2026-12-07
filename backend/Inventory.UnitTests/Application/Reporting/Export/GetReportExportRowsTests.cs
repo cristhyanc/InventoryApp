@@ -276,6 +276,32 @@ public class GetReportExportRowsTests
         Assert.Equal(apiRow.ReconciliationStatus, row[header.IndexOf("ReconciliationStatus")]);
     }
 
+    /// <summary>
+    /// Review of PR #1405: a machine-filtered day has no net reimbursement of its own (Nayax's
+    /// Total is account-level), so the export, like the screen, carries no net amount and no
+    /// difference, and the same "Not comparable" status.
+    /// </summary>
+    [Fact]
+    public async Task Daily_export_of_a_machine_filtered_day_carries_no_net_payout_or_difference()
+    {
+        var daily = new Inventory.Application.Reporting.Daily.GetDailyReport(
+            new InventoryApi.Tests.Application.Reporting.Daily.FakeDailyReportFactsProvider(
+                InventoryApi.Tests.Application.Reporting.Daily.FakeDailyReportFactsProvider.SingleDay(
+                    netReimbursement: null, importedFeesMachineFilterLimited: true)));
+        var filter = new ReportingFilterDto(new DateTime(2025, 8, 1), new DateTime(2025, 8, 1), MachineId: 10);
+        var api = await daily.Handle(filter, CancellationToken.None);
+
+        var table = await Sut(daily: daily).Handle("daily", filter, CancellationToken.None);
+
+        var header = table.Rows[0].ToList();
+        var row = table.Rows[1];
+        Assert.Equal("Not comparable", api.Rows[0].ReconciliationStatus);
+        Assert.Equal(api.Rows[0].ReconciliationStatus, row[header.IndexOf("ReconciliationStatus")]);
+        Assert.Equal(string.Empty, row[header.IndexOf("NetReimbursement")]);
+        Assert.Equal(string.Empty, row[header.IndexOf("ReimbursementDifference")]);
+        Assert.Equal("75.6", row[header.IndexOf("ExpectedReimbursement")]);
+    }
+
     [Fact]
     public async Task Reconciliation_export_of_a_clean_period_exports_no_data_quality_boilerplate()
     {

@@ -55,6 +55,8 @@ public sealed class GetDailyReport
                 : null;
         var qualityNotes = new List<string>();
         if (note is not null) qualityNotes.Add(note);
+        if (rows.Any(x => x.ReconciliationStatus == ReimbursementComparisonPolicy.NotComparableStatus))
+            qualityNotes.Add(MachineNetNotAllocatedNote);
         if (totalsFacts.ProcessingFees.HasMissingRates)
             qualityNotes.Add($"{totalsFacts.ProcessingFees.MissingRateTransactionCount} card transaction(s) have no effective Nayax processing fee rate; fee totals are provisional.");
         if (!totals.IsCogsComplete)
@@ -80,6 +82,16 @@ public sealed class GetDailyReport
             ProviderAvailability = availability
         };
     }
+
+    /// <summary>
+    /// Why a machine-filtered day shows "Not comparable" (issue #1262): the imported <c>Total</c>
+    /// is the account's whole net payout and the import has no per-machine net, so a selected
+    /// machine has no measured payout to compare its expectation with.
+    /// </summary>
+    public const string MachineNetNotAllocatedNote =
+        "Nayax pays one account-level net reimbursement that is not allocated to a selected machine, " +
+        "so machine-filtered days show \"Not comparable\" with no net reimbursement or difference; " +
+        "compare payouts without a machine filter.";
 
     /// <summary>
     /// Why a day shows "Period only" (issue #1262): a payout covering several days is not split

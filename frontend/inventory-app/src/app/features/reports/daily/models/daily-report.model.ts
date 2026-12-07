@@ -6,11 +6,13 @@ export interface DailyRow {
   averageSale?: number; isCogsComplete?: boolean; uncostedTransactionCount?: number;
   uncostedSalesAmount?: number; grossMarginPercent?: number | null;
   nayaxFeesExGst?: number; nayaxFeesIncludingGst?: number;
-  importedReimbursement?: number; netReimbursement?: number;
+  importedReimbursement?: number;
+  /** The imported net payout; null on a machine-filtered row ("Not comparable"), because Nayax's Total is account-level. */
+  netReimbursement?: number | null;
   isReconciled?: boolean; reconciliationStatus?: string;
   /** Card sales less fees and fee GST, from the shared reimbursement rule (issue #1262). */
   expectedReimbursement?: number;
-  /** Net payout less expected; null when no payout settles this day alone ("Period only" or "Pending"). */
+  /** Net payout less expected; null when no payout settles this day alone ("Period only" or "Pending") or the payout is not allocated to the selected machine ("Not comparable"). */
   reimbursementDifference?: number | null;
   completedTransactionCount?: number; pendingTransactionCount?: number;
   declinedOrCancelledTransactionCount?: number; refundedTransactionCount?: number;
@@ -22,7 +24,9 @@ export interface DailyTotals {
   costOfGoods?: number | null; partialCostOfGoods?: number; grossProfit?: number | null; transactionCount: number; averageSale: number;
   isCogsComplete: boolean; uncostedTransactionCount: number; uncostedSalesAmount: number;
   grossMarginPercent?: number | null; nayaxFeesExGst: number; nayaxFeesIncludingGst: number;
-  importedReimbursement: number; netReimbursement: number;
+  importedReimbursement: number;
+  /** Null when the report is filtered to a machine: Nayax's net Total is not allocated to machines. */
+  netReimbursement: number | null;
   nayaxProcessingFees?: NayaxProcessingFeeResult;
 }
 export interface DailyReport {
