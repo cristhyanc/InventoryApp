@@ -77,8 +77,10 @@ in Notes, or record `NOT TESTED`.
   new version. Plan the run so that one happens while you are testing.
 - For [step 25](#25-rollback-and-worker-recovery-on-the-testing-site) and
   [step 26](#26-deployed-worker-switch-off-and-recovery), the reviewed `develop` changes they
-  describe (a revert of a frontend change, the two switch-off bundles and the later change that
-  restores the worker), arranged by a human. They change what every tester sees, so run steps 25
+  describe, arranged by a human: a revert of a frontend change (step 25); and for step 26, the 404
+  bundle, a restoration that brings the normal worker back before the safety-worker case (or
+  independently prepared client profiles instead), the safety-worker bundle, and the final change
+  that restores the worker. They change what every tester sees, so run steps 25
   and 26 last, on all platforms together.
 - A machine on the testing business with something to refill, and at least one machine where Sync
   Restock has restock events to review, or a note that none was available.
@@ -328,31 +330,63 @@ normal reviewed pull request into `develop` deployed by Deploy Testing; no agent
 deploys them, and this checklist does not ask anyone to skip that review. Until they have happened
 and every device has been checked, the step is `NOT TESTED`, which blocks sign-off.
 
-Before the switch-off, open the app on every device in this run so each holds the current worker
-(step 22). Then record two sub-results in Notes, each with the `develop` commit deployed:
+**Each case starts from a verified baseline.** The 404 case unregisters the worker and clears its
+caches, so a safety-worker check run straight after it would only install and remove a worker on a
+browser that no longer has one, which proves nothing about replacing a cached normal worker. Before
+**each** case, every device in this run must therefore have a verified baseline, recorded in Notes
+with the device and the `develop` commit:
 
-1. **Genuine 404 for `/ngsw.json`** (the same situation as a rollback to a pre-worker bundle). With a
-   deployed bundle that has no `ngsw.json`, check in a browser or with `curl -I` that `/ngsw.json`
-   returns a real HTTP 404, not the app page. Then open the app on each device. PASS: the worker
-   unregisters itself, its caches are gone (Cache Storage empty for the site, where you can inspect
-   it), no "new version" banner appears, and the app keeps working from the network, signed in.
-2. **Angular's `safety-worker.js` served at `/ngsw-worker.js`.** With a deployed bundle whose
-   `ngsw-worker.js` is a copy of `safety-worker.js`, open the app on each device and let the browser
-   check for a worker update (open the app, navigate, close and reopen it). PASS: the device installs
-   the safety worker, which unregisters itself and clears the caches, and the app keeps working from
-   the network.
+- the normal Restockroo worker (`ngsw-worker.js`, not the safety worker) is **activated and
+  controlling the page** (step 22, or for a device without developer tools the desktop evidence step
+  22 allows, said so in Notes), and
+- the site's Cache Storage holds the app's **static caches with entries in them** (step 21), after
+  the app has been opened and used on that device under the normal worker.
+
+A device whose baseline was not established and recorded is `NOT TESTED` for that case, which blocks
+the required result.
+
+Run it in this order, recording each part in Notes with its commit:
+
+1. **Baseline A.** With a normal worker-enabled bundle deployed, open and use the app on every device
+   and record its baseline as above.
+2. **Case 1: genuine 404 for `/ngsw.json`** (the same situation as a rollback to a pre-worker
+   bundle). With a deployed bundle that has no `ngsw.json`, check in a browser or with `curl -I` that
+   `/ngsw.json` returns a real HTTP 404, not the app page. Then open the app on each device. PASS:
+   the worker unregisters itself, its caches are gone (Cache Storage empty for the site, where you
+   can inspect it), no "new version" banner appears, and the app keeps working from the network,
+   signed in. Record this on **every** device before going on.
+3. **Restoration and baseline B.** A human-arranged reviewed change on `develop`, deployed by Deploy
+   Testing, serves a normal worker-enabled bundle again. Record that commit, then re-establish and
+   record the baseline on every device as in part 1 (open the app, let the worker register, use the
+   main screens, check the worker is active and the caches are populated). The safety-worker case
+   must not start on any device until its baseline B is recorded.
+4. **Case 2: Angular's `safety-worker.js` served at `/ngsw-worker.js`.** With a deployed bundle
+   whose `ngsw-worker.js` is a copy of `safety-worker.js`, open the app on each device and let the
+   browser check for a worker update (open the app, navigate, close and reopen it). PASS: the safety
+   worker **replaces the existing normal worker** on that device, unregisters itself and clears the
+   caches it found populated in baseline B, and the app keeps working from the network.
+5. **Final restoration** (a separate check, not part of either case). Only after every device has
+   recorded case 2: a further reviewed change restores the normal worker; run step 22 again on each
+   device and record that the worker registers again.
+
+Instead of part 3's restoration on the same browser profile, case 2 may use **independently prepared
+client profiles** (for example a second browser profile, or a second installed copy on another
+device), each with its own baseline B established and recorded the same way before the safety-worker
+bundle is deployed. The evidence must still come from the real devices and browsers named in the
+table, never from a simulated or scripted client.
 
 Precautions from docs/automation.md, which hold on the testing site too:
 
-- A device only runs the switch-off when it next opens the app. **Do not restore the worker** until
-  every device in this run has opened the app under the switch-off and its sub-result is recorded; a
-  device that was not opened keeps its old worker and must be listed in Notes.
-- Restoring the worker afterwards is its own reviewed change with a working worker, not a revert of
-  the switch-off, and once it is deployed run step 22 again on each device to confirm the worker
-  registers again. On production, the default stays as docs/automation.md says: the safety worker is
-  kept at the old worker URL until every affected client has unregistered.
+- A device only runs the switch-off when it next opens the app. **Do not deploy the next bundle**
+  (the restoration in part 3, or the final restoration in part 5) until every device in this run has
+  opened the app under the current switch-off and its result is recorded; a device that was not
+  opened keeps its old worker and must be listed in Notes.
+- Every restoration is its own reviewed change with a working worker, not a revert of the
+  switch-off. On production, the default stays as docs/automation.md says: the safety worker is kept
+  at the old worker URL until every affected client has unregistered.
 
-The step's Result is `PASS` only if both sub-results are `PASS` on that platform.
+The step's Result is `PASS` only if both cases are `PASS` on that platform, each from a recorded
+baseline.
 
 ## iPhone Safari home-screen app
 
@@ -383,7 +417,7 @@ The step's Result is `PASS` only if both sub-results are `PASS` on that platform
 | 23 | New version banner | Yes | | | | |
 | 24 | Update while work is unsaved or being saved | Yes | | | | |
 | 25 | Rollback and worker recovery | Yes | | | | |
-| 26 | Deployed worker switch-off and recovery (404 and safety worker) | Yes | | | | |
+| 26 | Deployed worker switch-off and recovery (baseline A, 404, baseline B, safety worker) | Yes | | | | |
 
 ## Android Chrome installed app
 
@@ -414,7 +448,7 @@ The step's Result is `PASS` only if both sub-results are `PASS` on that platform
 | 23 | New version banner | Yes | | | | |
 | 24 | Update while work is unsaved or being saved | Yes | | | | |
 | 25 | Rollback and worker recovery | Yes | | | | |
-| 26 | Deployed worker switch-off and recovery (404 and safety worker) | Yes | | | | |
+| 26 | Deployed worker switch-off and recovery (baseline A, 404, baseline B, safety worker) | Yes | | | | |
 
 ## Desktop Chrome or Edge installed app
 
@@ -445,7 +479,7 @@ The step's Result is `PASS` only if both sub-results are `PASS` on that platform
 | 23 | New version banner | Yes | | | | |
 | 24 | Update while work is unsaved or being saved | Yes | | | | |
 | 25 | Rollback and worker recovery | Yes | | | | |
-| 26 | Deployed worker switch-off and recovery (404 and safety worker) | Yes | | | | |
+| 26 | Deployed worker switch-off and recovery (baseline A, 404, baseline B, safety worker) | Yes | | | | |
 
 ## Ordinary browser (not installed)
 
@@ -486,7 +520,7 @@ laptop's on-screen keyboard where there is one or record `N/A` with the reason; 
 | 23 | New version banner | Yes | | | | |
 | 24 | Update while work is unsaved or being saved | Yes | | | | |
 | 25 | Rollback and worker recovery | Yes | | | | |
-| 26 | Deployed worker switch-off and recovery (404 and safety worker) | Yes | | | | |
+| 26 | Deployed worker switch-off and recovery (baseline A, 404, baseline B, safety worker) | Yes | | | | |
 
 ## Release sign-off
 
@@ -506,6 +540,7 @@ defect is not signed off by explanation alone.
 | Release pull request (`develop` → `main`) | |
 | `develop` commit tested on the testing site | |
 | Deployments used for steps 23 to 26 (commits) | |
+| Step 26: 404 bundle, restoration before the safety worker (or the prepared profiles used), safety-worker bundle and final restoration (commits) | |
 | Dates tested | |
 | Tested by | |
 | iPhone table complete, every required step `PASS` | |
