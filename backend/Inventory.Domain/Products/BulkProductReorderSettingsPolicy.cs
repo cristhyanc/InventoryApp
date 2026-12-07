@@ -137,23 +137,7 @@ public static class BulkProductReorderSettingsPolicy
                 continue;
             }
 
-            // Refused rather than defaulted: the expected values are the whole concurrency token and
-            // the new values are what is stored, so an absent one must not be read as zero.
-            if (item.ExpectedLowStockThreshold is null || item.ExpectedRestockTo is null)
-            {
-                refusals.Add(new(item.ProductId, ExpectedValuesRequiredMessage));
-            }
-
-            if (item.LowStockThreshold is not { } lowStockThreshold || item.RestockTo is not { } restockTo)
-            {
-                refusals.Add(new(item.ProductId, ValuesRequiredMessage));
-            }
-            else if (ProductRestockPolicy.Validate(lowStockThreshold, restockTo) is { } refusal)
-            {
-                // The single-product rule, applied item by item, so a batch cannot store a pair the
-                // product edit would refuse - and the caller reads the same sentence either way.
-                refusals.Add(new(item.ProductId, refusal));
-            }
+            AddItemValueRefusals(item, refusals);
 
             // Refused rather than resolved in order: two items for one product are two different
             // statements about it, and applying the last one would be this policy choosing which of
@@ -165,6 +149,41 @@ public static class BulkProductReorderSettingsPolicy
         }
 
         return new(request, refusals);
+    }
+
+    /// <summary>
+    /// Everything one present item says about its own five values: that it carries the two values it
+    /// read the product as, that it carries the two values to store, and that the pair is one
+    /// <see cref="ProductRestockPolicy"/> accepts. It is beside <see cref="ValidateRequestShape"/>
+    /// rather than inside its loop because these are the rules about one item's values, while the loop
+    /// judges the request - its size, an item that is not there at all, and a product named twice.
+    /// </summary>
+    /// <param name="item">One submitted item that is present.</param>
+    /// <param name="refusals">
+    /// The batch's per-item refusals, appended to in the order the caller sent the items. One item may
+    /// add more than one, because every refusal is reported rather than only the first.
+    /// </param>
+    private static void AddItemValueRefusals(
+        ProductReorderSettingsItem item,
+        List<ProductReorderSettingsItemRefusal> refusals)
+    {
+        // Refused rather than defaulted: the expected values are the whole concurrency token and the
+        // new values are what is stored, so an absent one must not be read as zero.
+        if (item.ExpectedLowStockThreshold is null || item.ExpectedRestockTo is null)
+        {
+            refusals.Add(new(item.ProductId, ExpectedValuesRequiredMessage));
+        }
+
+        if (item.LowStockThreshold is not { } lowStockThreshold || item.RestockTo is not { } restockTo)
+        {
+            refusals.Add(new(item.ProductId, ValuesRequiredMessage));
+        }
+        else if (ProductRestockPolicy.Validate(lowStockThreshold, restockTo) is { } refusal)
+        {
+            // The single-product rule, applied item by item, so a batch cannot store a pair the
+            // product edit would refuse - and the caller reads the same sentence either way.
+            refusals.Add(new(item.ProductId, refusal));
+        }
     }
 
     /// <summary>
