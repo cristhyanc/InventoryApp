@@ -149,7 +149,7 @@ public sealed class GetReportExportRows
                     "CostOfGoods", "GrossProfit", "GrossMarginPercent", "Transactions",
                     "IsCogsComplete", "UncostedTransactionCount", "UncostedSalesAmount",
                     "NayaxFeeExGst", "NayaxFeeGST", "NayaxFeeIncGST", "FeeSource", "ImportedReimbursement",
-                    "NetReimbursement", "ReconciliationStatus",
+                    "NetReimbursement", "ExpectedReimbursement", "ReimbursementDifference", "ReconciliationStatus",
                     SalesDataAvailabilityHeader, SalesDataAsOfUtcHeader, FeeDataAvailabilityHeader, FeeDataAsOfUtcHeader,
                     CombinedDataAvailabilityHeader
                 } }
@@ -166,6 +166,8 @@ public sealed class GetReportExportRows
                     AvailabilityExportCells.Amount(x.NayaxFeesIncludingGst, fees), x.NayaxFeeSource,
                     AvailabilityExportCells.Amount(x.ImportedReimbursement, fees),
                     AvailabilityExportCells.Amount(x.NetReimbursement, fees),
+                    AvailabilityExportCells.Amount(x.ExpectedReimbursement, combined),
+                    AvailabilityExportCells.Amount(x.ReimbursementDifference, combined),
                     x.ReconciliationStatus
                 }.Concat(AvailabilityCells()).ToList())).ToList();
             if (value.Totals is not null)
@@ -184,6 +186,7 @@ public sealed class GetReportExportRows
                     string.Empty,
                     AvailabilityExportCells.Amount(value.Totals.ImportedReimbursement, fees),
                     AvailabilityExportCells.Amount(value.Totals.NetReimbursement, fees),
+                    string.Empty, string.Empty,
                     string.Empty
                 }.Concat(AvailabilityCells()).ToList());
             return new ReportExportTable(rows, "Report");
@@ -250,7 +253,7 @@ public sealed class GetReportExportRows
             ];
             var rows = new List<List<string>>
             {
-                new() { "From", "To", "TotalVendingSales", "CardSales", "CashSales", "CardTransactionSales", "NayaxReportedGrossCardSales", "CardTransactionCount", "NayaxReportedCardTransactionCount", "CountDifference", "GrossDifference", "GrossStatus", "ProcessingFeesExGst", "FeeGst", "OtherFees", "Adjustments", "AdjustmentsSupported", "AdjustmentsBasis", "ExpectedNetReimbursement", "ActualNetReimbursement", "SettlementDifference", "SettlementStatus", "Status", "PayoutDate", "PendingTransactionCount", "RefundedTransactionCount", "DeclinedOrCancelledTransactionCount", "UnknownStatusTransactionCount", "MissingStatusTransactionCount", SalesDataAvailabilityHeader, SalesDataAsOfUtcHeader, "SettlementDataAvailability", "SettlementDataAsOfUtc", CombinedDataAvailabilityHeader, "DataQualityNotes" }
+                new() { "From", "To", "TotalVendingSales", "CardSales", "CashSales", "CardTransactionSales", "NayaxReportedGrossCardSales", "CardTransactionCount", "NayaxReportedCardTransactionCount", "CountDifference", "GrossDifference", "GrossStatus", "ProcessingFeesExGst", "FeeGst", "OtherFees", "Adjustments", "AdjustmentsSupported", "AdjustmentsBasis", "ExpectedNetReimbursement", "ActualNetReimbursement", "SettlementDifference", "SettlementStatus", "Status", "NotYetReimbursedCardSales", "PartlyCoveredPayoutCardSales", "PayoutDate", "PendingTransactionCount", "RefundedTransactionCount", "DeclinedOrCancelledTransactionCount", "UnknownStatusTransactionCount", "MissingStatusTransactionCount", SalesDataAvailabilityHeader, SalesDataAsOfUtcHeader, "SettlementDataAvailability", "SettlementDataAsOfUtc", CombinedDataAvailabilityHeader, "DataQualityNotes" }
             };
             rows.AddRange(value.PeriodRows.Select(x => new List<string>
             {
@@ -265,6 +268,9 @@ public sealed class GetReportExportRows
                 x.AdjustmentsSupported.ToString(), GetReconciliationReport.AdjustmentsAssumption,
                 AvailabilityExportCells.Amount(x.ExpectedNetReimbursement, combined), AvailabilityExportCells.Amount(x.ActualNetReimbursement, settlement),
                 AvailabilityExportCells.Amount(x.SettlementDifference, combined), x.SettlementStatus, x.Status,
+                // Card sales outside the compared periods are a report-level figure (issue #1262),
+                // so a period row leaves them empty and only the totals row carries them.
+                string.Empty, string.Empty,
                 x.PayoutDate?.ToString(DateFormat) ?? string.Empty,
                 x.PendingTransactionCount.ToString(CultureInfo.InvariantCulture),
                 x.RefundedTransactionCount.ToString(CultureInfo.InvariantCulture),
@@ -287,7 +293,9 @@ public sealed class GetReportExportRows
                     AvailabilityExportCells.Amount(x.OtherFees, settlement), x.Adjustments.ToString(CultureInfo.InvariantCulture),
                     x.AdjustmentsSupported.ToString(), GetReconciliationReport.AdjustmentsAssumption,
                     AvailabilityExportCells.Amount(x.ExpectedNetReimbursement, combined), AvailabilityExportCells.Amount(x.ActualNetReimbursement, settlement),
-                    AvailabilityExportCells.Amount(x.SettlementDifference, combined), x.SettlementStatus, x.Status, string.Empty,
+                    AvailabilityExportCells.Amount(x.SettlementDifference, combined), x.SettlementStatus, x.Status,
+                    AvailabilityExportCells.Amount(x.NotYetReimbursedCardSales, sales),
+                    AvailabilityExportCells.Amount(x.PartlyCoveredPayoutCardSales, sales), string.Empty,
                     // The totals row carries the report's own range-wide counts and notes, never a
                     // sum of the period rows' scoped ones.
                     value.PendingTransactionCount.ToString(CultureInfo.InvariantCulture),

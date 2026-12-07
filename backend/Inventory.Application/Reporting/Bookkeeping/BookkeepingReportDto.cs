@@ -1,5 +1,5 @@
 using Inventory.Application.Reporting.Shared;
-using Inventory.Domain.Reporting.Dashboard;
+using Inventory.Domain.Reporting;
 
 namespace Inventory.Application.Reporting.Bookkeeping;
 
@@ -76,7 +76,9 @@ public record BookkeepingReportDto(
 
     /// <summary>
     /// The reimbursement this period's card sales and Nayax fees say to expect - card sales less
-    /// fees including GST, calculated by <c>DashboardReimbursementPolicy</c> (issue #805). It is a
+    /// processing fees and the GST on them, calculated by the shared
+    /// <c>ReimbursementComparisonPolicy</c> the Daily and Reconciliation reports also call (issues
+    /// #805 and #1262). It is a
     /// calculation, never an imported amount, and it is deliberately not
     /// <see cref="NetSettlement"/>, which prefers the imported figure for the period when there is
     /// one. Governed by <see cref="ReportProviderAvailabilityDto.Combined"/>, because it is built
@@ -116,10 +118,11 @@ public record BookkeepingReportDto(
     public bool IsReconciled { get; init; }
 
     /// <summary>
-    /// <c>Pending</c> (no imported payout relates to the range at all), <c>Range cuts a payout
-    /// period</c> (every payout for these dates settles days outside the range, so nothing was
-    /// compared), <c>Reconciled</c> or <c>Needs Review</c> - from the one Domain policy, which is
-    /// also where these literals are named.
+    /// <c>Pending</c> (no imported payout relates to the range at all), <c>Period only</c> (every
+    /// payout for these dates also settles days outside the range, so nothing was compared),
+    /// <c>Reconciled</c> or <c>Mismatch</c> - from the one shared Domain policy, which is also where
+    /// these literals are named, so the Daily and Reconciliation reports use the same words for the
+    /// same outcome (issue #1262).
     /// </summary>
     public string ReconciliationStatus { get; init; } = PendingReconciliationStatus;
 
@@ -127,7 +130,7 @@ public record BookkeepingReportDto(
     /// The tolerance the status was decided with, reported so no presentation or export restates the
     /// repository's `$0.01` rule itself.
     /// </summary>
-    public decimal ReconciliationTolerance { get; init; } = DashboardReimbursementPolicy.Tolerance;
+    public decimal ReconciliationTolerance { get; init; } = ReimbursementComparisonPolicy.Tolerance;
 
     /// <summary>
     /// The imported payouts <see cref="ActualReimbursement"/> is the total of, each with the sales
@@ -158,7 +161,7 @@ public record BookkeepingReportDto(
     /// recognise it without repeating the literal (the dashboard's own card does the same). It is
     /// the Domain policy's own constant: the vocabulary is decided in one place.
     /// </summary>
-    public const string PendingReconciliationStatus = DashboardReimbursementPolicy.PendingStatus;
+    public const string PendingReconciliationStatus = ReimbursementComparisonPolicy.PendingStatus;
 
     public decimal PartialCostOfGoods { get; init; }
     public bool IsCogsComplete { get; init; } = true;

@@ -63,6 +63,7 @@ public class ReconciliationPeriodPolicyTests
         Assert.Equal("Pending", result.GrossStatus);
         Assert.Equal("Pending", result.SettlementStatus);
         Assert.Equal("Pending", result.OverallStatus);
+        Assert.Null(result.SettlementDifference);
     }
 
     [Fact]
@@ -96,15 +97,50 @@ public class ReconciliationPeriodPolicyTests
         Assert.Equal("Mismatch", result.OverallStatus);
     }
 
+    /// <summary>
+    /// Issue #1262: the expectation is the shared rule's - recorded card sales less fees, fee GST
+    /// and adjustments - not Nayax's reported gross less them.
+    /// </summary>
     [Fact]
-    public void Expected_net_subtracts_fees_and_adjustments_from_reported_gross()
+    public void Expected_net_subtracts_fees_and_adjustments_from_recorded_card_sales()
     {
         var result = ReconciliationPeriodPolicy.Calculate(Complete(
-            reportedGross: 100m, processingFeesExGst: 2m, otherFees: 1m, feeGst: 0.3m, adjustments: 0.5m,
+            cardSales: 100m, reportedGross: 100m, processingFeesExGst: 2m, otherFees: 1m, feeGst: 0.3m, adjustments: 0.5m,
             actualNetReimbursement: 96.2m));
 
         Assert.Equal(96.2m, result.ExpectedNetReimbursement);
         Assert.Equal(0m, result.SettlementDifference);
+    }
+
+    /// <summary>The issue's fixture period reconciles here exactly as it does in Daily and Bookkeeping.</summary>
+    [Fact]
+    public void The_fixture_period_reconciles()
+    {
+        var result = ReconciliationPeriodPolicy.Calculate(Complete(
+            cardSales: 100m, reportedGross: 100m, processingFeesExGst: 2.50m, feeGst: 0.25m, otherFees: 0m,
+            actualNetReimbursement: 97.25m));
+
+        Assert.Equal(97.25m, result.ExpectedNetReimbursement);
+        Assert.Equal("Reconciled", result.OverallStatus);
+    }
+
+    /// <summary>
+    /// Issue #1262: the app recorded $100 of card sales but Nayax reported $95 gross and paid $95
+    /// less its fees. The gross difference stays visible on its own, the settlement check is not
+    /// fooled by Nayax's own gross, and the period is not reconciled.
+    /// </summary>
+    [Fact]
+    public void A_gross_difference_against_nayax_stays_visible_and_is_never_reconciled()
+    {
+        var result = ReconciliationPeriodPolicy.Calculate(Complete(
+            cardSales: 100m, reportedGross: 95m, processingFeesExGst: 2.50m, feeGst: 0.25m, otherFees: 0m,
+            actualNetReimbursement: 92.25m));
+
+        Assert.Equal(5m, result.GrossDifference);
+        Assert.Equal("Mismatch", result.GrossStatus);
+        Assert.Equal(-5m, result.SettlementDifference);
+        Assert.Equal("Mismatch", result.SettlementStatus);
+        Assert.NotEqual("Reconciled", result.OverallStatus);
     }
 
     [Fact]

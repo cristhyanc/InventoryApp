@@ -88,7 +88,7 @@ public sealed class GetReconciliationReport
         var first = periodRows[0];
         return new ReconciliationReportDto(range.From, range.ToDate, totals.CardTransactionSales,
             totals.NayaxReportedGrossCardSales, totals.GrossDifference, Math.Abs(tolerance),
-            facts.HasMatchedReimbursement && ReconciliationStatusPolicy.IsReconciled(totals.GrossDifference, tolerance), quality,
+            facts.HasMatchedReimbursement && ReimbursementComparisonPolicy.IsWithinTolerance(totals.GrossDifference, tolerance), quality,
             totals.CardTransactionCount, totals.NayaxReportedCardTransactionCount, totals.CountDifference,
             totals.ProcessingFeesExGst, actualNet, first.PayoutDate)
         {
@@ -116,6 +116,8 @@ public sealed class GetReconciliationReport
             ActualNetReimbursement = actualNet,
             SettlementDifference = totals.SettlementDifference,
             SettlementStatus = totals.SettlementStatus,
+            NotYetReimbursedCardSales = totals.NotYetReimbursedCardSales,
+            PartlyCoveredPayoutCardSales = totals.PartlyCoveredPayoutCardSales,
             Status = totals.Status,
             PeriodRows = periodRows,
             Totals = totals,
@@ -191,37 +193,55 @@ public sealed class GetReconciliationReport
         };
     }
 
+    /// <summary>
+    /// The report's totals, over the compared periods only (issue #1262). When payouts matched,
+    /// those are the matched payout periods, so the card sales on both sides of every difference
+    /// are the same sales and a range holding days Nayax has not paid yet is not a mismatch; when
+    /// none matched, the one fallback period covers the whole range and is pending. The range-wide
+    /// vending, card and cash sales are still published in full beside them, and the card sales
+    /// outside every compared period are reported as their own figures, never as a difference.
+    /// </summary>
     private static ReconciliationTotalsDto BuildTotals(
         ReconciliationReportFacts facts, IReadOnlyList<ReconciliationPeriodDto> periodRows, decimal tolerance)
     {
+        var comparedCardSales = periodRows.Sum(x => x.CardTransactionSales);
+        var comparedCardCount = periodRows.Sum(x => x.CardTransactionCount);
         var reportedGross = periodRows.Sum(x => x.NayaxReportedGrossCardSales);
         var reportedCount = periodRows.Sum(x => x.NayaxReportedCardTransactionCount);
-        var aggregateWarning = periodRows.Any(x => x.GrossStatus == "Warning" || x.SettlementStatus == "Warning") ||
+        var processingFees = periodRows.Sum(x => x.ProcessingFeesExGst);
+        var feeGst = periodRows.Sum(x => x.FeeGst);
+        var otherFees = periodRows.Sum(x => x.OtherFees);
+        var actualNet = periodRows.Sum(x => x.ActualNetReimbursement);
+        var aggregateWarning = periodRows.Any(x =>
+                x.GrossStatus == ReimbursementComparisonPolicy.WarningStatus ||
+                x.SettlementStatus == ReimbursementComparisonPolicy.WarningStatus) ||
             facts.PendingTransactionCount > 0;
 
         var result = ReconciliationPeriodPolicy.Calculate(new ReconciliationPeriodInputs(
-            CardSales: facts.CardSales,
-            CardTransactionCount: facts.CardTransactionCount,
+            CardSales: comparedCardSales,
+            CardTransactionCount: comparedCardCount,
             ReportedGross: reportedGross,
             ReportedCount: reportedCount,
-            ProcessingFeesExGst: periodRows.Sum(x => x.ProcessingFeesExGst),
-            FeeGst: periodRows.Sum(x => x.FeeGst),
-            OtherFees: periodRows.Sum(x => x.OtherFees),
+            ProcessingFeesExGst: processingFees,
+            FeeGst: feeGst,
+            OtherFees: otherFees,
             Adjustments: Adjustments,
-            ActualNetReimbursement: periodRows.Sum(x => x.ActualNetReimbursement),
+            ActualNetReimbursement: actualNet,
             HasImported: facts.HasMatchedReimbursement,
             Warning: aggregateWarning,
             Tolerance: tolerance));
 
         return new ReconciliationTotalsDto(
-            facts.TotalVendingSales, facts.CardSales, facts.CashSales, facts.CardSales, reportedGross,
-            facts.CardTransactionCount, reportedCount, result.CountDifference, result.GrossDifference,
-            periodRows.Sum(x => x.ProcessingFeesExGst), periodRows.Sum(x => x.FeeGst), periodRows.Sum(x => x.OtherFees),
-            Adjustments, result.ExpectedNetReimbursement, periodRows.Sum(x => x.ActualNetReimbursement),
+            facts.TotalVendingSales, facts.CardSales, facts.CashSales, comparedCardSales, reportedGross,
+            comparedCardCount, reportedCount, result.CountDifference, result.GrossDifference,
+            processingFees, feeGst, otherFees,
+            Adjustments, result.ExpectedNetReimbursement, actualNet,
             result.SettlementDifference, result.GrossStatus, result.SettlementStatus, result.OverallStatus)
         {
             TotalTransactionCount = facts.TotalTransactionCount,
-            CashTransactionCount = facts.CashTransactionCount
+            CashTransactionCount = facts.CashTransactionCount,
+            NotYetReimbursedCardSales = facts.NotYetReimbursedCardSales,
+            PartlyCoveredPayoutCardSales = facts.PartlyCoveredPayoutCardSales
         };
     }
 

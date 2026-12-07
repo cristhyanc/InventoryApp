@@ -25,6 +25,14 @@ describe('DailyReportComponent reconciliationStatusClass (issue #419 Material re
     expect(component.reconciliationStatusClass('Pending')).toBe('badge-warning');
   });
 
+  it('maps Period only, a day settled only by a multi-day payout (issue #1262), to the warning badge class', () => {
+    expect(createComponent().reconciliationStatusClass('Period only')).toBe('badge-warning');
+  });
+
+  it('maps Not comparable, a machine-filtered day whose payout is account-level, to the warning badge class', () => {
+    expect(createComponent().reconciliationStatusClass('Not comparable')).toBe('badge-warning');
+  });
+
   it('maps Mismatch to the shared danger badge class', () => {
     expect(createComponent().reconciliationStatusClass('Mismatch')).toBe('badge-danger');
   });

@@ -84,6 +84,19 @@ public sealed class EfReconciliationReportFactsProvider : IReconciliationReportF
         if (periods.Count == 0)
             periods.Add(BuildPeriodFacts(null, sales, statusSales, machineId, from, to));
 
+        // The card sales outside every matched period (issue #1262), split by why: a sale whose
+        // business date no imported reimbursement covers at all has not been reimbursed yet, and
+        // one covered only by a payout that extends past the range belongs to a payout this range
+        // cuts. Neither is compared with anything, so neither may become a difference.
+        var outsideMatched = sales
+            .Where(x => PaymentMethodClassifier.Classify(x.PaymentMethod) == NayaxPaymentType.Card &&
+                !matching.Any(r => IsInPeriod(x, r.ReimbursementStartDate!.Value.Date, r.ReimbursementEndDate!.Value.Date)))
+            .ToList();
+        var partlyCoveredPayoutCardSales = outsideMatched
+            .Where(x => reimbursements.Any(r => IsInPeriod(x, r.ReimbursementStartDate!.Value.Date, r.ReimbursementEndDate!.Value.Date)))
+            .Sum(x => x.SettlementValue);
+        var notYetReimbursedCardSales = outsideMatched.Sum(x => x.SettlementValue) - partlyCoveredPayoutCardSales;
+
         var coverage = await EfReportingSharedQueries.CoverageFactsAsync(
             _db, window, statusSales.Count > 0,
             // Any imported reimbursement *overlapping* the range, not only one this report could
@@ -112,6 +125,8 @@ public sealed class EfReconciliationReportFactsProvider : IReconciliationReportF
             IsMachineFiltered: isMachineFiltered)
         {
             Coverage = coverage,
+            NotYetReimbursedCardSales = notYetReimbursedCardSales,
+            PartlyCoveredPayoutCardSales = partlyCoveredPayoutCardSales,
             ExcludedByReviewTransactionCount = statusSales.Count(x =>
                 NayaxSaleCountingPolicy.Classify(x.TransactionStatusId, x.SqsVerification) == NayaxTransactionStatus.ExcludedByReview),
         };

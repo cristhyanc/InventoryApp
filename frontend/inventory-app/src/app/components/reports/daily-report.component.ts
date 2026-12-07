@@ -41,7 +41,7 @@ import { IconComponent } from '../shared/icon.component';
       <td class="table-cell"><span [class.text-md-warning-text]="row.isCogsComplete === false">{{ row.isCogsComplete === false ? 'Partial ' + money(row.partialCostOfGoods) : moneyOrState(row.costOfGoods, salesState()) }}</span>@if (row.isCogsComplete === false) {<div class="text-md-warning-text">Cost data incomplete: {{ row.uncostedTransactionCount }} uncosted ({{ money(row.uncostedSalesAmount) }})</div>}</td>
       <td class="table-cell"><span [class.text-md-warning-text]="row.isCogsComplete === false">{{ row.isCogsComplete === false ? 'Profit unavailable' : moneyOrState(row.grossProfit, salesState(), 'Profit unavailable') }}</span>@if (row.isCogsComplete !== false) {<div class="value-muted">{{ percentOrState(row.grossMarginPercent, salesState()) }}</div>} @else {<div class="text-md-warning-text">COGS incomplete</div>}</td>
       <td class="table-cell"><div>{{ moneyOrState(row.nayaxFeesIncludingGst, feeState()) }} fees</div><div class="value-muted">{{ row.nayaxFeeSource || 'None' }}</div></td>
-      <td class="table-cell"><span class="badge" [ngClass]="reconciliationStatusClass(row.reconciliationStatus)">{{ row.reconciliationStatus || 'Pending' }}</span></td>
+      <td class="table-cell"><span class="badge" [ngClass]="reconciliationStatusClass(row.reconciliationStatus)" data-testid="daily-reconciliation-status">{{ row.reconciliationStatus || 'Pending' }}</span>@if (row.reimbursementDifference != null) {<div class="value-muted" data-testid="daily-reimbursement-difference">Expected {{ moneyOrState(row.expectedReimbursement, combinedState()) }} · diff {{ moneyOrState(row.reimbursementDifference, combinedState()) }}</div>}</td>
     </tr>
     }
     @if (report.totals) {
@@ -56,7 +56,7 @@ export class DailyReportComponent extends ReportPageBase<DailyReport> {
   request(filter: ReportingFilter): Observable<DailyReport> { return this.reports.daily(filter); }
   reconciliationStatusClass(status?: string): string {
     if (status === 'Reconciled') return 'badge-success';
-    if (status === 'Warning' || status === 'Pending') return 'badge-warning';
+    if (status === 'Warning' || status === 'Pending' || status === 'Period only' || status === 'Not comparable') return 'badge-warning';
     if (status === 'Mismatch') return 'badge-danger';
     return '';
   }

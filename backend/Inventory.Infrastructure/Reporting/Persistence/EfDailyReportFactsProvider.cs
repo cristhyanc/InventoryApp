@@ -80,7 +80,12 @@ public sealed class EfDailyReportFactsProvider : IDailyReportFactsProvider
                     UncostedSalesAmount: uncosted.Sum(x => x.SettlementValue),
                     ProcessingFees: feeByDate[g.Key],
                     ImportedReimbursement: imported?.Reimbursement ?? 0m,
-                    NetReimbursement: imported?.NetReimbursement ?? 0m,
+                    // Nayax's Total is one account-level net payout with no per-machine allocation in
+                    // the import, so a machine-filtered day has no measured net reimbursement
+                    // (issue #1262): it is unavailable, never the account's whole Total.
+                    NetReimbursement: machineId.HasValue && imported?.HasReimbursement == true
+                        ? null
+                        : imported?.NetReimbursement ?? 0m,
                     HasImportedReimbursement: imported?.HasReimbursement ?? false,
                     HasPeriodOnlyImportedData: imported?.HasPeriodOnlyData == true,
                     HasDataQualityWarning: uncosted.Count != 0 || unknownTransactions != 0 ||
@@ -102,7 +107,7 @@ public sealed class EfDailyReportFactsProvider : IDailyReportFactsProvider
             ProcessingFees: totalFees,
             ImportedContainsRows: importedPeriod.ContainsRows,
             ImportedReimbursement: importedPeriod.Settlement,
-            ImportedNetReimbursement: importedPeriod.NetSettlement,
+            ImportedNetReimbursement: machineId.HasValue && importedPeriod.ContainsRows ? null : importedPeriod.NetSettlement,
             CompletedTransactionCount: statusSales.Count(sale => NayaxSaleCountingPolicy.IsCountedSale(sale.TransactionStatusId, sale.SqsVerification)),
             PendingTransactionCount: statusSales.Count(x => NayaxTransactionStatusClassifier.Classify(x.TransactionStatusId) == NayaxTransactionStatus.Pending),
             DeclinedOrCancelledTransactionCount: statusSales.Count(x => NayaxTransactionStatusClassifier.Classify(x.TransactionStatusId) == NayaxTransactionStatus.CancelledOrDeclined),

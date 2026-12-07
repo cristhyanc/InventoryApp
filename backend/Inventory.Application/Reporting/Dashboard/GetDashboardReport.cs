@@ -18,7 +18,8 @@ namespace Inventory.Application.Reporting.Dashboard;
 /// Domain <c>DashboardReimbursementPolicy</c>, until issue #805 moved that comparison into the
 /// bookkeeping report this summary already composes. It now republishes those figures for the same
 /// reason it republishes the transaction count (issue #804): one period cannot have two
-/// reconciliation answers.</para>
+/// reconciliation answers. Issue #1262 replaced that policy with the shared
+/// <c>ReimbursementComparisonPolicy</c> the Daily and Reconciliation reports also call.</para>
 /// </summary>
 public sealed class GetDashboardReport
 {

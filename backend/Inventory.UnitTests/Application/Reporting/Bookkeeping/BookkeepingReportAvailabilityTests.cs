@@ -239,7 +239,7 @@ public class BookkeepingReportAvailabilityTests
         Assert.Equal(lastCovered, report.ProviderAvailability.Fees.AsOfUtc);
         Assert.Equal(74m, report.ActualReimbursement);
         Assert.Equal(75.6m, report.ExpectedReimbursement);
-        Assert.Equal("Needs Review", report.ReconciliationStatus);
+        Assert.Equal("Mismatch", report.ReconciliationStatus);
     }
 
     [Fact]

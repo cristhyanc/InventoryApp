@@ -20,25 +20,37 @@ public readonly record struct ReconciliationPeriodInputs(
     bool Warning,
     decimal Tolerance);
 
+/// <summary>
+/// One period's (or the totals') reconciliation result. <c>SettlementDifference</c> is actual net
+/// reimbursement less expected, signed as in every other report (issue #1262), or <c>null</c> for a
+/// period no imported payout settles: there is nothing to compare against.
+/// </summary>
 public readonly record struct ReconciliationPeriodResult(
     int CountDifference,
     decimal GrossDifference,
     string GrossStatus,
     decimal ExpectedNetReimbursement,
-    decimal SettlementDifference,
+    decimal? SettlementDifference,
     string SettlementStatus,
     string OverallStatus);
 
 /// <summary>
-/// Deterministic reconciliation calculation shared by every period row and the report's totals
-/// row: because expected-net and difference are linear in their inputs, applying this same policy
-/// to summed period facts yields the same totals as summing each period's own result, so one
-/// policy computes both without duplicating the formula. Reuses the shared
-/// <see cref="ReconciliationStatusPolicy"/> for the gross/settlement tolerance classification
-/// (originally private <c>StatusFor</c>/<c>IsReconciled</c> helpers on the pre-migration legacy
-/// reporting service); <see cref="OverallStatus"/> combines the two independent gross/settlement
-/// statuses into one rollup and has no daily-report equivalent, so it is reconciliation-specific
-/// rather than part of the shared policy.
+/// The reconciliation report's two checks for one period, or for the report's totals over its
+/// matched periods.
+///
+/// <para>The <b>settlement</b> check is the shared <see cref="ReimbursementComparisonPolicy"/>
+/// (issue #1262): the period's recorded card sales less processing fees, other fees, fee GST and
+/// adjustments, compared with the imported <c>Total</c> as the net payout - the same expectation
+/// and status the Daily and Bookkeeping reports publish. The <b>gross</b> check compares the same
+/// recorded card sales with the gross card sales Nayax reported, and is kept apart so that a
+/// difference between the application's sales and Nayax's gross stays visible on its own; it can
+/// never be hidden by the settlement check, because the expectation is built from recorded card
+/// sales rather than from Nayax's gross. <see cref="ReconciliationPeriodResult.OverallStatus"/>
+/// combines the two.</para>
+///
+/// <para>Expected-net and both differences are linear in their inputs, so applying this policy to
+/// the matched periods' summed facts gives the same totals as summing each period's own
+/// result.</para>
 /// </summary>
 public static class ReconciliationPeriodPolicy
 {
@@ -46,17 +58,16 @@ public static class ReconciliationPeriodPolicy
     {
         var countDifference = inputs.CardTransactionCount - inputs.ReportedCount;
         var grossDifference = inputs.CardSales - inputs.ReportedGross;
-        var expectedNet = inputs.ReportedGross - inputs.ProcessingFeesExGst - inputs.OtherFees - inputs.FeeGst - inputs.Adjustments;
-        var settlementDifference = expectedNet - inputs.ActualNetReimbursement;
-        var grossStatus = ReconciliationStatusPolicy.StatusFor(!inputs.HasImported, grossDifference, inputs.Tolerance, inputs.Warning);
-        var settlementStatus = ReconciliationStatusPolicy.StatusFor(!inputs.HasImported, settlementDifference, inputs.Tolerance, inputs.Warning);
+        var grossStatus = ReimbursementComparisonPolicy.GrossStatus(inputs.HasImported, grossDifference, inputs.Warning, inputs.Tolerance);
+        var settlement = ReimbursementComparisonPolicy.Compare(new ReimbursementComparisonInputs(
+            CardSales: inputs.CardSales,
+            FeesIncludingGst: inputs.ProcessingFeesExGst + inputs.OtherFees + inputs.FeeGst,
+            ActualNetReimbursement: inputs.HasImported ? inputs.ActualNetReimbursement : null,
+            Warning: inputs.Warning,
+            Adjustments: inputs.Adjustments),
+            inputs.Tolerance);
         return new ReconciliationPeriodResult(
-            countDifference, grossDifference, grossStatus, expectedNet, settlementDifference, settlementStatus,
-            OverallStatus(grossStatus, settlementStatus));
+            countDifference, grossDifference, grossStatus, settlement.ExpectedNetReimbursement, settlement.Difference,
+            settlement.Status, ReimbursementComparisonPolicy.Combine(grossStatus, settlement.Status));
     }
-
-    private static string OverallStatus(string grossStatus, string settlementStatus) =>
-        grossStatus == "Mismatch" || settlementStatus == "Mismatch" ? "Mismatch" :
-        grossStatus == "Pending" || settlementStatus == "Pending" ? "Pending" :
-        grossStatus == "Warning" || settlementStatus == "Warning" ? "Warning" : "Reconciled";
 }

@@ -84,7 +84,7 @@ import { IconComponent } from '../shared/icon.component';
               <p class="value-muted">These payouts settle days outside the selected dates, so they are not counted in the actual reimbursement, the net reimbursement or the difference. Select the dates a payout covers to reconcile it.</p>
             </div>
           }
-          <div class="card-footer">Expected reimbursement is calculated from this period's card sales less the Nayax fees including GST. Actual reimbursement is what imported Nayax settlements recorded for the period: only a payout whose own settlement period lies entirely inside the dates you selected is counted, because a payout that also settles days outside them is not this period's money. Reconciled when the absolute difference is at most {{ money(report.reconciliationTolerance ?? 0.01) }}; with no payout lying entirely inside these dates there is nothing to compare, so the actual reimbursement is shown as not available.</div>
+          <div class="card-footer">Expected reimbursement is calculated from this period's card sales less the Nayax fees including GST, by the same rule the Daily and Reconciliation reports use. Actual reimbursement is what imported Nayax settlements recorded for the period: only a payout whose own settlement period lies entirely inside the dates you selected is counted, because a payout that also settles days outside them is not this period's money. Reconciled when the absolute difference is at most {{ money(report.reconciliationTolerance ?? 0.01) }}; with no payout lying entirely inside these dates there is nothing to compare, so the actual reimbursement is shown as not available.</div>
         </section>
         <section class="card"><div class="card-header"><h2 class="card-title">GST</h2></div><div class="card-body space-y-3"><div class="flex justify-between"><span>Taxable Sales</span><strong data-testid="taxable-sales">{{ moneyOrState(report.taxableSales, salesAvailability(report)) }}</strong></div><div class="flex justify-between"><span>GST-free Sales</span><strong data-testid="gst-free-sales">{{ moneyOrState(report.gstFreeSales, salesAvailability(report)) }}</strong></div><div class="flex justify-between pl-4"><span class="value-muted">Sales of products with no GST rule</span><strong data-testid="no-gst-rule-sales">{{ moneyOrState(report.noGstRuleSales, salesAvailability(report)) }}</strong></div><div class="flex justify-between border-t border-md-gray-200 pt-3"><span>GST on Sales</span><strong>{{ moneyOrState(report.gstOnSales, salesAvailability(report)) }}</strong></div><p class="value-muted" data-testid="gst-on-sales-estimate">GST on sales is one eleventh of taxable sales (GST-inclusive), taken once from the period total. Sales of products whose GST rule is GST-free are left out; a product with no GST rule is taxable, and those sales are shown above so you can see how much of the total rests on it.</p><div class="flex justify-between"><span>GST on Nayax Fees</span><strong>{{ moneyOrState(report.gstOnFees, feesAvailability(report)) }}</strong></div></div></section>
         <section class="card"><div class="card-header"><h2 class="card-title">Cash Reconciliation</h2></div><div class="card-body"><div class="flex justify-between"><span>Cash Sales</span><strong data-testid="reconciliation-cash-sales">{{ moneyOrState(report.cashSales, salesAvailability(report)) }}</strong></div></div><div class="card-footer">Cash collection data is not currently recorded.</div></section>
@@ -167,13 +167,14 @@ export class BookkeepingReportComponent extends ReportPageBase<BookkeepingReport
   totalOperatingCosts(report: BookkeepingReport): number { return (report.nayaxFeesIncludingGst ?? 0) + (report.siteCommission ?? 0) + (report.deliveryCosts ?? 0) + (report.packageCosts ?? 0) + (report.structuredOperatingExpenses ?? report.otherOperatingExpenses ?? 0); }
 
   /**
-   * The badge class for the reimbursement comparison's status (issue #805), in the same two-state
-   * vocabulary the Reporting Dashboard's own reconciliation card uses: only `Reconciled` is a
-   * success, and both `Needs Review` and `Pending` are things to look at. The status itself is
+   * The badge class for the reimbursement comparison's status (issue #805), in the shared status
+   * vocabulary the Daily and Reconciliation reports also use (issue #1262): only `Reconciled` is a
+   * success, `Mismatch` is a problem, and `Pending` and `Period only` are things to look at. The status itself is
    * decided on the server; nothing here recomputes it.
    */
   reconciliationBadgeClass(status?: string): string {
-    return status === 'Reconciled' ? 'badge-success' : 'badge-warning';
+    if (status === 'Reconciled') return 'badge-success';
+    return status === 'Mismatch' ? 'badge-danger' : 'badge-warning';
   }
 
   /**
