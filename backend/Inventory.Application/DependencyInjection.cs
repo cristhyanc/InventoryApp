@@ -499,6 +499,10 @@ public static class ApplicationServiceCollectionExtensions
         // use case: both answers belong to one caller's resolved business.
         services.AddScoped<PreviewBulkProductGstRule>();
         services.AddScoped<SetBulkProductGstRule>();
+        // The batch reorder-settings change (issue #1406): the Low Stock Threshold and Restock To of
+        // a list of products, all or nothing. Scoped like every other tenant-scoped use case: the
+        // products it may reach are one caller's resolved business's.
+        services.AddScoped<SetBulkProductReorderSettings>();
         // The "Track supplier prices" switch (issue #938, fourth task of #817). Scoped like every
         // other tenant-scoped use case: each answer belongs to one caller's resolved business.
         services.AddScoped<GetProductPriceTracking>();

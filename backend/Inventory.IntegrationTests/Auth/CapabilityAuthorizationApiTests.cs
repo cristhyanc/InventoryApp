@@ -108,6 +108,14 @@ public sealed class CapabilityAuthorizationApiTests : IClassFixture<CapabilityAu
         // caller whose business does not resolve, through the no-membership theory below.
         { "Inventory.Operate", "POST", "/api/products/gst-rule/bulk-preview", "Operator,Manager,Owner" },
         { "Inventory.Operate", "POST", "/api/products/gst-rule/bulk", "Operator,Manager,Owner" },
+        // Issue #1406. The batch reorder-settings change declares no capability of its own either:
+        // changing a product's Low Stock Threshold and Restock To is what PUT api/products/{id}
+        // already does under this controller's Inventory.Operate, so doing it for a list of products
+        // is the same capability. The row is safe to call in both directions - the "{}" body carries
+        // no items, which the Domain policy refuses with 400 before anything is read or written - and
+        // it is also what asserts the issue's criterion for a caller whose business does not resolve,
+        // through the no-membership theory below.
+        { "Inventory.Operate", "POST", "/api/products/reorder-settings/bulk", "Operator,Manager,Owner" },
         // Issue #1049. The business lookup of the shared master products declares no capability of
         // its own either: it is the capability that creates a product, because looking a product up
         // in order to create it is the same catalogue work. Safe to call in both directions - it is

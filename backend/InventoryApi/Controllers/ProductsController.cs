@@ -7,6 +7,7 @@ using Inventory.Application.Products;
 using Inventory.Application.Purchases;
 using Inventory.Application.Reporting.Dashboard;
 using Inventory.Domain.PriceCatalogue;
+using Inventory.Domain.Products;
 using InventoryApi.Adapters.Mapping;
 using InventoryApi.Auth;
 using InventoryApi.DTOs;
@@ -77,6 +78,15 @@ namespace InventoryApi.Controllers;
 /// actions are <c>POST</c>. Both are configuration only: they reach no purchase, classification,
 /// cost, quantity, valuation, sale or supplier rule. See docs/architecture.md § Product and
 /// supplier GST rules.</para>
+///
+/// <para><b>Issue #1406 added the batch reorder-settings change on the same capability</b>:
+/// <c>POST reorder-settings/bulk</c>. Changing a product's Low Stock Threshold and Restock To is what
+/// <see cref="Update"/> already does on this controller's existing <c>Inventory.Operate</c>, so doing
+/// it for a list of products declares no capability of its own and no endpoint-specific bypass
+/// exists - a read-only support session and a role preview are refused by those features' own central
+/// method rules, because it is a <c>POST</c>. It writes those two settings and <c>UpdatedAt</c> and
+/// nothing else, for the whole list or for none of it. See docs/architecture.md § Manual catalogue:
+/// who owns a product's fields.</para>
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -110,6 +120,13 @@ public class ProductsController : ControllerBase
     /// </summary>
     private readonly PreviewBulkProductGstRule _previewBulkProductGstRule;
     private readonly SetBulkProductGstRule _setBulkProductGstRule;
+
+    /// <summary>
+    /// The batch reorder-settings change (issue #1406): the Low Stock Threshold and Restock To of a
+    /// list of this business's products, all or nothing. <see cref="UpdateProduct"/> above is
+    /// untouched by it and remains the only way to change anything else about a product.
+    /// </summary>
+    private readonly SetBulkProductReorderSettings _setBulkProductReorderSettings;
     private readonly GetProductPriceTracking _getProductPriceTracking;
     private readonly SetProductPriceTracking _setProductPriceTracking;
     private readonly ListTrackedProducts _listTrackedProducts;
@@ -135,6 +152,7 @@ public class ProductsController : ControllerBase
         SetProductGstRule setProductGstRule,
         PreviewBulkProductGstRule previewBulkProductGstRule,
         SetBulkProductGstRule setBulkProductGstRule,
+        SetBulkProductReorderSettings setBulkProductReorderSettings,
         GetProductPriceTracking getProductPriceTracking,
         SetProductPriceTracking setProductPriceTracking,
         ListTrackedProducts listTrackedProducts,
@@ -147,6 +165,7 @@ public class ProductsController : ControllerBase
         _setProductGstRule = setProductGstRule;
         _previewBulkProductGstRule = previewBulkProductGstRule;
         _setBulkProductGstRule = setBulkProductGstRule;
+        _setBulkProductReorderSettings = setBulkProductReorderSettings;
         _getProductPriceTracking = getProductPriceTracking;
         _setProductPriceTracking = setProductPriceTracking;
         _listTrackedProducts = listTrackedProducts;
@@ -555,6 +574,87 @@ public class ProductsController : ControllerBase
     public async Task<ActionResult<BulkProductGstRuleApplied>> SetBulkGstRule(
         [FromBody] SetBulkProductGstRuleRequest request, CancellationToken ct) =>
         Ok(await _setBulkProductGstRule.Handle(request, ct));
+
+    /// <summary>
+    /// Changes the Low Stock Threshold and Restock To of a list of this business's products in one
+    /// confirmed step (issue #1406), all or nothing, and reports how many products changed.
+    ///
+    /// <para>It writes those two settings and <c>UpdatedAt</c>, and only for the items whose values
+    /// differ from the stored ones. The name, SKU, description, unit label, category, active state,
+    /// GST rule, price tracking, stock quantities, costs and inventory value are untouched, no stock
+    /// movement or order is recorded, and the reorder calculation itself is unchanged - what these two
+    /// settings <em>mean</em> is still <c>ProductReorderPolicy</c>'s.</para>
+    ///
+    /// <para>The body carries items and nothing else: it cannot name a business, a filter or a page.
+    /// Each item carries the two values the client read the product as, and those are compared with the
+    /// stored ones inside the write's own transaction, so a product somebody else changed in between
+    /// refuses the whole batch rather than being silently overwritten.</para>
+    ///
+    /// <para>It needs no capability of its own: the controller's existing <c>Inventory.Operate</c> is
+    /// the capability <see cref="Update"/> already writes these two settings under. A read-only support
+    /// session and a Super Admin's role preview refuse it by their own central method rules, because it
+    /// is a <c>POST</c>.</para>
+    /// </summary>
+    /// <response code="200">The batch was applied, with the number of products that changed.</response>
+    /// <response code="400">
+    /// The request or one of its items was refused, with every refused product and the rule's own
+    /// sentence for it under <c>refusedItems</c>: no items, more than the cap, a product named twice,
+    /// an item missing a value, a pair <c>ProductRestockPolicy</c> refuses, or a product this business
+    /// cannot change - one it does not have, another business's, or one of its own that is retired, all
+    /// three with the same sentence. Nothing was written.
+    /// </response>
+    /// <response code="409">
+    /// At least one product's stored settings are not the ones the client read, with each conflicting
+    /// product and its current two values under <c>conflicts</c>. Nothing was written; read them again
+    /// and resubmit.
+    /// </response>
+    [HttpPost("reorder-settings/bulk")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ProductReorderSettingsBulkAppliedResponse>> SetBulkReorderSettings(
+        [FromBody] ProductReorderSettingsBulkRequest request, CancellationToken ct)
+    {
+        // A missing element is passed on as a missing item rather than read: JSON can put null in an
+        // array whatever the element type says, and the rules - including the one that refuses an
+        // absent item - are the Domain policy's, not this boundary's.
+        List<ProductReorderSettingsItem?>? items = request?.Items is null
+            ? null
+            : [.. request.Items.Select(item =>
+                item is null
+                    ? null
+                    : new ProductReorderSettingsItem(
+                        item.ProductId,
+                        item.ExpectedLowStockThreshold,
+                        item.ExpectedRestockTo,
+                        item.LowStockThreshold,
+                        item.RestockTo))];
+
+        var result = await _setBulkProductReorderSettings.Handle(
+            new SetBulkProductReorderSettingsRequest(items), ct);
+
+        return result.Outcome switch
+        {
+            BulkProductReorderSettingsOutcome.Refused => ProblemResponse(
+                BulkProductReorderSettingsResponseMapper.ToRefusalProblem(result.Rejection, HttpContext),
+                StatusCodes.Status400BadRequest),
+            BulkProductReorderSettingsOutcome.Conflicted => ProblemResponse(
+                BulkProductReorderSettingsResponseMapper.ToConflictProblem(result.Conflicts, HttpContext),
+                StatusCodes.Status409Conflict),
+            _ => Ok(new ProductReorderSettingsBulkAppliedResponse(result.ChangedCount)),
+        };
+    }
+
+    /// <summary>
+    /// A prepared problem document as the response, in the one content type this application's other
+    /// handled refusals use.
+    /// </summary>
+    private static ObjectResult ProblemResponse(ProblemDetails problemDetails, int statusCode) =>
+        new(problemDetails)
+        {
+            StatusCode = statusCode,
+            ContentTypes = { "application/problem+json" },
+        };
 
     /// <summary>
     /// Which of the business's products have supplier prices tracked, and where each one has got to

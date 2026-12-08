@@ -90,6 +90,14 @@ public class ProductsControllerTests
                 FakeAuthenticatedActorAccessor.Identified(BulkGstRuleActor()),
                 new FakeBulkProductGstRuleAudit(),
                 new SystemClock()),
+            // The batch reorder-settings change (issue #1406). Its own behaviour is relational too -
+            // one BEGIN IMMEDIATE transaction whose read, expected-value comparison and write are one
+            // operation - and is asserted over the real pipeline in
+            // BulkProductReorderSettingsApiTests and over a real relational database in
+            // EfBulkProductReorderSettingsStoreTests; these tests construct it only because the
+            // controller needs it.
+            new SetBulkProductReorderSettings(
+                new EfBulkProductReorderSettingsStore(db), new SystemClock()),
             // The "Track supplier prices" switch (issue #938). Its own behaviour is relational and
             // is asserted over the real pipeline in ProductPriceTrackingApiTests and over the real
             // migration history in EfProductPriceTrackingStoreTests; these tests construct it only

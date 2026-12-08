@@ -390,6 +390,10 @@ public class EndpointAuthorizationClassificationTests
     // restricted as the write it authorises.
     [InlineData("api/Products/gst-rule/bulk-preview", "POST", Capability.InventoryOperate)]
     [InlineData("api/Products/gst-rule/bulk", "POST", Capability.InventoryOperate)]
+    // Issue #1406's batch reorder-settings change declares no capability of its own either: the two
+    // settings it writes are two of the fields the product edit above writes, on the same controller,
+    // so it is the same class and the same capability rather than a new one for a batch.
+    [InlineData("api/Products/reorder-settings/bulk", "POST", Capability.InventoryOperate)]
     [InlineData("api/products/{productId:long}/inventory-count/apply", "POST", Capability.InventoryOperate)]
     // Issue #1049's business lookup of the shared master products declares no capability of its own
     // either: looking a product up in order to create it is the same catalogue work as the create

@@ -308,6 +308,11 @@ public class EndpointPlanRequirementTests
         // separately on their own endpoints.
         new("ProductsController.PreviewBulkGstRule", PlanRequirementKind.None), // POST api/Products/gst-rule/bulk-preview
         new("ProductsController.SetBulkGstRule", PlanRequirementKind.None), // POST api/Products/gst-rule/bulk
+        // The batch reorder-settings change (issue #1406). On every plan, for the reason the product
+        // edit below is: the Low Stock Threshold and Restock To are the business's own catalogue
+        // record, and keeping stock on the shelves is Free's own feature. It reads and writes nothing
+        // but those two settings, reaches no supplier price and makes no outbound call.
+        new("ProductsController.SetBulkReorderSettings", PlanRequirementKind.None), // POST api/Products/reorder-settings/bulk
         new("ProductsController.SetGstRule", PlanRequirementKind.None), // PUT api/Products/{id:long}/gst-rule
         new("ProductsController.SetPriceTracking", PlanRequirementKind.None), // PUT api/Products/{id:long}/price-tracking
         new("ProductsController.Update", PlanRequirementKind.None), // PUT api/Products/{id:long}
