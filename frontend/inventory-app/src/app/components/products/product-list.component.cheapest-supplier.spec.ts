@@ -219,7 +219,8 @@ describe('ProductListComponent Cheapest supplier column (issue #940)', () => {
     nameHeaderButton.click();
     fixture.detectChanges();
 
-    const names = Array.from(host.querySelectorAll('tbody tr td:first-child')).map((cell) => cell.textContent?.trim());
+    // The selection checkbox is the first cell (issue #1407); the product name is the second.
+    const names = Array.from(host.querySelectorAll('tbody tr td:nth-child(2)')).map((cell) => cell.textContent?.trim());
     expect(names).toEqual(['Alpha Product', 'Zed Product']);
     expect(cells(host)).toHaveLength(2);
   });

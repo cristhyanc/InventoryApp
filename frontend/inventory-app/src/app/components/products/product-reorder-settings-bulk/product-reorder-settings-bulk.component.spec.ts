@@ -1,0 +1,314 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Subject, of, throwError } from 'rxjs';
+import { ProductReorderSettingsBulkComponent } from './product-reorder-settings-bulk.component';
+import { ProductService } from '../../../services/product.service';
+import { ProductReorderSettingsBulkApplied } from '../../../models/models';
+import { BulkReorderSettingsCandidate } from './bulk-reorder-settings';
+
+/** Taken from an element, like `product-gst-rule-bulk.component.spec.ts`, so it works with jsdom's `<dialog>`. */
+const dialogPrototype = Object.getPrototypeOf(document.createElement('dialog')) as HTMLDialogElement;
+
+function candidate(overrides: Partial<BulkReorderSettingsCandidate> = {}): BulkReorderSettingsCandidate {
+  return { productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20, ...overrides };
+}
+
+function conflictOf(message: string, conflicts: { productId: number; lowStockThreshold: number; restockTo: number }[]): HttpErrorResponse {
+  return new HttpErrorResponse({ status: 409, error: { message, conflicts } });
+}
+
+function refusalOf(message: string, refusedItems: { productId: number; message: string }[]): HttpErrorResponse {
+  return new HttpErrorResponse({ status: 400, error: { message, refusedItems } });
+}
+
+describe('ProductReorderSettingsBulkComponent (issue #1407)', () => {
+  let setBulkReorderSettings: jest.Mock;
+
+  beforeEach(() => {
+    jest.spyOn(dialogPrototype, 'showModal').mockImplementation(() => undefined);
+    jest.spyOn(dialogPrototype, 'close').mockImplementation(() => undefined);
+    setBulkReorderSettings = jest.fn(() => of<ProductReorderSettingsBulkApplied>({ changedCount: 1 }));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    TestBed.resetTestingModule();
+  });
+
+  async function render(candidates: BulkReorderSettingsCandidate[], open = true) {
+    await TestBed.configureTestingModule({
+      imports: [ProductReorderSettingsBulkComponent],
+      providers: [{ provide: ProductService, useValue: { setBulkReorderSettings } }]
+    }).compileComponents();
+
+    const fixture: ComponentFixture<ProductReorderSettingsBulkComponent> =
+      TestBed.createComponent(ProductReorderSettingsBulkComponent);
+    const applied: number[] = [];
+    const closed: number[] = [];
+    fixture.componentInstance.applied.subscribe((count) => applied.push(count));
+    fixture.componentInstance.closed.subscribe(() => closed.push(1));
+
+    fixture.componentRef.setInput('candidates', candidates);
+    const setOpen = (value: boolean) => {
+      fixture.componentRef.setInput('open', value);
+      fixture.detectChanges();
+    };
+    setOpen(open);
+
+    const host = fixture.nativeElement as HTMLElement;
+    const button = (text: string) =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+        (candidateButton) => candidateButton.textContent?.trim() === text
+      );
+    const click = (text: string) => {
+      button(text)!.click();
+      fixture.detectChanges();
+    };
+    const rowInput = (name: string, field: 'threshold' | 'restockTo'): HTMLInputElement => {
+      const label = field === 'threshold' ? `Proposed Low Stock Threshold for ${name}` : `Proposed Restock To for ${name}`;
+      return host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    };
+    const setRowValue = (name: string, field: 'threshold' | 'restockTo', value: string) => {
+      const input = rowInput(name, field);
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    const rowCheckbox = (name: string): HTMLInputElement =>
+      host.querySelector<HTMLInputElement>(`input[aria-label="Include ${name} in this change"]`)!;
+    const toggleRowIncluded = (name: string) => {
+      rowCheckbox(name).click();
+      fixture.detectChanges();
+    };
+    const applyCommon = (threshold: string | null, restockTo: string | null) => {
+      const thresholdInput = host.querySelector<HTMLInputElement>('[data-testid="bulk-reorder-common-threshold"]')!;
+      const restockToInput = host.querySelector<HTMLInputElement>('[data-testid="bulk-reorder-common-restock-to"]')!;
+      if (threshold !== null) {
+        thresholdInput.value = threshold;
+        thresholdInput.dispatchEvent(new Event('input'));
+      }
+      if (restockTo !== null) {
+        restockToInput.value = restockTo;
+        restockToInput.dispatchEvent(new Event('input'));
+      }
+      fixture.detectChanges();
+      host.querySelector<HTMLButtonElement>('[data-testid="bulk-reorder-apply-common"]')!.click();
+      fixture.detectChanges();
+    };
+    const text = () => host.textContent ?? '';
+
+    return { fixture, host, button, click, setOpen, rowInput, setRowValue, toggleRowIncluded, applyCommon, text, applied, closed };
+  }
+
+  it('renders nothing and reads no candidate until it is opened', async () => {
+    const { host } = await render([candidate()], false);
+
+    expect(host.querySelector('dialog')).toBeNull();
+  });
+
+  it('opens as a real modal listing every selected product with its current settings', async () => {
+    const { host, rowInput } = await render([
+      candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 }),
+      candidate({ productId: 2, name: 'Chips', lowStockThreshold: 3, restockTo: 12 })
+    ]);
+
+    expect(dialogPrototype.showModal).toHaveBeenCalled();
+    expect(host.textContent).toContain('Cola');
+    expect(host.textContent).toContain('Chips');
+    expect(rowInput('Cola', 'threshold').value).toBe('5');
+    expect(rowInput('Cola', 'restockTo').value).toBe('20');
+  });
+
+  it('reports no product will change until a proposed value is edited', async () => {
+    const { text, button } = await render([candidate()]);
+
+    expect(text()).toContain('0 products will change');
+    expect(button('Apply changes')!.disabled).toBe(true);
+  });
+
+  it('counts a row as changing only once its proposed value differs from its current one', async () => {
+    const { setRowValue, text, button } = await render([candidate({ name: 'Cola' })]);
+
+    setRowValue('Cola', 'threshold', '9');
+
+    expect(text()).toContain('1 product will change');
+    expect(button('Apply changes')!.disabled).toBe(false);
+  });
+
+  it('shows a row error for a blank cell rather than reading it as zero', async () => {
+    const { setRowValue, text } = await render([candidate({ name: 'Cola' })]);
+
+    setRowValue('Cola', 'threshold', '');
+
+    expect(text()).toContain('Low Stock Threshold and Restock To are required.');
+  });
+
+  it('shows a row error for a negative value and for Restock To below the threshold', async () => {
+    const { setRowValue, text } = await render([candidate({ name: 'Cola', lowStockThreshold: 5, restockTo: 20 })]);
+
+    setRowValue('Cola', 'threshold', '-1');
+    expect(text()).toContain('Low Stock Threshold cannot be negative.');
+
+    setRowValue('Cola', 'threshold', '30');
+    expect(text()).toContain('Restock To must be greater than or equal to the Low Stock Threshold.');
+  });
+
+  it('excludes a deselected row from the changing count and from what Apply changes submits', async () => {
+    const { setRowValue, toggleRowIncluded, text, click } = await render([
+      candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })
+    ]);
+
+    setRowValue('Cola', 'threshold', '9');
+    expect(text()).toContain('1 product will change');
+
+    toggleRowIncluded('Cola');
+
+    expect(text()).toContain('0 products will change');
+    click('Apply changes');
+    expect(text()).not.toContain('Apply changes to');
+  });
+
+  it('applies a common value to every included row, leaving a blank common field untouched', async () => {
+    const { rowInput, applyCommon } = await render([
+      candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 }),
+      candidate({ productId: 2, name: 'Chips', lowStockThreshold: 3, restockTo: 12 })
+    ]);
+
+    applyCommon('10', null);
+
+    expect(rowInput('Cola', 'threshold').value).toBe('10');
+    expect(rowInput('Chips', 'threshold').value).toBe('10');
+    // Restock To was left blank in the common field, so each row keeps its own value.
+    expect(rowInput('Cola', 'restockTo').value).toBe('20');
+    expect(rowInput('Chips', 'restockTo').value).toBe('12');
+  });
+
+  it('never applies a common value to a row the operator deselected', async () => {
+    const { toggleRowIncluded, rowInput, applyCommon } = await render([
+      candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5 })
+    ]);
+
+    toggleRowIncluded('Cola');
+    applyCommon('99', '99');
+
+    expect(rowInput('Cola', 'threshold').value).toBe('5');
+  });
+
+  it('previews the change, requires a confirmation, and submits the expected values the operator saw', async () => {
+    const { setRowValue, click, text, applied, closed } = await render([
+      candidate({ productId: 42, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })
+    ]);
+
+    setRowValue('Cola', 'threshold', '9');
+    click('Apply changes');
+
+    expect(text()).toContain('Apply changes to 1 product?');
+    expect(setBulkReorderSettings).not.toHaveBeenCalled();
+
+    click('Confirm');
+
+    expect(setBulkReorderSettings).toHaveBeenCalledWith([
+      { productId: 42, expectedLowStockThreshold: 5, expectedRestockTo: 20, lowStockThreshold: 9, restockTo: 20 }
+    ]);
+    expect(applied).toEqual([1]);
+    expect(closed).toEqual([1]);
+  });
+
+  it('writes nothing and reports closed when the confirmation is cancelled', async () => {
+    const { setRowValue, click, applied, closed } = await render([candidate({ name: 'Cola' })]);
+
+    setRowValue('Cola', 'threshold', '9');
+    click('Apply changes');
+    click('Cancel');
+
+    expect(setBulkReorderSettings).not.toHaveBeenCalled();
+    expect(applied).toEqual([]);
+    expect(closed).toEqual([1]);
+  });
+
+  it('refuses a second submission while one is in flight', async () => {
+    const pending = new Subject<ProductReorderSettingsBulkApplied>();
+    setBulkReorderSettings = jest.fn(() => pending.asObservable());
+    const { setRowValue, click, button } = await render([candidate({ name: 'Cola' })]);
+
+    setRowValue('Cola', 'threshold', '9');
+    click('Apply changes');
+    click('Confirm');
+    button('Applying...')!.click();
+
+    expect(setBulkReorderSettings).toHaveBeenCalledTimes(1);
+    expect(button('Applying...')!.disabled).toBe(true);
+  });
+
+  it('on a 409 keeps the draft, marks the conflicting row with its new current values, and returns to the edit step', async () => {
+    setBulkReorderSettings = jest.fn(() =>
+      throwError(() => conflictOf('The reorder settings of the products listed changed since they were read.', [
+        { productId: 42, lowStockThreshold: 7, restockTo: 25 }
+      ]))
+    );
+    const { setRowValue, click, text, rowInput, applied, closed } = await render([
+      candidate({ productId: 42, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })
+    ]);
+
+    setRowValue('Cola', 'threshold', '9');
+    click('Apply changes');
+    click('Confirm');
+
+    expect(text()).toContain('The reorder settings of the products listed changed since they were read.');
+    expect(text()).toContain('Review before applying again');
+    // The draft is kept: the operator's typed 9 is still on screen.
+    expect(rowInput('Cola', 'threshold').value).toBe('9');
+    expect(text()).not.toContain('Apply changes to');
+    expect(applied).toEqual([]);
+    expect(closed).toEqual([]);
+  });
+
+  it('on a 400 keeps the draft and marks a refused row with the server\'s own sentence', async () => {
+    setBulkReorderSettings = jest.fn(() =>
+      throwError(() => refusalOf('No reorder settings were changed.', [
+        { productId: 42, message: 'This product is not one of this business\'s products that reorder settings can be changed for.' }
+      ]))
+    );
+    const { setRowValue, click, text } = await render([candidate({ productId: 42, name: 'Cola', lowStockThreshold: 5 })]);
+
+    setRowValue('Cola', 'threshold', '9');
+    click('Apply changes');
+    click('Confirm');
+
+    expect(text()).toContain('This product is not one of this business\'s products that reorder settings can be changed for.');
+  });
+
+  it('shows the server message and keeps the draft for any other failure', async () => {
+    setBulkReorderSettings = jest.fn(() => throwError(() => new HttpErrorResponse({ status: 500 })));
+    const { setRowValue, click, text, rowInput, applied, closed } = await render([candidate({ name: 'Cola', lowStockThreshold: 5 })]);
+
+    setRowValue('Cola', 'threshold', '9');
+    click('Apply changes');
+    click('Confirm');
+
+    expect(text()).toContain('Failed to change those reorder settings. Nothing was changed; try again.');
+    expect(rowInput('Cola', 'threshold').value).toBe('9');
+    expect(applied).toEqual([]);
+    expect(closed).toEqual([]);
+  });
+
+  it('starts over with no edit carried across a close and reopen', async () => {
+    const { setRowValue, setOpen, fixture } = await render([candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5 })]);
+
+    setRowValue('Cola', 'threshold', '9');
+    setOpen(false);
+    setOpen(true);
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(5);
+    expect(fixture.componentInstance.step).toBe('edit');
+  });
+
+  it('labels the dialog by its own heading', async () => {
+    const { host } = await render([candidate()]);
+
+    const dialog = host.querySelector('dialog') as HTMLDialogElement;
+    const headingId = dialog.getAttribute('aria-labelledby');
+    expect(headingId).toBeTruthy();
+    expect(host.querySelector(`#${headingId}`)?.textContent).toBeTruthy();
+  });
+});

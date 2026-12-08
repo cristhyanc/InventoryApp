@@ -375,7 +375,8 @@ describe('ProductListComponent row navigation and sorting (issue #497)', () => {
     const { host, navigate } = await render([product({ id: 9, name: 'Widget' })]);
 
     const row = host.querySelector('tbody tr') as HTMLTableRowElement;
-    const nameCell = row.querySelector('td') as HTMLTableCellElement;
+    // The selection checkbox is the first cell (issue #1407); the name cell is the second.
+    const nameCell = row.querySelectorAll('td')[1] as HTMLTableCellElement;
     nameCell.click();
 
     expect(navigate).toHaveBeenCalledWith(['/products', 9, 'edit']);
@@ -478,20 +479,21 @@ describe('ProductListComponent row navigation and sorting (issue #497)', () => {
       product({ id: 3, name: 'Cherry' })
     ]);
 
-    const nameHeader = host.querySelector('thead th:first-child') as HTMLTableCellElement;
+    // The selection checkbox is the first header/cell (issue #1407); Product is the second.
+    const nameHeader = host.querySelector('thead th:nth-child(2)') as HTMLTableCellElement;
     const nameButton = nameHeader.querySelector('button') as HTMLButtonElement;
 
     nameButton.click();
     fixture.detectChanges();
     let rows = Array.from(host.querySelectorAll('tbody tr'));
-    expect(rows.map((r) => r.querySelector('td')?.textContent?.trim())).toEqual(['Apple', 'Banana', 'Cherry']);
+    expect(rows.map((r) => r.querySelectorAll('td')[1]?.textContent?.trim())).toEqual(['Apple', 'Banana', 'Cherry']);
     expect(nameHeader.getAttribute('aria-sort')).toBe('ascending');
     expect(nameButton.textContent).toContain('ascending');
 
     nameButton.click();
     fixture.detectChanges();
     rows = Array.from(host.querySelectorAll('tbody tr'));
-    expect(rows.map((r) => r.querySelector('td')?.textContent?.trim())).toEqual(['Cherry', 'Banana', 'Apple']);
+    expect(rows.map((r) => r.querySelectorAll('td')[1]?.textContent?.trim())).toEqual(['Cherry', 'Banana', 'Apple']);
     expect(nameHeader.getAttribute('aria-sort')).toBe('descending');
   });
 
@@ -507,7 +509,8 @@ describe('ProductListComponent row navigation and sorting (issue #497)', () => {
     fixture.detectChanges();
 
     const rows = Array.from(host.querySelectorAll('tbody tr'));
-    expect(rows.map((r) => r.querySelector('td')?.textContent?.trim())).toEqual(['C', 'A', 'B']);
+    // The selection checkbox is the first cell (issue #1407); the name cell is the second.
+    expect(rows.map((r) => r.querySelectorAll('td')[1]?.textContent?.trim())).toEqual(['C', 'A', 'B']);
   });
 
   it('sorts missing values (no category) consistently to the end, and keeps ties stable by product id', async () => {
@@ -524,7 +527,8 @@ describe('ProductListComponent row navigation and sorting (issue #497)', () => {
 
     const rows = Array.from(host.querySelectorAll('tbody tr'));
     // 'Snacks' sorts first; the two null categories tie and keep their id order (1 before... here ids 2 then 3).
-    expect(rows.map((r) => r.querySelector('td')?.textContent?.trim())).toEqual(['A', 'B', 'C']);
+    // The selection checkbox is the first cell (issue #1407); the name cell is the second.
+    expect(rows.map((r) => r.querySelectorAll('td')[1]?.textContent?.trim())).toEqual(['A', 'B', 'C']);
     expect(component.sortColumn).toBe('category');
   });
 
@@ -532,7 +536,8 @@ describe('ProductListComponent row navigation and sorting (issue #497)', () => {
     const { fixture, host } = await render([product({ id: 1, name: 'Banana' }), product({ id: 2, name: 'Apple' })]);
     const component = fixture.componentInstance;
 
-    const nameButton = (host.querySelector('thead th:first-child') as HTMLElement).querySelector('button') as HTMLButtonElement;
+    // The selection checkbox is the first header (issue #1407); Product is the second.
+    const nameButton = (host.querySelector('thead th:nth-child(2)') as HTMLElement).querySelector('button') as HTMLButtonElement;
     nameButton.click();
     fixture.detectChanges();
 
@@ -540,7 +545,7 @@ describe('ProductListComponent row navigation and sorting (issue #497)', () => {
     fixture.detectChanges();
 
     const rows = Array.from(host.querySelectorAll('tbody tr'));
-    expect(rows.map((r) => r.querySelector('td')?.textContent?.trim())).toEqual(['Apple', 'Banana']);
+    expect(rows.map((r) => r.querySelectorAll('td')[1]?.textContent?.trim())).toEqual(['Apple', 'Banana']);
   });
 });
 
@@ -1063,6 +1068,8 @@ describe('ProductListComponent Status filter (issue #791)', () => {
     expect(
       Array.from(host.querySelectorAll('thead th')).map((header) => header.textContent?.trim())
     ).toEqual([
+      // The selection checkbox header carries no text (issue #1407).
+      '',
       'Product',
       'Category',
       'Storage stock',
@@ -1080,6 +1087,7 @@ describe('ProductListComponent Status filter (issue #791)', () => {
     expect(
       Array.from(host.querySelectorAll('thead th')).map((header) => header.textContent?.trim())
     ).toEqual([
+      '',
       'Product',
       'Category',
       'Storage stock',
@@ -1133,7 +1141,8 @@ describe('ProductListComponent Stock column rendering (issue #893)', () => {
       })
     ]);
 
-    const stockCell = host.querySelector('tbody tr td:nth-child(3)') as HTMLTableCellElement;
+    // The selection checkbox is the first cell (issue #1407), so Storage stock is now the fourth.
+    const stockCell = host.querySelector('tbody tr td:nth-child(4)') as HTMLTableCellElement;
     expect(stockCell.textContent?.trim()).toBe('12');
     expect(stockCell.textContent).not.toContain('cans');
   });
@@ -1150,7 +1159,7 @@ describe('ProductListComponent Stock column rendering (issue #893)', () => {
       })
     ]);
 
-    const stockCell = host.querySelector('tbody tr td:nth-child(3)') as HTMLTableCellElement;
+    const stockCell = host.querySelector('tbody tr td:nth-child(4)') as HTMLTableCellElement;
     expect(stockCell.textContent?.trim()).toBe('0');
     expect(stockCell.textContent).not.toContain('ea');
   });
@@ -1167,7 +1176,7 @@ describe('ProductListComponent Stock column rendering (issue #893)', () => {
       })
     ]);
 
-    const stockCell = host.querySelector('tbody tr td:nth-child(3)') as HTMLTableCellElement;
+    const stockCell = host.querySelector('tbody tr td:nth-child(4)') as HTMLTableCellElement;
     expect(stockCell.textContent?.trim()).toBe('-5');
     expect(stockCell.textContent).not.toContain('bag');
   });
@@ -1324,8 +1333,9 @@ describe('ProductListComponent Status column visibility (issue #828)', () => {
     selectStatusFilter(fixture, host, 'active');
 
     expect(component.sortColumn).toBeNull();
-    // Back to the order the products were fetched in, not a sort on a now-hidden column.
-    expect(Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelector('td')?.textContent?.trim())).toEqual([
+    // Back to the order the products were fetched in, not a sort on a now-hidden column. The
+    // selection checkbox is the first cell (issue #1407); the name cell is the second.
+    expect(Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelectorAll('td')[1]?.textContent?.trim())).toEqual([
       'B',
       'A'
     ]);
@@ -1381,9 +1391,10 @@ describe('ProductListComponent average and purchase cost columns (issue #791)', 
     return { fixture, host: fixture.nativeElement as HTMLElement, getSummaries };
   }
 
+  /** Excludes the selection checkbox cell (issue #1407), so every existing numeric index below still names the same column. */
   function rowCells(host: HTMLElement, rowIndex = 0): HTMLTableCellElement[] {
     const row = host.querySelectorAll('tbody tr')[rowIndex] as HTMLTableRowElement;
-    return Array.from(row.querySelectorAll('td'));
+    return Array.from(row.querySelectorAll('td')).slice(1);
   }
 
   it('shows an em dash for an unestablished average cost and $0.00 for a known zero, never reading the legacy default as known', async () => {
@@ -1393,9 +1404,8 @@ describe('ProductListComponent average and purchase cost columns (issue #791)', 
       product({ id: 3, name: 'Known', averageUnitCost: 3.5, averageUnitCostForDisplay: 3.5 })
     ]);
 
-    const averageCostCells = Array.from(host.querySelectorAll('tbody tr')).map(
-      (row) => (row.querySelectorAll('td')[4] as HTMLTableCellElement).textContent?.trim()
-    );
+    const rowCount = host.querySelectorAll('tbody tr').length;
+    const averageCostCells = Array.from({ length: rowCount }, (_, rowIndex) => rowCells(host, rowIndex)[4].textContent?.trim());
     expect(averageCostCells).toEqual(['—', '$0.00', '$3.50']);
   });
 
@@ -1569,12 +1579,12 @@ describe('ProductListComponent average and purchase cost columns (issue #791)', 
 
     button.click();
     fixture.detectChanges();
-    let names = Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelector('td')?.textContent?.trim());
+    let names = Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelectorAll('td')[1]?.textContent?.trim());
     expect(names).toEqual(['C', 'A', 'B']);
 
     button.click();
     fixture.detectChanges();
-    names = Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelector('td')?.textContent?.trim());
+    names = Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelectorAll('td')[1]?.textContent?.trim());
     expect(names).toEqual(['A', 'C', 'B']);
   });
 
@@ -1590,12 +1600,12 @@ describe('ProductListComponent average and purchase cost columns (issue #791)', 
 
     button.click();
     fixture.detectChanges();
-    let names = Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelector('td')?.textContent?.trim());
+    let names = Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelectorAll('td')[1]?.textContent?.trim());
     expect(names).toEqual(['C', 'A', 'B']);
 
     button.click();
     fixture.detectChanges();
-    names = Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelector('td')?.textContent?.trim());
+    names = Array.from(host.querySelectorAll('tbody tr')).map((row) => row.querySelectorAll('td')[1]?.textContent?.trim());
     expect(names).toEqual(['A', 'C', 'B']);
   });
 });
