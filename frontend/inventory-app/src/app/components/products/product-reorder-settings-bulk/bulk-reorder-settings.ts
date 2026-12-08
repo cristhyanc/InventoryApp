@@ -114,9 +114,10 @@ export function applyCommonValues(
     }
     return {
       ...row,
-      proposedLowStockThreshold:
-        commonLowStockThreshold === null ? row.proposedLowStockThreshold : commonLowStockThreshold,
-      proposedRestockTo: commonRestockTo === null ? row.proposedRestockTo : commonRestockTo,
+      // `??` falls back only for a blank (`null`) common field: a common `0` is a value the operator
+      // typed and is written to the row like any other.
+      proposedLowStockThreshold: commonLowStockThreshold ?? row.proposedLowStockThreshold,
+      proposedRestockTo: commonRestockTo ?? row.proposedRestockTo,
       serverMessage: null
     };
   });

@@ -119,6 +119,15 @@ describe('applyCommonValues', () => {
     expect(result.map((r) => r.proposedRestockTo)).toEqual([1, 2]);
   });
 
+  it('writes a common zero, which is a typed value and not a blank field', () => {
+    const rows = [row({ productId: 1, proposedLowStockThreshold: 5, proposedRestockTo: 20 })];
+
+    const result = applyCommonValues(rows, 0, 0);
+
+    expect(result[0].proposedLowStockThreshold).toBe(0);
+    expect(result[0].proposedRestockTo).toBe(0);
+  });
+
   it('never touches a row the operator deselected', () => {
     const rows = [row({ productId: 1, included: false, proposedLowStockThreshold: 1 })];
 
