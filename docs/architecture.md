@@ -9189,6 +9189,69 @@ page still authors no dialog markup itself (`page-composition.guard.ts`). Render
 `frontend/inventory-app/e2e/visual/products-redesign.visual.ts`, written to
 `docs/screenshots/issue-1093/`.
 
+#### Row selection and Bulk edit reorder settings (issue #1407)
+
+**The page owns only the selection.** `ProductListComponent` holds `selectedProducts`, a
+`Map<number, Product>` keyed by id rather than a bare `Set<number>` of ids, because the selection
+has to survive a search, category or status change that scrolls a selected product off the current
+`GET api/products` answer entirely - the dialog that opens over the selection still needs that
+product's name and reorder settings, which a plain id cannot carry on its own. Every successful
+fetch refreshes the cached snapshot of whichever selected products it happens to return
+(`refreshSelectionFromFetch`) and drops any of them a fetch reports as no longer active - "only an
+active product may be selected" is enforced at the moment of selecting and kept true afterwards,
+never merely checked once. A product that paging, sorting or a filter change simply moves off
+screen, by contrast, is left selected exactly as it was: the selection's lifetime is the operator's
+own "select, then act", not the current page or filter.
+
+**Select-all is scoped to the current filter, not the current page.** `toggleSelectAll` reaches
+every active product in `products` - the one full answer the client already pages over - so
+selecting "all" while the table shows page 2 of 50 still selects every matching product across
+every page, consistent with "Selections survive paging... until cleared". The header checkbox (and
+the mobile cards' own copy of it) shows Angular's native `indeterminate` state while some but not
+all of the filtered active products are selected.
+
+**`ProductReorderSettingsBulkComponent` (`components/products/product-reorder-settings-bulk/`) is
+the dedicated feature component** per [Page composition
+boundary](#page-composition-boundary-issue-191), the same shape as
+`ProductGstRuleBulkComponent`: the page composes it through `[open]`, `[candidates]` (a fixed
+snapshot taken the moment the dialog opens, exactly like `ProductGstRuleBulkComponent`'s own
+eligible-count read) and two outputs, `(applied)`/`(closed)`. It owns the draft, the common-value
+fill-in, every row's validation, the preview and the write against `POST
+api/products/reorder-settings/bulk` (issue #1406); the page's own `openBulkReorderSettings` only
+checks the selection count against the batch's own cap
+(`BulkProductReorderSettingsPolicy.MaximumItems`, mirrored as
+`ProductListComponent.BULK_REORDER_SETTINGS_MAX_SELECTION`) before handing the dialog a fixed list
+of candidates, and on `(applied)` clears the selection and re-reads the catalogue the same way
+`bulkGstRuleApplied` does.
+
+**Every editable number field is a plain `[value]`/`(input)` binding, never `ngModel`.** The
+common-value fill-in and a `409` conflict's row marking both rewrite a row's proposed value from
+outside that row's own input; in this codebase's Angular/Jest test environment `NgModel`'s
+model-to-view sync did not reliably re-run for a second, code-driven write to a control it had
+already written once (confirmed by a minimal reproduction: an `[ngModel]`-bound number input left
+its displayed value unanchored from the component's own state after a second assignment, while the
+same reassignment through a plain `[value]` binding always re-rendered correctly), so the component
+avoids the directive entirely for these fields and parses the raw string itself
+(`parseOptionalNumber`) - a blank field becomes `null`, never `0`, the same rule
+`Inventory.Domain.Products.BulkProductReorderSettingsPolicy` enforces when a submitted item omits a
+value.
+
+**The pure draft logic is its own module**, `bulk-reorder-settings.ts`: the row model, the mirrored
+`ProductRestockPolicy` validation (`rowValidationError`), which rows a submission would actually
+include (`rowWillSubmit`/`changingRowCount`), the common-value fill-in (`applyCommonValues`) and the
+request it builds (`reorderSettingsBulkRequestItems`) are all plain functions with no Angular
+dependency, directly unit-tested in `bulk-reorder-settings.spec.ts`. `reorder-settings-bulk-refusal.ts`
+reads the batch endpoint's `ProblemDetails` the same way `master-product-selection.ts` reads the
+master-product-selection conflict: a `409`'s `conflicts` and a `400`'s `refusedItems` are read as
+typed per-product lists, never assumed present, with `message`/`title`/`detail` as the message
+fallback chain. A `409` moves the conflicting rows' `current...` values to the server's own answer
+(the fresh expected values the next submission sends) and marks them for re-review, without
+resetting any row's proposed value - the draft the issue requires to be kept. A `400`'s
+`refusedItems` are marked the same way, for the same reason: this batch API refuses a whole request
+that names a product the batch cannot reach (retired, deleted or another business's) rather than
+silently dropping it, which this dialog surfaces on the one row it is about instead of only as a
+page-level sentence.
+
 #### The comparison's scope notice and the Lowest unit price badge (issue #1183)
 
 `SupplierComparisonDialogComponent` states the comparison's own scope and limits before it shows a

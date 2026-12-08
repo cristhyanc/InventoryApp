@@ -2187,6 +2187,12 @@ video {
   cursor: pointer;
 }
 
+.select-all {
+  -webkit-user-select: all;
+     -moz-user-select: all;
+          user-select: all;
+}
+
 .resize {
   resize: both;
 }
@@ -2665,6 +2671,10 @@ video {
 .bg-md-warning {
   --tw-bg-opacity: 1;
   background-color: rgb(251 140 0 / var(--tw-bg-opacity, 1));
+}
+
+.bg-md-warning\/10 {
+  background-color: rgb(251 140 0 / 0.1);
 }
 
 .bg-md-warning\/15 {

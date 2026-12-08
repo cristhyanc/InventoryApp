@@ -1,0 +1,351 @@
+import {
+  Component,
+  ElementRef,
+  EventEmitter,
+  Input,
+  OnChanges,
+  Output,
+  Renderer2,
+  SimpleChanges,
+  ViewChild
+} from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { ProductService } from '../../../services/product.service';
+import {
+  BulkReorderSettingsCandidate,
+  BulkReorderSettingsRow,
+  applyCommonValues,
+  changingRowCount,
+  initialBulkReorderSettingsRows,
+  reorderSettingsBulkRequestItems,
+  rowValidationError,
+  rowWillSubmit
+} from './bulk-reorder-settings';
+import {
+  reorderSettingsBulkConflicts,
+  reorderSettingsBulkErrorMessage,
+  reorderSettingsBulkRefusedItems
+} from './reorder-settings-bulk-refusal';
+
+/** Which screen the dialog is on: editing the draft, or confirming the change it would apply. */
+type BulkReorderSettingsStep = 'edit' | 'confirm';
+
+/**
+ * A blank field is `null` - this rule's own error, never `0` - and an unparseable one (a bare `-`
+ * while typing a negative number) is treated the same way rather than stored as `NaN`, which would
+ * otherwise read as neither blank nor a number to every check in `bulk-reorder-settings.ts`.
+ */
+function parseOptionalNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * Bulk edit reorder settings (issue #1407): the dialog `ProductListComponent` opens for the products
+ * it has selected, listing each one's name, current Low Stock Threshold and Restock To beside
+ * editable proposed values, with a common-value fill-in and an explicit preview and confirmation
+ * before anything is written through `POST api/products/reorder-settings/bulk` (issue #1406).
+ *
+ * <p>It is a dedicated feature component rather than markup grown inside `ProductListComponent`, per
+ * the page composition boundary (docs/architecture.md § Page composition boundary) that
+ * `ProductGstRuleBulkComponent` already follows: it is a distinct workflow with its own substantial
+ * UI, its own two-step state and its own editing/saving/error lifecycle, and the page composes it
+ * through its own selection and two outputs.</p>
+ *
+ * <p><strong>Every row's validation and request shape mirror the server's own rule</strong> -
+ * `Inventory.Domain.Products.ProductRestockPolicy`, the same one `ProductFormComponent` (Edit
+ * Product) applies - through the pure helpers in `bulk-reorder-settings.ts`, so a row this dialog
+ * would submit is never one the server would refuse for its values.</p>
+ *
+ * <p><strong>The expected values are the whole concurrency token.</strong> Apply sends each row's own
+ * `current...` values back as `expected...` - what the operator read, not a value re-read at submit
+ * time - and the server re-counts inside its own transaction and answers `409` with the products
+ * that moved. This dialog shows that refusal, marks exactly those rows with the values they carry
+ * now, and returns to the edit step with the rest of the draft untouched, so a conflicting row is
+ * reviewed rather than silently retried or allowed to overwrite a change nobody on screen saw.</p>
+ *
+ * <p><strong>What it never does:</strong> it reaches no sales data, no per-machine target and no
+ * reorder calculation, and it changes no field `ProductFormComponent` owns - only the two reorder
+ * settings `SetBulkProductReorderSettings` writes.</p>
+ *
+ * <p><strong>Every number field is a plain `[value]`/`(input)` binding, never `ngModel`.</strong> The
+ * common-value fill-in and a `409`'s row marking both rewrite a row's proposed value from outside
+ * that row's own input - exactly the case `ngModel`'s change-detection cache does not reliably
+ * re-sync to the view once a control has already been written to once. A plain property binding has
+ * no such cache and always reflects the current model value.</p>
+ */
+@Component({
+  selector: 'app-product-reorder-settings-bulk',
+  standalone: true,
+  imports: [CommonModule],
+  templateUrl: './product-reorder-settings-bulk.component.html'
+})
+export class ProductReorderSettingsBulkComponent implements OnChanges {
+  private static instances = 0;
+
+  /** Whether the dialog is open. The page owns that; everything from the draft to the write is this component's. */
+  @Input() open = false;
+
+  /**
+   * The products the page selected, read as they stood when the dialog opened - name, current
+   * threshold and current Restock To. Changing this while the dialog is already open has no effect;
+   * the page keeps it open only over a fixed selection, the same way a native modal keeps the page
+   * behind it inert.
+   */
+  @Input() candidates: readonly BulkReorderSettingsCandidate[] = [];
+
+  /** How many products a committed write actually changed. */
+  @Output() readonly applied = new EventEmitter<number>();
+
+  /** The dialog is finished with - cancelled, or applied. The page withdraws it. */
+  @Output() readonly closed = new EventEmitter<void>();
+
+  step: BulkReorderSettingsStep = 'edit';
+  rows: BulkReorderSettingsRow[] = [];
+
+  /** The common-value fields: `null` is blank, which leaves every row's own value as it is. */
+  commonLowStockThreshold: number | null = null;
+  commonRestockTo: number | null = null;
+
+  saving = false;
+  error = '';
+
+  readonly titleId = `bulk-reorder-settings-title-${++ProductReorderSettingsBulkComponent.instances}`;
+
+  @ViewChild('firstField') private readonly firstField?: ElementRef<HTMLInputElement>;
+
+  private panel?: HTMLDialogElement;
+  private readonly panelListeners: (() => void)[] = [];
+
+  constructor(
+    private readonly productService: ProductService,
+    private readonly renderer: Renderer2
+  ) {}
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (!changes['open']) {
+      return;
+    }
+
+    // Opening starts a fresh draft every time: a previous edit, step or failure describes a
+    // selection this question has since been withdrawn and reopened for, not the one on screen now.
+    this.reset();
+    if (this.open) {
+      this.rows = initialBulkReorderSettingsRows(this.candidates);
+    }
+  }
+
+  @ViewChild('dialogPanel')
+  private set dialogPanel(panel: ElementRef<HTMLDialogElement> | undefined) {
+    if (panel === undefined) {
+      this.closePanel();
+      return;
+    }
+
+    this.openAsModal(panel.nativeElement);
+  }
+
+  /** "N products will change" - exactly the rows the next Apply changes would submit. */
+  get changingCount(): number {
+    return changingRowCount(this.rows);
+  }
+
+  get canApplyCommonValues(): boolean {
+    return (
+      (this.commonLowStockThreshold !== null || this.commonRestockTo !== null) &&
+      this.rows.some((row) => row.included) &&
+      !this.saving
+    );
+  }
+
+  applyCommon(): void {
+    if (!this.canApplyCommonValues) {
+      return;
+    }
+
+    this.rows = applyCommonValues(this.rows, this.commonLowStockThreshold, this.commonRestockTo);
+  }
+
+  rowError(row: BulkReorderSettingsRow): string | null {
+    return rowValidationError(row);
+  }
+
+  rowWillChange(row: BulkReorderSettingsRow): boolean {
+    return rowWillSubmit(row);
+  }
+
+  toggleRowIncluded(row: BulkReorderSettingsRow): void {
+    row.included = !row.included;
+  }
+
+  onCommonLowStockThresholdChange(raw: string): void {
+    this.commonLowStockThreshold = parseOptionalNumber(raw);
+  }
+
+  onCommonRestockToChange(raw: string): void {
+    this.commonRestockTo = parseOptionalNumber(raw);
+  }
+
+  onProposedLowStockThresholdChange(row: BulkReorderSettingsRow, raw: string): void {
+    row.proposedLowStockThreshold = parseOptionalNumber(raw);
+    row.serverMessage = null;
+  }
+
+  onProposedRestockToChange(row: BulkReorderSettingsRow, raw: string): void {
+    row.proposedRestockTo = parseOptionalNumber(raw);
+    row.serverMessage = null;
+  }
+
+  get canReview(): boolean {
+    return this.changingCount > 0 && !this.saving;
+  }
+
+  reviewChanges(): void {
+    if (!this.canReview) {
+      return;
+    }
+
+    this.error = '';
+    this.step = 'confirm';
+  }
+
+  backToEdit(): void {
+    if (this.saving) {
+      return;
+    }
+
+    this.step = 'edit';
+  }
+
+  cancel(): void {
+    if (this.saving) {
+      return;
+    }
+
+    this.closed.emit();
+  }
+
+  apply(): void {
+    if (!this.canReview) {
+      return;
+    }
+
+    const items = reorderSettingsBulkRequestItems(this.rows);
+    if (items.length === 0) {
+      return;
+    }
+
+    this.saving = true;
+    this.error = '';
+    this.productService.setBulkReorderSettings(items).subscribe({
+      next: (result) => {
+        this.saving = false;
+        this.applied.emit(result.changedCount);
+        this.closed.emit();
+      },
+      error: (failure: unknown) => {
+        this.saving = false;
+        // The draft is kept either way - nothing here resets a row's proposed value - so a refused
+        // or conflicted attempt costs the operator no typed edit.
+        this.step = 'edit';
+
+        const conflicts = reorderSettingsBulkConflicts(failure);
+        if (conflicts) {
+          this.markConflicts(conflicts);
+          this.error = reorderSettingsBulkErrorMessage(
+            failure,
+            'The reorder settings of some products changed since they were read. Review the marked rows and apply again.'
+          );
+          return;
+        }
+
+        const refusedItems = reorderSettingsBulkRefusedItems(failure);
+        if (refusedItems) {
+          this.markRefusals(refusedItems);
+        }
+        this.error = reorderSettingsBulkErrorMessage(
+          failure,
+          'Failed to change those reorder settings. Nothing was changed; try again.'
+        );
+      }
+    });
+  }
+
+  /**
+   * A `409`'s own answer for each conflicting row: its current values move to what the server just
+   * reported - the fresh expected values the next Apply sends - and it is marked for re-review.
+   */
+  private markConflicts(conflicts: readonly { productId: number; lowStockThreshold: number; restockTo: number }[]): void {
+    const byId = new Map(conflicts.map((conflict) => [conflict.productId, conflict]));
+    this.rows = this.rows.map((row) => {
+      const conflict = byId.get(row.productId);
+      if (!conflict) {
+        return row;
+      }
+      return {
+        ...row,
+        currentLowStockThreshold: conflict.lowStockThreshold,
+        currentRestockTo: conflict.restockTo,
+        serverMessage: "This product's reorder settings changed since they were read. Review before applying again."
+      };
+    });
+  }
+
+  private markRefusals(refusedItems: readonly { productId: number; message: string }[]): void {
+    const byId = new Map(refusedItems.map((refusal) => [refusal.productId, refusal]));
+    this.rows = this.rows.map((row) => {
+      const refusal = byId.get(row.productId);
+      return refusal ? { ...row, serverMessage: refusal.message } : row;
+    });
+  }
+
+  private reset(): void {
+    this.step = 'edit';
+    this.rows = [];
+    this.commonLowStockThreshold = null;
+    this.commonRestockTo = null;
+    this.saving = false;
+    this.error = '';
+  }
+
+  /**
+   * Hands the panel to the browser as a modal, the same way `ProductGstRuleBulkComponent` does: the
+   * top layer, the inert page behind it and the `::backdrop` are the platform's, and the browser's
+   * own close request is answered as Cancel.
+   */
+  private openAsModal(panel: HTMLDialogElement): void {
+    this.panel = panel;
+    if (typeof panel.showModal === 'function') {
+      panel.showModal();
+    }
+
+    this.firstField?.nativeElement.focus();
+
+    this.panelListeners.push(
+      this.renderer.listen(panel, 'cancel', (event: Event) => {
+        event.preventDefault();
+        this.cancel();
+      }),
+      this.renderer.listen(panel, 'click', (event: MouseEvent) => {
+        if (event.target === panel) {
+          this.cancel();
+        }
+      })
+    );
+  }
+
+  private closePanel(): void {
+    for (const unlisten of this.panelListeners) {
+      unlisten();
+    }
+    this.panelListeners.length = 0;
+
+    const panel = this.panel;
+    this.panel = undefined;
+    panel?.close();
+  }
+}

@@ -12,6 +12,8 @@ import {
   ProductCreateDto,
   ProductGstRule,
   ProductPriceTracking,
+  ProductReorderSettingsBulkApplied,
+  ProductReorderSettingsBulkItem,
   ProductUpdateDto,
   ReorderAlertListing,
   ReorderMode,
@@ -166,6 +168,18 @@ export class ProductService {
       gstRule,
       expectedEligibleCount
     });
+  }
+
+  /**
+   * Changes the Low Stock Threshold and Restock To of many products in one confirmed batch
+   * (issue #1406, bulk-edited from All Products by issue #1407): every item or none of them.
+   *
+   * The caller sends only what it read each product as (the expected values) and what it wants
+   * stored; the server re-counts inside its own transaction and answers `409` with every product
+   * whose stored settings have moved, so a stale read never overwrites a change nobody on screen saw.
+   */
+  setBulkReorderSettings(items: ProductReorderSettingsBulkItem[]): Observable<ProductReorderSettingsBulkApplied> {
+    return this.http.post<ProductReorderSettingsBulkApplied>(`${this.baseUrl}/reorder-settings/bulk`, { items });
   }
 
   /**
