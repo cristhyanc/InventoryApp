@@ -9236,6 +9236,18 @@ avoids the directive entirely for these fields and parses the raw string itself
 `Inventory.Domain.Products.BulkProductReorderSettingsPolicy` enforces when a submitted item omits a
 value.
 
+**The dialog is a native modal `<dialog>`, and its `cancel` event is the only Escape handling.**
+`openAsModal` hands the panel to the browser with `showModal()` - the top layer, the inert page
+behind it and the `::backdrop` are the platform's - and answers the browser's own close request
+(Escape) as Cancel, which closes the dialog without writing anything and, while a write is in
+flight, is ignored so the request is neither dismissed nor repeated. Angular hands the
+`dialogPanel` view query the **same** element again whenever a view holding one of this component's
+view queries is created or destroyed, and moving between the edit and the confirm step does exactly
+that (`#firstField` lives inside the edit step), so `openAsModal` drops the previous `cancel`/click
+listeners before registering them again and calls `showModal()` only on a panel the browser does
+not already have open; otherwise one Escape, or one backdrop click, would be answered as two
+Cancels. Only **Confirm** ever writes: Escape and Cancel reach `cancel()`, never `apply()`.
+
 **The pure draft logic is its own module**, `bulk-reorder-settings.ts`: the row model, the mirrored
 `ProductRestockPolicy` validation (`rowValidationError`), which rows a submission would actually
 include (`rowWillSubmit`/`changingRowCount`), the common-value fill-in (`applyCommonValues`) and the

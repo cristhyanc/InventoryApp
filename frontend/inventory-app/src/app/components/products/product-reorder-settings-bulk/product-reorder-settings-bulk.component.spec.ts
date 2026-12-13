@@ -96,8 +96,9 @@ describe('ProductReorderSettingsBulkComponent (issue #1407)', () => {
       fixture.detectChanges();
     };
     const text = () => host.textContent ?? '';
+    const dialog = () => host.querySelector<HTMLDialogElement>('dialog')!;
 
-    return { fixture, host, button, click, setOpen, rowInput, setRowValue, toggleRowIncluded, applyCommon, text, applied, closed };
+    return { fixture, host, dialog, button, click, setOpen, rowInput, setRowValue, toggleRowIncluded, applyCommon, text, applied, closed };
   }
 
   it('renders nothing and reads no candidate until it is opened', async () => {
@@ -301,6 +302,71 @@ describe('ProductReorderSettingsBulkComponent (issue #1407)', () => {
 
     expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(5);
     expect(fixture.componentInstance.step).toBe('edit');
+  });
+
+  it("answers the browser's own close request (Escape) as Cancel, without writing anything", async () => {
+    const { dialog, setRowValue, applied, closed } = await render([candidate({ name: 'Cola' })]);
+
+    setRowValue('Cola', 'threshold', '9');
+    const escape = new Event('cancel', { cancelable: true });
+    dialog().dispatchEvent(escape);
+
+    // The dialog answers the close request itself - the page withdraws it through `closed` - rather
+    // than letting the browser close the element behind Angular's back.
+    expect(escape.defaultPrevented).toBe(true);
+    expect(setBulkReorderSettings).not.toHaveBeenCalled();
+    expect(applied).toEqual([]);
+    expect(closed).toEqual([1]);
+  });
+
+  it('answers Escape at the confirmation step as Cancel too, so only Confirm ever writes', async () => {
+    const { dialog, setRowValue, click, text, applied, closed } = await render([candidate({ name: 'Cola' })]);
+
+    setRowValue('Cola', 'threshold', '9');
+    click('Apply changes');
+    // The explicit review step is still what Apply changes reaches, and it writes nothing by itself.
+    expect(text()).toContain('Apply changes to 1 product?');
+    expect(setBulkReorderSettings).not.toHaveBeenCalled();
+
+    dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
+
+    expect(setBulkReorderSettings).not.toHaveBeenCalled();
+    expect(applied).toEqual([]);
+    expect(closed).toEqual([1]);
+  });
+
+  it('ignores Escape while a write is in flight, neither dismissing the dialog nor repeating the request', async () => {
+    const pending = new Subject<ProductReorderSettingsBulkApplied>();
+    setBulkReorderSettings = jest.fn(() => pending.asObservable());
+    const { fixture, host, dialog, setRowValue, click, applied, closed } = await render([candidate({ name: 'Cola' })]);
+
+    setRowValue('Cola', 'threshold', '9');
+    click('Apply changes');
+    click('Confirm');
+
+    const escape = new Event('cancel', { cancelable: true });
+    dialog().dispatchEvent(escape);
+    fixture.detectChanges();
+
+    expect(escape.defaultPrevented).toBe(true);
+    expect(setBulkReorderSettings).toHaveBeenCalledTimes(1);
+    expect(closed).toEqual([]);
+    expect(host.querySelector('dialog')).not.toBeNull();
+
+    // The write that was already running still finishes, and is reported exactly once.
+    pending.next({ changedCount: 1 });
+    pending.complete();
+    fixture.detectChanges();
+
+    expect(applied).toEqual([1]);
+    expect(closed).toEqual([1]);
+  });
+
+  it('moves focus into the dialog, onto the first common field, when it opens', async () => {
+    const { host } = await render([candidate()]);
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(host.querySelector('[data-testid="bulk-reorder-common-threshold"]'));
   });
 
   it('labels the dialog by its own heading', async () => {

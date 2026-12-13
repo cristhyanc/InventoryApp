@@ -318,8 +318,14 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
    * own close request is answered as Cancel.
    */
   private openAsModal(panel: HTMLDialogElement): void {
+    // Angular hands this same element back whenever a view holding one of this component's view
+    // queries is created or destroyed, and moving between the edit and the confirm step does exactly
+    // that (`#firstField` lives inside the edit step). Without dropping the previous listeners first,
+    // one Escape - or one backdrop click - would be answered as two Cancels, and `showModal()` would
+    // be called again on a dialog the browser already has open.
+    this.unlistenPanel();
     this.panel = panel;
-    if (typeof panel.showModal === 'function') {
+    if (!panel.open && typeof panel.showModal === 'function') {
       panel.showModal();
     }
 
@@ -338,11 +344,15 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
     );
   }
 
-  private closePanel(): void {
+  private unlistenPanel(): void {
     for (const unlisten of this.panelListeners) {
       unlisten();
     }
     this.panelListeners.length = 0;
+  }
+
+  private closePanel(): void {
+    this.unlistenPanel();
 
     const panel = this.panel;
     this.panel = undefined;
