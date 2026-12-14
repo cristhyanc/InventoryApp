@@ -42,6 +42,28 @@ export interface BulkProductGstRuleApplied {
 }
 
 /**
+ * One item a client posts to `POST /api/products/reorder-settings/bulk` (issue #1406, bulk-edited
+ * from All Products by issue #1407): a product, the Low Stock Threshold and Restock To it was read
+ * as, and the two it is to carry.
+ *
+ * The expected values are the whole concurrency token `InventoryApi.DTOs.ProductReorderSettingsBulkItemRequest`
+ * documents - omitting either refuses the item rather than reading it as `0`, a legitimate stored
+ * value - so this client never sends an item without both.
+ */
+export interface ProductReorderSettingsBulkItem {
+  productId: number;
+  expectedLowStockThreshold: number;
+  expectedRestockTo: number;
+  lowStockThreshold: number;
+  restockTo: number;
+}
+
+/** What `POST /api/products/reorder-settings/bulk` answers when the batch was applied. */
+export interface ProductReorderSettingsBulkApplied {
+  changedCount: number;
+}
+
+/**
  * Where one of the business's products has got to in the shared supplier price catalogue (backend
  * `Inventory.Domain.PriceCatalogue.ProductPriceTrackingStatus`, issue #938 of parent #817). The five
  * states are answers, never labels on each other: `NotFound` is "looked for and not found", which is

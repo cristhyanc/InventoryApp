@@ -95,6 +95,36 @@
   </div>
 
   <!--
+    The selection bar (issue #1407): shown only while something is selected, so the page's default
+    view is unchanged. The count is the selection's own size, not the current page's - it stays true
+    across paging, sorting and a filter change, until Clear selection or a successful apply withdraws
+    it. Bulk edit reorder settings is hidden rather than disabled during a support session, the same
+    way New product and Set GST rule in bulk are (issue #554): a session grants InventoryOperate, so
+    the write would otherwise still render.
+  -->
+  @if (selectedCount > 0) {
+    <div class="flex flex-wrap items-center gap-3 border-b border-rr-line bg-rr-canvas p-3 sm:p-4" data-testid="products-selection-bar">
+      <span class="text-sm font-semibold" data-testid="products-selected-count">
+        {{ selectedCount }} product{{ selectedCount === 1 ? '' : 's' }} selected
+      </span>
+      <button type="button" class="rr-button-ghost min-h-9 px-3" data-testid="products-clear-selection" (click)="clearSelection()">Clear selection</button>
+      @if (!sessionActive) {
+        <button
+          type="button"
+          class="rr-button-primary min-h-9 px-3"
+          data-testid="bulk-reorder-settings-button"
+          [disabled]="selectedCount > bulkReorderSettingsMaxSelection"
+          (click)="openBulkReorderSettings()">Bulk edit reorder settings</button>
+        @if (selectedCount > bulkReorderSettingsMaxSelection) {
+          <span class="text-sm value-negative" data-testid="products-selection-too-large">
+            Select {{ bulkReorderSettingsMaxSelection }} or fewer products to bulk edit.
+          </span>
+        }
+      }
+    </div>
+  }
+
+  <!--
     The purchase-cost read behind the Last and Cheapest purchase columns is its own feature
     component (issue #191's page composition boundary): this page hands it the product ids it is
     displaying and lays out the answer it publishes. Its failure message and Retry are shown only
@@ -128,6 +158,20 @@
       <table class="table">
         <thead class="table-head">
           <tr>
+            <!--
+              Row selection for Bulk edit reorder settings (issue #1407). The header checkbox selects
+              or clears every active product the current filter found, on every page of `products` -
+              not only the page shown - and shows indeterminate while some but not all are selected.
+            -->
+            <th scope="col" class="table-cell">
+              <input
+                type="checkbox"
+                aria-label="Select all products matching the current filters"
+                data-testid="products-select-all"
+                [checked]="allFilteredSelected"
+                [indeterminate]="someFilteredSelected"
+                (change)="toggleSelectAll()" />
+            </th>
             <th scope="col" class="table-cell" [attr.aria-sort]="ariaSort('name')">
               <button type="button" class="font-bold uppercase hover:underline" (click)="sortBy('name')">{{ sortLabel('Product', 'name') }}</button>
             </th>
@@ -168,6 +212,15 @@
         <tbody>
           @for (p of pagedProducts; track p.id) {
             <tr class="table-row table-row-link" (click)="onRowActivate(p, $event)" (keydown.enter)="onRowActivate(p, $event)">
+              <td class="table-cell">
+                <!-- Only an active product may be selected (issue #1407's own rule). -->
+                <input
+                  type="checkbox"
+                  [attr.aria-label]="'Select ' + p.name"
+                  [checked]="isSelected(p)"
+                  [disabled]="!p.isActive"
+                  (change)="toggleSelected(p)" />
+              </td>
               <td class="table-cell">
                 <a
                   class="table-row-anchor font-semibold text-rr-navy"
@@ -276,15 +329,35 @@
       stock, average cost, the purchase history fields where the role may see them, the cheapest
       supplier, Adjust stock and the same row menu.
     -->
+    <!-- The same row selection as the desktop table's header checkbox (issue #1407). -->
+    <div class="flex items-center gap-2 border-t border-rr-line p-3 md:hidden" data-testid="product-cards-select-all">
+      <input
+        type="checkbox"
+        aria-label="Select all products matching the current filters"
+        [checked]="allFilteredSelected"
+        [indeterminate]="someFilteredSelected"
+        (change)="toggleSelectAll()" />
+      <span class="text-sm text-rr-muted">Select all</span>
+    </div>
     <ul class="m-0 flex list-none flex-col gap-3 p-3 md:hidden" data-testid="product-cards">
       @for (p of pagedProducts; track p.id) {
         <li class="rounded-xl border border-rr-line bg-white p-3" data-testid="product-card">
           <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0">
-              <a class="break-words font-semibold text-rr-navy no-underline hover:underline" [routerLink]="['/products', p.id, 'edit']">{{ p.name }}</a>
-              @if (p.sku) {
-                <span class="block break-words text-xs text-rr-caption">SKU: {{ p.sku }}</span>
-              }
+            <div class="flex min-w-0 items-start gap-2">
+              <!-- Only an active product may be selected (issue #1407's own rule). -->
+              <input
+                type="checkbox"
+                class="mt-1"
+                [attr.aria-label]="'Select ' + p.name"
+                [checked]="isSelected(p)"
+                [disabled]="!p.isActive"
+                (change)="toggleSelected(p)" />
+              <div class="min-w-0">
+                <a class="break-words font-semibold text-rr-navy no-underline hover:underline" [routerLink]="['/products', p.id, 'edit']">{{ p.name }}</a>
+                @if (p.sku) {
+                  <span class="block break-words text-xs text-rr-caption">SKU: {{ p.sku }}</span>
+                }
+              </div>
             </div>
             <div class="flex shrink-0 flex-col items-end gap-1">
               @if (p.category?.name; as categoryName) {
@@ -399,6 +472,17 @@
   [open]="settingGstRuleInBulk"
   (applied)="bulkGstRuleApplied($event)"
   (closed)="closeBulkGstRule()"></app-product-gst-rule-bulk>
+
+<!--
+  Bulk edit reorder settings (issue #1407): a dedicated feature component, composed in through the
+  fixed selection snapshot and two outputs. The draft, its validation, the preview, the confirmation,
+  the write and every refusal live inside it (issue #191's page composition boundary).
+-->
+<app-product-reorder-settings-bulk
+  [open]="bulkReorderSettingsOpen"
+  [candidates]="bulkReorderSettingsCandidates"
+  (applied)="bulkReorderSettingsApplied($event)"
+  (closed)="closeBulkReorderSettings()"></app-product-reorder-settings-bulk>
 
 <app-confirmation-dialog
   confirmLabel="Deactivate"

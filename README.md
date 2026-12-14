@@ -3328,6 +3328,24 @@ cards on a phone) and a pager. Everything on it uses data and permissions the pa
 - **Toolbar**: search by name or SKU (with a clear button), Category, Status, **Clear filters** (shown
   only while a filter differs from its default), **More actions** (Import products and Set
   GST rule in bulk, on their existing permissions) and **New product**.
+- **Selecting products and Bulk edit reorder settings** (issue #1407). A checkbox on every row (or
+  card, on a phone), plus a **select all** checkbox that selects or clears every active product
+  matching your current search, category and status filter - only an active product can be
+  selected. The selection shows its own count and a **Clear selection** button once anything is
+  checked, and it survives paging, sorting and a filter change until you clear it or finish a bulk
+  edit. **Bulk edit reorder settings** is enabled once at least one product is selected (and offered
+  up to 500 at a time - select fewer to continue past that); it opens a dialog listing every
+  selected product with its name, current Low Stock Threshold and current Restock To beside
+  editable proposed values. A common Low Stock Threshold and a common Restock To, each with
+  **Apply to selected rows**, fill every row still checked inside the dialog at once - leaving a
+  blank common field untouched on each row. Every row is validated as you type with the same rule
+  as Edit Product (no negatives, Restock To at least the threshold; a blank cell is always an error,
+  never zero), a row can be unchecked to leave it out, and "N products will change" always matches
+  what **Apply changes** would actually send. Nothing is written until you confirm; on success a
+  toast reports how many products changed and the list shows the new values; if a product's
+  settings changed since you read them, the draft is kept and that row is marked with its new
+  current values to review before trying again; any other failure also keeps the draft and shows
+  the server's own message.
 - **Pager**: 5, 10, 20, 50 or 100 per page, 10 by default; changing the size, a filter or the sort
   returns to page 1, and a refresh that shortens the list stays on the last page that still exists.
   Paging is over the list already loaded, so turning a page loads nothing.

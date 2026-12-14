@@ -49,6 +49,8 @@ import { clampPageIndex, pageSlice } from '../shared/list-pagination/paging';
 import { IconComponent } from '../shared/icon.component';
 import { CheapestSupplierProduct } from '../../models/cheapest-supplier';
 import { ProductGstRuleBulkComponent } from './product-gst-rule-bulk/product-gst-rule-bulk.component';
+import { ProductReorderSettingsBulkComponent } from './product-reorder-settings-bulk/product-reorder-settings-bulk.component';
+import { BulkReorderSettingsCandidate } from './product-reorder-settings-bulk/bulk-reorder-settings';
 
 // No 'supplier' column since issue #787 (A1 of #786): a product carries no supplier to sort by.
 // No `price` column since issue #792 (A2 of #786): a product carries no selling price, so there is
@@ -83,6 +85,14 @@ export const PRODUCTS_CHEAPEST_SUPPLIER_HELP =
 
 export const PRODUCTS_CHEAPEST_SUPPLIER_HELP_LABEL = 'About Cheapest supplier';
 
+/**
+ * The most products one Bulk edit reorder settings selection may carry (issue #1407), matching
+ * `Inventory.Domain.Products.BulkProductReorderSettingsPolicy.MaximumItems` (issue #1406): the server
+ * refuses a larger batch outright, so the action is withheld here rather than opening a dialog the
+ * write would only reject.
+ */
+export const BULK_REORDER_SETTINGS_MAX_SELECTION = 500;
+
 @Component({
   selector: 'app-product-list',
   standalone: true,
@@ -98,7 +108,8 @@ export const PRODUCTS_CHEAPEST_SUPPLIER_HELP_LABEL = 'About Cheapest supplier';
     ActionMenuComponent,
     ListPaginationComponent,
     IconComponent,
-    ProductGstRuleBulkComponent
+    ProductGstRuleBulkComponent,
+    ProductReorderSettingsBulkComponent
   ],
   templateUrl: './product-list.component.html'
 })
@@ -202,6 +213,33 @@ export class ProductListComponent implements OnInit, OnDestroy {
    */
   settingGstRuleInBulk = false;
 
+  /**
+   * The products selected for Bulk edit reorder settings (issue #1407), by id. The product itself is
+   * cached alongside it - not only the id - because a selection survives paging, sorting and a filter
+   * change: a selected product can scroll off the current `products` fetch entirely (filtered out by
+   * a search or category change) while staying selected, and the dialog still needs its name and
+   * current reorder settings to show. The cached snapshot is refreshed from every successful fetch for
+   * whichever selected products that fetch happened to return (`refreshSelectionFromFetch`), so it is
+   * never staler than the last time a selected product was actually on screen.
+   *
+   * Only an active product may be selected (the issue's own rule): a product that is deselected by
+   * becoming inactive is dropped from here the moment a fetch reports it so, never left selected for
+   * a write the server would refuse anyway.
+   */
+  private readonly selectedProducts = new Map<number, Product>();
+
+  /** Whether "Bulk edit reorder settings" is open (issue #1407). */
+  bulkReorderSettingsOpen = false;
+
+  /**
+   * The selection, frozen into the dialog's own input the moment it opens. The dialog keeps working
+   * from this fixed list for as long as it is open - the same way the page behind a native modal is
+   * inert - so a page-level selection change cannot happen while the dialog is open in the first place.
+   */
+  bulkReorderSettingsCandidates: BulkReorderSettingsCandidate[] = [];
+
+  readonly bulkReorderSettingsMaxSelection = BULK_REORDER_SETTINGS_MAX_SELECTION;
+
   private readonly search$ = new Subject<string>();
   private readonly immediateFilter$ = new Subject<void>();
   private readonly destroy$ = new Subject<void>();
@@ -273,6 +311,7 @@ export class ProductListComponent implements OnInit, OnDestroy {
           // A refresh can shorten the list (a filter, a deactivation): stay on the same page while it
           // still exists, and never land on an empty one past the end.
           this.pageIndex = clampPageIndex(this.pageIndex, products.length, this.pageSize);
+          this.refreshSelectionFromFetch(products);
         }
         this.loadState.succeed(token);
       }),
@@ -332,6 +371,122 @@ export class ProductListComponent implements OnInit, OnDestroy {
         ? 'GST rule set on 1 product that had no rule.'
         : `GST rule set on ${changedCount} products that had no rule.`
     );
+    this.applyFilters();
+  }
+
+  /** How many products are currently selected for Bulk edit reorder settings (issue #1407). */
+  get selectedCount(): number {
+    return this.selectedProducts.size;
+  }
+
+  isSelected(product: Product): boolean {
+    return this.selectedProducts.has(product.id);
+  }
+
+  /**
+   * The current filter's own active products - every one `toggleSelectAll` reaches, on every page of
+   * `products`, not only the page on screen.
+   */
+  private get activeFilteredProducts(): Product[] {
+    return this.products.filter((product) => product.isActive);
+  }
+
+  /** Whether every active product of the current filter is selected - the header checkbox's "on" state. */
+  get allFilteredSelected(): boolean {
+    const active = this.activeFilteredProducts;
+    return active.length > 0 && active.every((product) => this.selectedProducts.has(product.id));
+  }
+
+  /** Whether some, but not all, of the current filter's active products are selected - "indeterminate". */
+  get someFilteredSelected(): boolean {
+    return this.activeFilteredProducts.some((product) => this.selectedProducts.has(product.id)) && !this.allFilteredSelected;
+  }
+
+  toggleSelected(product: Product): void {
+    // Checked here as well as hidden/disabled in the template, so a retired product is never
+    // selected even if a race lets a click through (issue #1407's own rule).
+    if (!product.isActive) {
+      return;
+    }
+
+    if (this.selectedProducts.has(product.id)) {
+      this.selectedProducts.delete(product.id);
+    } else {
+      this.selectedProducts.set(product.id, product);
+    }
+  }
+
+  /** The header/mobile "select all" control: every active product the current filter found, or none of them. */
+  toggleSelectAll(): void {
+    if (this.allFilteredSelected) {
+      for (const product of this.activeFilteredProducts) {
+        this.selectedProducts.delete(product.id);
+      }
+      return;
+    }
+
+    for (const product of this.activeFilteredProducts) {
+      this.selectedProducts.set(product.id, product);
+    }
+  }
+
+  clearSelection(): void {
+    this.selectedProducts.clear();
+  }
+
+  /**
+   * Keeps the selection's own cached snapshot fresh and the "only active products" rule true, for
+   * whichever selected products this fetch happened to return - the only ones it has a fresh answer
+   * for. A selected product this fetch did not return (filtered out by the current search or
+   * category) is left exactly as it was selected; it is not dropped merely for being off screen.
+   */
+  private refreshSelectionFromFetch(products: Product[]): void {
+    for (const product of products) {
+      if (!this.selectedProducts.has(product.id)) {
+        continue;
+      }
+      if (product.isActive) {
+        this.selectedProducts.set(product.id, product);
+      } else {
+        this.selectedProducts.delete(product.id);
+      }
+    }
+  }
+
+  /**
+   * Opens Bulk edit reorder settings (issue #1407) over a fixed snapshot of the current selection.
+   * Checked here as well as disabled in the template, so the write is actually unavailable rather
+   * than merely invisible during a support session or past the cap - the endpoint refuses both
+   * either way.
+   */
+  openBulkReorderSettings(): void {
+    if (this.sessionActive || this.selectedCount === 0 || this.selectedCount > this.bulkReorderSettingsMaxSelection) {
+      return;
+    }
+
+    this.bulkReorderSettingsCandidates = Array.from(this.selectedProducts.values()).map((product) => ({
+      productId: product.id,
+      name: product.name,
+      lowStockThreshold: product.lowStockThreshold,
+      restockTo: product.restockTo
+    }));
+    this.bulkReorderSettingsOpen = true;
+  }
+
+  closeBulkReorderSettings(): void {
+    this.bulkReorderSettingsOpen = false;
+  }
+
+  /**
+   * What the dialog reported it changed. The list is refetched because the new values are not on the
+   * fetched rows until it runs again - the same reason `bulkGstRuleApplied` refetches - and the
+   * selection is cleared because the batch the operator picked has just been processed.
+   */
+  bulkReorderSettingsApplied(changedCount: number): void {
+    this.toastService.success(
+      changedCount === 1 ? '1 product\'s reorder settings changed.' : `${changedCount} products' reorder settings changed.`
+    );
+    this.clearSelection();
     this.applyFilters();
   }
 

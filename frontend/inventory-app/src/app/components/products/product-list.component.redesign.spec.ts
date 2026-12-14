@@ -112,6 +112,8 @@ describe('ProductListComponent redesign (issue #1093)', () => {
       const { host } = await render([product(1)], { summaries: [costSummary(1)] });
 
       expect(headers(host)).toEqual([
+        // The selection checkbox header carries no text (issue #1407).
+        '',
         'Product',
         'Category',
         'Storage stock',
