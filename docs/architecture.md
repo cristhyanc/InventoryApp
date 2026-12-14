@@ -967,6 +967,41 @@ complete until they are:
   delete needs no change to the lifecycle policy; enabling versioning or snapshots does, and the
   policy must be extended in the same change.
 
+### Backend package security pins (issue #1418)
+
+`NuGetAudit` is on with `TreatWarningsAsErrors`, so `dotnet restore
+backend/InventoryApi/InventoryApi.slnx` — the first step of both validation scripts — **fails** when
+any package in the restored graph, direct or transitive, carries a known advisory. The policy is
+never relaxed: `NU1902`/`NU1903` are not suppressed, severity is not lowered and auditing is not
+switched off. The only permitted answer is to move the graph onto a patched version, and there are
+two ways to do that, both expressed in `backend/InventoryApi/InventoryApi.csproj`:
+
+1. **Raise the direct reference** when the flagged package is one this repository names itself.
+2. **Add a transitive security pin** — a direct `PackageReference` to a package nothing here uses
+   directly, purely to lift a dependency of a dependency onto a patched version — when no release
+   of the direct dependency resolves a patched version on its own. A pin is always an exact stable
+   version (never a range and never a prerelease), carries a comment naming the advisory and the
+   condition for removing it, and is removed once an upstream dependency asks for a patched version
+   itself.
+
+Because `Inventory.IntegrationTests` reaches these packages only through its project reference to
+`InventoryApi`, a pin in that one project clears the advisory for both restored projects; no other
+backend project needs a copy.
+
+The pins in force, and why:
+
+| Package | Version | Why |
+| --- | --- | --- |
+| `Microsoft.Identity.Web` | 4.16.1 | Direct reference (the API's bearer authentication). 4.15.0 carried `GHSA-699m-v2jh-245p` (moderate). 4.16.1 is the lowest stable patched release — 4.16.0 is still flagged and no 4.15.1 exists — so it is the smallest step off the advisory, within the same major and the same `net10.0` target. |
+| `Microsoft.Bcl.Cryptography` | 10.0.16 | Transitive security pin. `Microsoft.Identity.Web` → `Microsoft.IdentityModel.Protocols.OpenIdConnect`/`Microsoft.IdentityModel.Validators`/`System.IdentityModel.Tokens.Jwt` → `Microsoft.IdentityModel.Tokens` 8.23.0 asks for 10.0.2, which carries `GHSA-jhxf-6qff-p2jg` (high). No `Microsoft.Identity.Web` 4.x release clears it, and the advisory is only patched in 10.0.16 — 10.0.15 and every earlier 10.0.x are still flagged — so 10.0.16 is both the lowest stable patched version and the only one the audit accepts. |
+| `System.Security.Cryptography.Pkcs` | 10.0.15 | Transitive security pin predating this section (issue #1290). The graph otherwise resolves 10.0.10, which carries `GHSA-846f-f764-76mx` and `GHSA-2fmv-rv2c-59x7` (high). |
+
+Changing an authentication dependency is a high-risk change under `AGENTS.md`: it needs a human
+review of the pull request, and the existing authentication, tenant, profile-claim, support-session
+and role-preview regression suites are the evidence that the upgrade changed no behaviour. It is a
+package-version change only — no application policy, token-validation configuration, schema or
+migration moves with it.
+
 ## Current repository structure
 
 ```text
