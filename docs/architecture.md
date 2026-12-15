@@ -16598,7 +16598,9 @@ delete: `MachineStockCount.MachineId` and `StockAdjustment.MachineId` (issue #74
 of them refuses the delete, with the kinds and counts named — "2 machine stock counts, 1 operating
 expense" — so an operator knows where to look. **Nothing is cascaded, nulled, reassigned or
 compensated for**: every stored count, movement, refill and expense stays exactly where it is, which
-is what refusing is for. The provider's own stored data (`NayaxSales.MachineID`,
+is what refusing is for. (The one cascade from `Machines` is a machine's customer feedback links,
+issue #1411, which are configuration rather than history; see
+[Machine customer feedback links](#machine-customer-feedback-links-issue-1411).) The provider's own stored data (`NayaxSales.MachineID`,
 `NayaxMachineStockEvent`, `NayaxSaleTimestampRepair`, `InventoryCostTransitionMachineStock`, the
 report filters and the calculated pick list) names the *provider's* machine number and is not a
 reference to this row at all — which is why a machine carrying `ExternalMachineId` is refused outright
@@ -16662,6 +16664,65 @@ it](#provider-machine-linking-automatic-or-reviewed-issue-742)), provider switch
 (#761), slots, planograms, par levels, and manual sites — a site is known only from the live fleet
 read's `CustomerID`, so the Sites destination stays in the provider section with nothing local to
 fall back on.
+
+#### Machine customer feedback links (issue #1411)
+
+First child of [Parent] #1424 (customer feedback through machine QR codes). A machine can have one
+private link that a customer reaches by scanning a sticker on that machine. This child adds the link
+record and the signed-in operator API only; nothing here is anonymous, and the customer-facing
+lookup and submission endpoints are issue #1425's, under the repository owner's decision D1 of
+14 December 2026.
+
+**The table.** `MachineFeedbackLinks`, mapped by `Inventory.Infrastructure.Models.MachineFeedbackLink`,
+tenant-owned (stamped, filtered and enforced centrally, with no `IgnoreQueryFilters` and no lease
+anywhere on this path):
+
+| Column | What it is |
+| --- | --- |
+| `MachineId` | the local machine, as the composite `(BusinessId, MachineId)` key on `Machines`, so SQLite refuses a link to another business's machine. **Cascades on delete**: a link is configuration, not history, so deleting a machine nothing else refers to (issue #896) removes its links and its sticker stops working |
+| `Token` | 32 bytes from `RandomNumberGenerator`, base64url (43 characters). **Kept, not only hashed** (decision D7): an operator must be able to show the link again to reprint a sticker, and what it grants - sending feedback about one machine - is printed in public anyway. Cleared to `null` when the link is retired |
+| `TokenHash` | lower-case hex SHA-256 of the token; unique per business (`(BusinessId, TokenHash)`), as every unique index on business-owned data includes the business. Lookups by token use this |
+| `PublicLabel` | the only machine text a customer will see, typed by the operator: required, trimmed, at most 80 characters. The machine's own `Name` is internal and is never published to customers |
+| `IsEnabled` | on or off. Off keeps the token, so turning the link on again revives printed stickers |
+| `Revision` | starts at 1 and increases with every change to the machine's link, across rotations; also the EF concurrency token |
+| `RetiredAtUtc` | when a rotation replaced the link; `null` while it is the machine's current link. A filtered unique index on `(BusinessId, MachineId) WHERE RetiredAtUtc IS NULL` allows at most one current link per machine. Retired rows are kept (hash only) so #1425 can answer a retired token exactly like an unknown one |
+| `CreatedAtUtc`, `ChangedAtUtc`, `ChangedByDirectoryTenantId`, `ChangedByObjectId` | when and by whom (the Entra pair) the link was created and last changed |
+
+`Inventory.Domain.Machines.MachineFeedbackLinkPolicy` holds the token generator and hash, the label
+rule, the refusal sentences and `IsUsable` (on, current, and the machine active).
+
+**The API.** On the local machine resource, behind `Inventory.Operate` (decision D3) with no plan
+requirement (decision D4): `GET api/local-machines/{machineId}/feedback-link`,
+`PUT` (turn on, creating the link the first time, and set the label),
+`POST .../disable` and `POST .../rotate`. `GetMachineFeedbackLink` and `ChangeMachineFeedbackLink`
+(`Inventory.Application.Machines.FeedbackLinks`) are the use cases and `IMachineFeedbackLinkStore` is
+the port; `EfMachineFeedbackLinkStore` is the adapter. The response carries `state` (`None`,
+`Enabled`, `Disabled`), `token`, `feedbackPath` (`/feedback/{token}`, which the web application turns
+into a full link on its own origin exactly as it does for invite links), `publicLabel`, `revision`,
+`machineIsActive`, `isUsable` and `changedAtUtc`. Another business's machine is `404`, like every
+local-machine route. A read-only support session and a role preview may `GET`; every write is
+refused by the central method rule of issue #551, with nothing per action.
+
+**Every write presents the revision it saw.** `expectedRevision` is `null` only when the caller saw
+no link. The store takes SQLite's write lock (`SqliteWriteLockTransaction`), re-reads the machine and
+its current link inside it and compares the revision; anything else is `409` with
+`ProblemDetails` whose `current` extension is the link as it now stands, and nothing is written.
+Refusals are `400` `ProblemDetails`: a blank or too-long label, turning a link on for an inactive
+machine, and disabling or rotating a machine that has no link. Disabling and rotating are allowed for
+an inactive machine, so a compromised sticker can always be withdrawn.
+
+**Rotation** retires the current row (sets `RetiredAtUtc`, clears `Token`) and then inserts the new
+current row with a new token, the same label and on/off state, and the next revision - two
+statements in one transaction, so the one-current-link index never sees two current rows.
+
+**What never appears in a log.** One structured `ILogger` event per committed change
+(`LoggingMachineFeedbackLinkAudit`): actor, business id, machine id, change, revision, instant and
+correlation id. `MachineFeedbackLinkAuditEntry` has no field for the token or the label, so neither
+can reach the log.
+
+**Migration.** `AddMachineFeedbackLinks` is additive: one table and its three indexes, no backfill
+(every machine starts with no link, which is "off"). Rolling it back drops the table, losing only the
+links, which stops every printed sticker working.
 
 ### Expense machine references (issue #780)
 

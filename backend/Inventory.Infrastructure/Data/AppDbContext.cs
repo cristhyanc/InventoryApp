@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Inventory.Application.Suppliers;
 using Inventory.Application.Tenancy;
 using Inventory.Domain.Imports;
+using Inventory.Domain.Machines;
 using Inventory.Domain.MachineStock;
 using Inventory.Domain.NayaxSqs;
 using Inventory.Domain.PriceCatalogue;
@@ -686,6 +687,13 @@ public class AppDbContext : DbContext
     public DbSet<LocalMachine> Machines => Set<LocalMachine>();
 
     /// <summary>
+    /// Customer feedback links of the business's machines (issue #1411): one current link per
+    /// machine at most, plus the retired links rotations replaced. See
+    /// <see cref="MachineFeedbackLink"/>.
+    /// </summary>
+    public DbSet<MachineFeedbackLink> MachineFeedbackLinks => Set<MachineFeedbackLink>();
+
+    /// <summary>
     /// What each fully successful provider sync or committed import actually accounted for (issue
     /// #730). Append-only, overlapping by design, and the one evidence a report has for telling an
     /// empty period apart from an unread one; see <see cref="ProviderDataCoverage"/>.
@@ -1113,6 +1121,7 @@ public class AppDbContext : DbContext
         ConfigurePriceCatalogue(modelBuilder);
         ConfigureProviderIdentityColumns(modelBuilder);
         ConfigureMachines(modelBuilder);
+        ConfigureMachineFeedbackLinks(modelBuilder);
         ConfigureProviderDataCoverage(modelBuilder);
         ConfigureSaleProductAssociation(modelBuilder);
         ConfigureSqsSaleProvenance(modelBuilder);
@@ -3547,6 +3556,53 @@ public class AppDbContext : DbContext
     /// constraint on <c>Machines</c> in its own right, and the migration that added it rebuilt the
     /// table to state it.</para>
     /// </summary>
+    /// <summary>
+    /// Maps the customer feedback links of issue #1411. The token's digest is unique per business
+    /// (the repository's rule that every unique constraint on business-owned data includes the
+    /// business), a machine has at most one current link (a filtered unique index over the rows not
+    /// yet retired), and the machine is the composite <c>(BusinessId, MachineId)</c> key against
+    /// <c>Machines</c>, cascading: a link is configuration rather than history, so deleting a machine
+    /// nothing else refers to also removes its links and stops its sticker working.
+    /// </summary>
+    private static void ConfigureMachineFeedbackLinks(ModelBuilder modelBuilder)
+    {
+        var link = modelBuilder.Entity<MachineFeedbackLink>();
+
+        link.Property(x => x.Token).HasMaxLength(MachineFeedbackLinkPolicy.TokenLength);
+        link.Property(x => x.TokenHash).IsRequired().HasMaxLength(MachineFeedbackLinkPolicy.TokenHashLength);
+        link.Property(x => x.PublicLabel).IsRequired().HasMaxLength(MachineFeedbackLinkPolicy.MaxPublicLabelLength);
+        link.Property(x => x.ChangedByDirectoryTenantId).IsRequired().HasMaxLength(100);
+        link.Property(x => x.ChangedByObjectId).IsRequired().HasMaxLength(100);
+        link.Property(x => x.Revision).IsConcurrencyToken();
+
+        link.HasIndex(x => new { x.BusinessId, x.TokenHash }).IsUnique();
+        link
+            .HasIndex(x => new { x.BusinessId, x.MachineId })
+            .IsUnique()
+            .HasFilter(@"""RetiredAtUtc"" IS NULL");
+
+        link
+            .HasOne<LocalMachine>()
+            .WithMany()
+            .HasForeignKey(x => new { x.BusinessId, x.MachineId })
+            .HasPrincipalKey(machine => new { machine.BusinessId, machine.Id })
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // The SQLite provider does not round-trip DateTimeKind (see StockAdjustment.CreatedAt), and
+        // these instants are published, so they are marked UTC on every read.
+        link.Property(x => x.CreatedAtUtc).HasConversion(
+            toProvider => toProvider,
+            fromProvider => DateTime.SpecifyKind(fromProvider, DateTimeKind.Utc));
+        link.Property(x => x.ChangedAtUtc).HasConversion(
+            toProvider => toProvider,
+            fromProvider => DateTime.SpecifyKind(fromProvider, DateTimeKind.Utc));
+        link.Property(x => x.RetiredAtUtc).HasConversion(
+            toProvider => toProvider,
+            fromProvider => fromProvider.HasValue
+                ? DateTime.SpecifyKind(fromProvider.Value, DateTimeKind.Utc)
+                : fromProvider);
+    }
+
     private static void ConfigureMachines(ModelBuilder modelBuilder)
     {
         var machine = modelBuilder.Entity<LocalMachine>();
