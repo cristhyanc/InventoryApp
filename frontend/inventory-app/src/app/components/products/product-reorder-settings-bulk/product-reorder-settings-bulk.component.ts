@@ -26,6 +26,7 @@ import {
   reorderSettingsBulkErrorMessage,
   reorderSettingsBulkRefusedItems
 } from './reorder-settings-bulk-refusal';
+import { ParsedPasteRow, aiChatCopyText, applyAiChatPasteRows, parseAiChatPasteText } from './reorder-settings-ai-chat';
 
 /** Which screen the dialog is on: editing the draft, or confirming the change it would apply. */
 type BulkReorderSettingsStep = 'edit' | 'confirm';
@@ -114,9 +115,23 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
   saving = false;
   error = '';
 
+  /**
+   * Copy for AI chat / Paste recommendations (issue #1408): a text round trip over the current
+   * rows, so an operator can ask any chat or spreadsheet for recommendations without Restockroo
+   * calling an AI service itself. `copyFallbackText`/`showCopyFallback` and `pasteFallbackText`/
+   * `showPasteFallback` are shown only once the Clipboard API is missing or refuses the request -
+   * never on first try, and never instead of it.
+   */
+  showCopyFallback = false;
+  copyFallbackText = '';
+  showPasteFallback = false;
+  pasteFallbackText = '';
+  pasteRows: ParsedPasteRow[] = [];
+
   readonly titleId = `bulk-reorder-settings-title-${++ProductReorderSettingsBulkComponent.instances}`;
 
   @ViewChild('firstField') private readonly firstField?: ElementRef<HTMLInputElement>;
+  @ViewChild('copyFallbackField') private readonly copyFallbackField?: ElementRef<HTMLTextAreaElement>;
 
   private panel?: HTMLDialogElement;
   private readonly panelListeners: (() => void)[] = [];
@@ -198,6 +213,94 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
   onProposedRestockToChange(row: BulkReorderSettingsRow, raw: string): void {
     row.proposedRestockTo = parseOptionalNumber(raw);
     row.serverMessage = null;
+  }
+
+  /**
+   * Puts the current reorder settings on the clipboard, and leaves the same text in a read-only,
+   * selectable box when the Clipboard API is missing or the write is refused - never both at once.
+   */
+  copyForAiChat(): void {
+    const text = aiChatCopyText(this.rows);
+    this.copyFallbackText = text;
+
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) {
+      this.showCopyFallback = true;
+      return;
+    }
+
+    clipboard.writeText(text).then(
+      () => {
+        this.showCopyFallback = false;
+      },
+      () => {
+        this.showCopyFallback = true;
+      }
+    );
+  }
+
+  selectCopyFallbackText(): void {
+    this.copyFallbackField?.nativeElement.select();
+  }
+
+  dismissCopyFallback(): void {
+    this.showCopyFallback = false;
+  }
+
+  /**
+   * Reads the clipboard for a pasted recommendation, falling back to a text box the operator can
+   * paste into by hand when the Clipboard API is missing or the read is refused.
+   */
+  pasteRecommendations(): void {
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.readText) {
+      this.openPasteFallback();
+      return;
+    }
+
+    clipboard.readText().then(
+      (text) => this.handlePastedText(text),
+      () => this.openPasteFallback()
+    );
+  }
+
+  openPasteFallback(): void {
+    this.showPasteFallback = true;
+    this.pasteFallbackText = '';
+  }
+
+  useFallbackPasteText(): void {
+    this.handlePastedText(this.pasteFallbackText);
+  }
+
+  /** Ticking the mismatch warning fills that one row's proposed values immediately. */
+  acceptPasteRowNameMismatch(pasteRow: ParsedPasteRow): void {
+    if (pasteRow.kind !== 'ok' || !pasteRow.nameMismatch) {
+      return;
+    }
+
+    this.rows = applyAiChatPasteRows(this.rows, [pasteRow]);
+    this.pasteRows = this.pasteRows.filter((candidate) => candidate !== pasteRow);
+  }
+
+  dismissPasteReview(): void {
+    this.pasteRows = [];
+  }
+
+  private handlePastedText(text: string): void {
+    this.showPasteFallback = false;
+    const parsed = parseAiChatPasteText(text, this.rows);
+
+    const readyToApply = parsed.filter(
+      (parsedRow): parsedRow is Extract<ParsedPasteRow, { kind: 'ok' }> => parsedRow.kind === 'ok' && !parsedRow.nameMismatch
+    );
+    if (readyToApply.length > 0) {
+      this.rows = applyAiChatPasteRows(this.rows, readyToApply);
+    }
+
+    // Only the rows still needing attention - an error, or a name mismatch awaiting its tick - stay
+    // in the review list; a row already filled in has nothing left for the operator to do here.
+    this.pasteRows = parsed.filter((parsedRow) => parsedRow.kind === 'error' || parsedRow.nameMismatch);
   }
 
   get canReview(): boolean {
@@ -310,6 +413,11 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
     this.commonRestockTo = null;
     this.saving = false;
     this.error = '';
+    this.showCopyFallback = false;
+    this.copyFallbackText = '';
+    this.showPasteFallback = false;
+    this.pasteFallbackText = '';
+    this.pasteRows = [];
   }
 
   /**
