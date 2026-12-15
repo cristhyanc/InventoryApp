@@ -10,8 +10,9 @@ namespace Inventory.Infrastructure.Migrations
     /// with its central business index, a unique token digest per business, at most one current
     /// (not retired) link per machine, and the composite <c>(BusinessId, MachineId)</c> key against
     /// <c>Machines</c>, cascading on delete. No existing row is read or changed and nothing is
-    /// backfilled: every machine starts with no link, which is "off". Rolling back drops the table,
-    /// which loses only links (and so stops every printed sticker working).
+    /// backfilled: every machine starts with no link, which is "off". Each row keeps its lifecycle
+    /// instants in UTC (created, rotated, last disabled, retired, last changed). Rolling back drops
+    /// the table, which loses only links (and so stops every printed sticker working).
     /// </summary>
     public partial class AddMachineFeedbackLinks : Migration
     {
@@ -32,6 +33,8 @@ namespace Inventory.Infrastructure.Migrations
                     IsEnabled = table.Column<bool>(type: "INTEGER", nullable: false),
                     Revision = table.Column<int>(type: "INTEGER", nullable: false),
                     CreatedAtUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
+                    RotatedAtUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
+                    DisabledAtUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
                     ChangedAtUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
                     RetiredAtUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
                     ChangedByDirectoryTenantId = table.Column<string>(type: "TEXT", maxLength: 100, nullable: false),

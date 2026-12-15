@@ -16,9 +16,22 @@ public enum MachineFeedbackLinkState
 }
 
 /// <summary>
-/// One machine's current feedback link. <see cref="Token"/> and <see cref="Revision"/> are
-/// <c>null</c> while <see cref="State"/> is <see cref="MachineFeedbackLinkState.None"/>.
+/// One machine's current feedback link. <see cref="Token"/>, <see cref="Revision"/> and the instants
+/// are <c>null</c> while <see cref="State"/> is <see cref="MachineFeedbackLinkState.None"/>.
 /// </summary>
+/// <param name="MachineId">The machine.</param>
+/// <param name="MachineIsActive">Whether the machine is active; an inactive machine's link is never usable.</param>
+/// <param name="State">Whether the machine has a link, and whether it is on.</param>
+/// <param name="Token">The current token, shown again so a sticker can be reprinted.</param>
+/// <param name="PublicLabel">The label customers see.</param>
+/// <param name="Revision">The revision a write must present.</param>
+/// <param name="IsUsable">Whether a customer could use the link now: it is on and the machine is active.</param>
+/// <param name="CreatedAtUtc">When the current token was issued (first enable or the rotation that issued it).</param>
+/// <param name="RotatedAtUtc">When a rotation issued the current token; <c>null</c> if it is the machine's first.</param>
+/// <param name="DisabledAtUtc">
+/// When the link was last turned off; kept after it is turned on again, relabelled or rotated.
+/// </param>
+/// <param name="ChangedAtUtc">When the link last changed, by any transition.</param>
 public sealed record MachineFeedbackLinkView(
     long MachineId,
     bool MachineIsActive,
@@ -27,6 +40,9 @@ public sealed record MachineFeedbackLinkView(
     string? PublicLabel,
     int? Revision,
     bool IsUsable,
+    DateTime? CreatedAtUtc,
+    DateTime? RotatedAtUtc,
+    DateTime? DisabledAtUtc,
     DateTime? ChangedAtUtc);
 
 public enum MachineFeedbackLinkWriteOutcome

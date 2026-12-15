@@ -16686,7 +16686,10 @@ anywhere on this path):
 | `IsEnabled` | on or off. Off keeps the token, so turning the link on again revives printed stickers |
 | `Revision` | starts at 1 and increases with every change to the machine's link, across rotations; also the EF concurrency token |
 | `RetiredAtUtc` | when a rotation replaced the link; `null` while it is the machine's current link. A filtered unique index on `(BusinessId, MachineId) WHERE RetiredAtUtc IS NULL` allows at most one current link per machine. Retired rows are kept (hash only) so #1425 can answer a retired token exactly like an unknown one |
-| `CreatedAtUtc`, `ChangedAtUtc`, `ChangedByDirectoryTenantId`, `ChangedByObjectId` | when and by whom (the Entra pair) the link was created and last changed |
+| `CreatedAtUtc` | when this row's token was issued (the first turn-on, or the rotation that issued it); never changed afterwards |
+| `RotatedAtUtc` | when a rotation issued this row's token; `null` for a machine's first link. Equal to the replaced row's `RetiredAtUtc`, so a rotation is recorded on both rows; never changed afterwards |
+| `DisabledAtUtc` | when the link was last turned off; `null` if it never was. **Not cleared** by turning it on again, by a label change or by a rotation (which copies it to the new row), so the disabled fact survives every later transition; only a later disable replaces it with the newer instant |
+| `ChangedAtUtc`, `ChangedByDirectoryTenantId`, `ChangedByObjectId` | when and by whom (the Entra pair) the link last changed, by any transition |
 
 `Inventory.Domain.Machines.MachineFeedbackLinkPolicy` holds the token generator and hash, the label
 rule, the refusal sentences and `IsUsable` (on, current, and the machine active).
@@ -16699,7 +16702,8 @@ requirement (decision D4): `GET api/local-machines/{machineId}/feedback-link`,
 the port; `EfMachineFeedbackLinkStore` is the adapter. The response carries `state` (`None`,
 `Enabled`, `Disabled`), `token`, `feedbackPath` (`/feedback/{token}`, which the web application turns
 into a full link on its own origin exactly as it does for invite links), `publicLabel`, `revision`,
-`machineIsActive`, `isUsable` and `changedAtUtc`. Another business's machine is `404`, like every
+`machineIsActive`, `isUsable`, and the UTC instants `createdAtUtc`, `rotatedAtUtc`, `disabledAtUtc` and
+`changedAtUtc`. Another business's machine is `404`, like every
 local-machine route. A read-only support session and a role preview may `GET`; every write is
 refused by the central method rule of issue #551, with nothing per action.
 
@@ -16712,8 +16716,16 @@ machine, and disabling or rotating a machine that has no link. Disabling and rot
 an inactive machine, so a compromised sticker can always be withdrawn.
 
 **Rotation** retires the current row (sets `RetiredAtUtc`, clears `Token`) and then inserts the new
-current row with a new token, the same label and on/off state, and the next revision - two
-statements in one transaction, so the one-current-link index never sees two current rows.
+current row with a new token, the same label, on/off state and `DisabledAtUtc`, `RotatedAtUtc` and
+`CreatedAtUtc` set to the rotation instant, and the next revision - two statements in one
+transaction, so the one-current-link index never sees two current rows.
+
+**Tests.** `EfMachineFeedbackLinkStoreTests` (the store against the relational schema, including the
+lifecycle instants at distinct clock readings), `MachineFeedbackLinkConcurrencyTests` (a SQLite file
+with one connection per caller: a revision made stale by another committed change, two changes from
+one revision, two competing first creations, and a rotation racing a disable) and
+`MachineFeedbackLinksApiTests` (the four routes over the authenticated host: an Operator, another
+business's machine, stale `409`, support session and role preview).
 
 **What never appears in a log.** One structured `ILogger` event per committed change
 (`LoggingMachineFeedbackLinkAudit`): actor, business id, machine id, change, revision, instant and

@@ -16,7 +16,10 @@ public record MachineFeedbackLinkRevisionRequest(int? ExpectedRevision);
 /// <c>/feedback/{token}</c>, which the web application turns into a full link on its own origin
 /// exactly as it does for invite links; both it and <c>Token</c> are <c>null</c> while there is no
 /// link. <c>IsUsable</c> says whether a customer could send feedback through it now: the link is on
-/// and the machine is active.
+/// and the machine is active. The instants are UTC: <c>CreatedAtUtc</c> is when the current token
+/// was issued, <c>RotatedAtUtc</c> is set when a rotation issued it, <c>DisabledAtUtc</c> is when the
+/// link was last turned off (kept after it is turned on again, relabelled or rotated) and
+/// <c>ChangedAtUtc</c> is the last change of any kind.
 /// </summary>
 public record MachineFeedbackLinkResponse(
     long MachineId,
@@ -27,4 +30,7 @@ public record MachineFeedbackLinkResponse(
     string? PublicLabel,
     int? Revision,
     bool IsUsable,
+    DateTime? CreatedAtUtc,
+    DateTime? RotatedAtUtc,
+    DateTime? DisabledAtUtc,
     DateTime? ChangedAtUtc);

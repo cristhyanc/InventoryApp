@@ -41,11 +41,30 @@ public class MachineFeedbackLink : IBusinessOwned
     /// <summary>Starts at 1 and increases with every change to the machine's link, across rotations.</summary>
     public int Revision { get; set; }
 
+    /// <summary>When this row (this token) was issued: the first enable, or the rotation that issued it.</summary>
     public DateTime CreatedAtUtc { get; set; }
 
+    /// <summary>
+    /// When a rotation issued this token; <c>null</c> for a machine's first link. Equal to
+    /// <see cref="CreatedAtUtc"/> when set, and to the <see cref="RetiredAtUtc"/> of the row it replaced.
+    /// Never changed after the row is created.
+    /// </summary>
+    public DateTime? RotatedAtUtc { get; set; }
+
+    /// <summary>
+    /// When the link was last turned off; <c>null</c> if it never was. Turning it on again, changing
+    /// its label or a later rotation does not clear it (a rotation copies it to the new row), so the
+    /// disabled fact survives every later change; only a later disable replaces it with a newer instant.
+    /// </summary>
+    public DateTime? DisabledAtUtc { get; set; }
+
+    /// <summary>When the row was last changed, by any transition.</summary>
     public DateTime ChangedAtUtc { get; set; }
 
-    /// <summary>When a rotation replaced this link; <c>null</c> while it is the machine's current link.</summary>
+    /// <summary>
+    /// When a rotation replaced this link (the rotated instant of the old token); <c>null</c> while it
+    /// is the machine's current link.
+    /// </summary>
     public DateTime? RetiredAtUtc { get; set; }
 
     /// <summary>The Entra tenant of the member who made the last change.</summary>

@@ -1,5 +1,6 @@
 using Inventory.Application.Machines;
 using Inventory.Application.Machines.FeedbackLinks;
+using Inventory.Application.SupportSessions;
 using Inventory.Domain.Machines;
 using Inventory.Domain.Tenancy;
 using Inventory.Infrastructure.Data;
@@ -210,9 +211,74 @@ public class EfMachineFeedbackLinkStoreTests
         Assert.Equal(rotatedAt, retired.RetiredAtUtc);
         var current = links[1];
         Assert.Equal((newToken, (DateTime?)null), (current.Token, current.RetiredAtUtc));
+        Assert.Equal((rotatedAt, (DateTime?)rotatedAt), (current.CreatedAtUtc, current.RotatedAtUtc));
 
         var view = await GetAsync(options, BusinessA, machineId);
         Assert.Equal(newToken, view!.Token);
+    }
+
+    /// <summary>
+    /// Issue #1411's lifecycle instants, each at its own clock reading, survive every later
+    /// transition: the created instant never moves, the last disabled instant is kept when the link
+    /// is turned on again and when its label changes, and a rotation records its own instant on both
+    /// rows while carrying the disabled instant forward. Only the last-changed instant follows every
+    /// change.
+    /// </summary>
+    [Fact]
+    public async Task The_created_rotated_and_disabled_instants_survive_later_transitions()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var options = await CreateSqliteAsync(connection);
+        var machineId = await SeedMachineAsync(options, BusinessA);
+
+        var createdAt = At;
+        var disabledAt = At.AddMinutes(10);
+        var reenabledAt = At.AddMinutes(20);
+        var relabelledAt = At.AddMinutes(30);
+        var secondDisabledAt = At.AddMinutes(40);
+        var rotatedAt = At.AddMinutes(50);
+        var afterRotationEnabledAt = At.AddMinutes(60);
+
+        await WriteAsync(options, BusinessA, Write(machineId, MachineFeedbackLinkChange.Enabled, null, "Gym foyer", at: createdAt));
+        var disabled = await WriteAsync(options, BusinessA, Write(machineId, MachineFeedbackLinkChange.Disabled, 1, at: disabledAt));
+        Assert.Equal(
+            ((DateTime?)createdAt, (DateTime?)null, (DateTime?)disabledAt, (DateTime?)disabledAt),
+            (disabled.Link!.CreatedAtUtc, disabled.Link.RotatedAtUtc, disabled.Link.DisabledAtUtc, disabled.Link.ChangedAtUtc));
+
+        // Turned on again, then relabelled: the disabled instant stays, the created instant stays.
+        await WriteAsync(options, BusinessA, Write(machineId, MachineFeedbackLinkChange.Enabled, 2, "Gym foyer", at: reenabledAt));
+        var relabelled = await WriteAsync(
+            options, BusinessA, Write(machineId, MachineFeedbackLinkChange.Enabled, 3, "Gym foyer, level 2", at: relabelledAt));
+        Assert.Equal(
+            ((DateTime?)createdAt, (DateTime?)null, (DateTime?)disabledAt, (DateTime?)relabelledAt, MachineFeedbackLinkState.Enabled),
+            (relabelled.Link!.CreatedAtUtc, relabelled.Link.RotatedAtUtc, relabelled.Link.DisabledAtUtc, relabelled.Link.ChangedAtUtc, relabelled.Link.State));
+
+        // A later disable replaces it with the newer instant; a rotation while disabled keeps it.
+        await WriteAsync(options, BusinessA, Write(machineId, MachineFeedbackLinkChange.Disabled, 4, at: secondDisabledAt));
+        var rotated = await WriteAsync(options, BusinessA, Write(machineId, MachineFeedbackLinkChange.Rotated, 5, at: rotatedAt));
+        Assert.Equal(
+            ((DateTime?)rotatedAt, (DateTime?)rotatedAt, (DateTime?)secondDisabledAt, MachineFeedbackLinkState.Disabled),
+            (rotated.Link!.CreatedAtUtc, rotated.Link.RotatedAtUtc, rotated.Link.DisabledAtUtc, rotated.Link.State));
+
+        // Turning the rotated link on keeps both the rotation and the disabled instants.
+        await WriteAsync(options, BusinessA, Write(machineId, MachineFeedbackLinkChange.Enabled, 6, "Gym foyer, level 2", at: afterRotationEnabledAt));
+
+        var links = await AllLinksAsync(options);
+        Assert.Equal(2, links.Count);
+        var retired = links[0];
+        Assert.Equal(
+            (createdAt, (DateTime?)null, (DateTime?)secondDisabledAt, (DateTime?)rotatedAt, rotatedAt, false),
+            (retired.CreatedAtUtc, retired.RotatedAtUtc, retired.DisabledAtUtc, retired.RetiredAtUtc, retired.ChangedAtUtc, retired.IsEnabled));
+        var current = links[1];
+        Assert.Equal(
+            (rotatedAt, (DateTime?)rotatedAt, (DateTime?)secondDisabledAt, (DateTime?)null, afterRotationEnabledAt, true, 7),
+            (current.CreatedAtUtc, current.RotatedAtUtc, current.DisabledAtUtc, current.RetiredAtUtc, current.ChangedAtUtc, current.IsEnabled, current.Revision));
+        Assert.All(links, link =>
+        {
+            Assert.Equal(DateTimeKind.Utc, link.CreatedAtUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, link.DisabledAtUtc!.Value.Kind);
+        });
+        Assert.Equal(DateTimeKind.Utc, current.RotatedAtUtc!.Value.Kind);
     }
 
     [Fact]
@@ -323,6 +389,7 @@ public class EfMachineFeedbackLinkStoreTests
             await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         }
     }
+
     [Fact]
     public async Task A_read_only_support_session_can_read_the_link_but_cannot_change_it()
     {
@@ -335,7 +402,7 @@ public class EfMachineFeedbackLinkStoreTests
         var store = new EfMachineFeedbackLinkStore(db);
 
         Assert.Equal("Gym foyer", (await store.GetAsync(machineId, CancellationToken.None))!.PublicLabel);
-        await Assert.ThrowsAnyAsync<Exception>(() =>
+        await Assert.ThrowsAsync<SupportSessionReadOnlyException>(() =>
             store.WriteAsync(Write(machineId, MachineFeedbackLinkChange.Disabled, 1), CancellationToken.None));
 
         var stored = Assert.Single(await AllLinksAsync(options));

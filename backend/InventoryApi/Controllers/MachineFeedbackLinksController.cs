@@ -116,5 +116,8 @@ public class MachineFeedbackLinksController : ControllerBase
             link.PublicLabel,
             link.Revision,
             link.IsUsable,
+            link.CreatedAtUtc,
+            link.RotatedAtUtc,
+            link.DisabledAtUtc,
             link.ChangedAtUtc);
 }

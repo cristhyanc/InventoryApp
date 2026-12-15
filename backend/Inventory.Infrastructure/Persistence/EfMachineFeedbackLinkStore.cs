@@ -87,6 +87,7 @@ public sealed class EfMachineFeedbackLinkStore : IMachineFeedbackLinkStore
                     return MachineFeedbackLinkWriteAttempt.Refused(MachineFeedbackLinkPolicy.NoLinkToDisableRefusal);
 
                 current.IsEnabled = false;
+                current.DisabledAtUtc = write.AtUtc;
                 Touch(current, write);
                 result = current;
                 await _db.SaveChangesAsync(cancellationToken);
@@ -106,7 +107,11 @@ public sealed class EfMachineFeedbackLinkStore : IMachineFeedbackLinkStore
                 current.ChangedByObjectId = write.Actor.ObjectId;
                 await _db.SaveChangesAsync(cancellationToken);
 
+                // The new token carries the old one's on/off state and its last disabled instant, so
+                // a rotation never erases when the link was turned off.
                 result = NewLink(write, current.PublicLabel, current.IsEnabled, nextRevision);
+                result.RotatedAtUtc = write.AtUtc;
+                result.DisabledAtUtc = current.DisabledAtUtc;
                 _db.MachineFeedbackLinks.Add(result);
                 await _db.SaveChangesAsync(cancellationToken);
                 break;
@@ -151,7 +156,8 @@ public sealed class EfMachineFeedbackLinkStore : IMachineFeedbackLinkStore
         if (link is null)
         {
             return new MachineFeedbackLinkView(
-                machineId, machineIsActive, MachineFeedbackLinkState.None, null, null, null, false, null);
+                machineId, machineIsActive, MachineFeedbackLinkState.None, null, null, null, false,
+                null, null, null, null);
         }
 
         var state = link.IsEnabled ? MachineFeedbackLinkState.Enabled : MachineFeedbackLinkState.Disabled;
@@ -163,6 +169,9 @@ public sealed class EfMachineFeedbackLinkStore : IMachineFeedbackLinkStore
             link.PublicLabel,
             link.Revision,
             MachineFeedbackLinkPolicy.IsUsable(link.IsEnabled, link.RetiredAtUtc is not null, machineIsActive),
+            link.CreatedAtUtc,
+            link.RotatedAtUtc,
+            link.DisabledAtUtc,
             link.ChangedAtUtc);
     }
 }

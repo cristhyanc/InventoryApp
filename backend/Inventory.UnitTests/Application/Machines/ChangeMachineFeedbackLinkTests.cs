@@ -70,7 +70,7 @@ public class ChangeMachineFeedbackLinkTests
     {
         var (useCase, store, audit) = Create();
         store.Next = MachineFeedbackLinkWriteAttempt.Succeeded(new MachineFeedbackLinkView(
-            5, true, MachineFeedbackLinkState.Disabled, "secret-token", "Gym foyer", 4, false, Now));
+            5, true, MachineFeedbackLinkState.Disabled, "secret-token", "Gym foyer", 4, false, Now, Now, Now, Now));
 
         await useCase.Rotate(5, 3, CancellationToken.None);
 
@@ -90,7 +90,7 @@ public class ChangeMachineFeedbackLinkTests
         await useCase.Disable(5, 1, CancellationToken.None);
 
         store.Next = MachineFeedbackLinkWriteAttempt.Conflict(
-            "stale", new MachineFeedbackLinkView(5, true, MachineFeedbackLinkState.Enabled, "t", "l", 2, true, Now));
+            "stale", new MachineFeedbackLinkView(5, true, MachineFeedbackLinkState.Enabled, "t", "l", 2, true, Now, null, null, Now));
         await useCase.Disable(5, 1, CancellationToken.None);
 
         Assert.Empty(audit.Entries);
