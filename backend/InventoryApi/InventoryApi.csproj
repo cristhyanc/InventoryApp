@@ -13,6 +13,13 @@
          telemetry pipeline: the classic Microsoft.ApplicationInsights.AspNetCore SDK must never be
          added alongside it, which TelemetryCompositionTests enforces. -->
     <PackageReference Include="Azure.Monitor.OpenTelemetry.AspNetCore" Version="1.6.0" />
+    <!-- Transitive security pin (issue #1418): Microsoft.Identity.Web 4.16.1 still resolves
+         Microsoft.IdentityModel.Tokens 8.23.0, which asks for Microsoft.Bcl.Cryptography 10.0.2 -
+         a version with a high-severity advisory (GHSA-jhxf-6qff-p2jg) that is only patched in
+         10.0.16, so no Microsoft.Identity.Web 4.x release clears it on its own. 10.0.16 is the
+         lowest stable version the NuGet audit accepts: 10.0.15 and every earlier 10.0.x are still
+         flagged. Remove once Microsoft.IdentityModel.Tokens itself asks for a patched version. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- No ClosedXML here: issue #301 moved the workbook reader and issue #306 the report export
          writer into Inventory.Infrastructure, which owns the only reference now. A spreadsheet
          format is an adapter detail, so new XLSX code belongs there behind an Application port. -->
@@ -29,7 +36,10 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.Identity.Web" Version="4.15.0" />
+    <!-- Issue #1418: 4.15.0 carries GHSA-699m-v2jh-245p (moderate). 4.16.1 is the lowest stable
+         patched release - 4.16.0 is still flagged and there is no 4.15.1 - so it is the smallest
+         step off the advisory, within the same major and the same net10.0 target. -->
+    <PackageReference Include="Microsoft.Identity.Web" Version="4.16.1" />
     <!-- The native SQLite engine this application deploys (issue #1290), and the only SQLitePCLRaw
          package InventoryApi names. The reference is direct because the engine version is a
          deployment decision and this project's publish output is what carries it: the native library
