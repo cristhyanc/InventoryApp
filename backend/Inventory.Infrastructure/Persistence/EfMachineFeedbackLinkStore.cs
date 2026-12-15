@@ -146,17 +146,23 @@ public sealed class EfMachineFeedbackLinkStore : IMachineFeedbackLinkStore
         link.ChangedByObjectId = write.Actor.ObjectId;
     }
 
-    private static MachineFeedbackLinkView View(long machineId, bool machineIsActive, MachineFeedbackLink? link) =>
-        link is null
-            ? new MachineFeedbackLinkView(
-                machineId, machineIsActive, MachineFeedbackLinkState.None, null, null, null, false, null)
-            : new MachineFeedbackLinkView(
-                machineId,
-                machineIsActive,
-                link.IsEnabled ? MachineFeedbackLinkState.Enabled : MachineFeedbackLinkState.Disabled,
-                link.Token,
-                link.PublicLabel,
-                link.Revision,
-                MachineFeedbackLinkPolicy.IsUsable(link.IsEnabled, link.RetiredAtUtc is not null, machineIsActive),
-                link.ChangedAtUtc);
+    private static MachineFeedbackLinkView View(long machineId, bool machineIsActive, MachineFeedbackLink? link)
+    {
+        if (link is null)
+        {
+            return new MachineFeedbackLinkView(
+                machineId, machineIsActive, MachineFeedbackLinkState.None, null, null, null, false, null);
+        }
+
+        var state = link.IsEnabled ? MachineFeedbackLinkState.Enabled : MachineFeedbackLinkState.Disabled;
+        return new MachineFeedbackLinkView(
+            machineId,
+            machineIsActive,
+            state,
+            link.Token,
+            link.PublicLabel,
+            link.Revision,
+            MachineFeedbackLinkPolicy.IsUsable(link.IsEnabled, link.RetiredAtUtc is not null, machineIsActive),
+            link.ChangedAtUtc);
+    }
 }
