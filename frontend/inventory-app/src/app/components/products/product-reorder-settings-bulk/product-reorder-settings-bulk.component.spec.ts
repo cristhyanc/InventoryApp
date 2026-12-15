@@ -378,3 +378,167 @@ describe('ProductReorderSettingsBulkComponent (issue #1407)', () => {
     expect(host.querySelector(`#${headingId}`)?.textContent).toBeTruthy();
   });
 });
+
+describe('ProductReorderSettingsBulkComponent copy for AI chat (issue #1408)', () => {
+  beforeEach(() => {
+    jest.spyOn(dialogPrototype, 'showModal').mockImplementation(() => undefined);
+    jest.spyOn(dialogPrototype, 'close').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    TestBed.resetTestingModule();
+    Object.defineProperty(window.navigator, 'clipboard', { value: undefined, configurable: true });
+  });
+
+  async function render(candidates: BulkReorderSettingsCandidate[]) {
+    await TestBed.configureTestingModule({
+      imports: [ProductReorderSettingsBulkComponent],
+      providers: [{ provide: ProductService, useValue: { setBulkReorderSettings: jest.fn() } }]
+    }).compileComponents();
+
+    const fixture: ComponentFixture<ProductReorderSettingsBulkComponent> =
+      TestBed.createComponent(ProductReorderSettingsBulkComponent);
+    fixture.componentRef.setInput('candidates', candidates);
+    fixture.componentRef.setInput('open', true);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const byTestId = <T extends Element = HTMLElement>(testId: string): T | null => host.querySelector<T>(`[data-testid="${testId}"]`);
+    const click = (testId: string) => {
+      byTestId<HTMLButtonElement>(testId)!.click();
+      fixture.detectChanges();
+    };
+
+    return { fixture, host, byTestId, click };
+  }
+
+  it('copies the current reorder settings to the clipboard and shows no fallback on success', async () => {
+    const writeText = jest.fn(() => Promise.resolve());
+    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { byTestId, click } = await render([candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })]);
+
+    click('bulk-reorder-copy-ai-chat');
+    await Promise.resolve();
+
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('1\tCola\t5\t20'));
+    expect(byTestId('bulk-reorder-copy-fallback')).toBeNull();
+  });
+
+  it('shows the same text in a selectable fallback box when the clipboard write is refused', async () => {
+    const writeText = jest.fn(() => Promise.reject(new Error('refused')));
+    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { fixture, byTestId, click } = await render([candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })]);
+
+    click('bulk-reorder-copy-ai-chat');
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const fallback = byTestId<HTMLTextAreaElement>('bulk-reorder-copy-fallback-field');
+    expect(fallback?.value).toContain('1\tCola\t5\t20');
+  });
+
+  it('shows the fallback box with no clipboard at all, and Select all selects its text', async () => {
+    const { fixture, byTestId, click } = await render([candidate({ productId: 1, name: 'Cola' })]);
+
+    click('bulk-reorder-copy-ai-chat');
+    fixture.detectChanges();
+
+    const field = byTestId<HTMLTextAreaElement>('bulk-reorder-copy-fallback-field')!;
+    const select = jest.spyOn(field, 'select');
+    click('bulk-reorder-copy-select-all');
+
+    expect(select).toHaveBeenCalled();
+  });
+
+  it('reads the clipboard for Paste recommendations and fills the proposed values of a matching row', async () => {
+    const readText = jest.fn(() => Promise.resolve('1\tCola\t8\t25'));
+    Object.defineProperty(window.navigator, 'clipboard', { value: { readText }, configurable: true });
+    const { fixture, click } = await render([candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })]);
+
+    click('bulk-reorder-paste-recommendations');
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(8);
+    expect(fixture.componentInstance.rows[0].proposedRestockTo).toBe(25);
+  });
+
+  it('shows a paste fallback box with no clipboard at all, and Use this text parses the typed text', async () => {
+    const { fixture, byTestId, click } = await render([
+      candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })
+    ]);
+
+    click('bulk-reorder-paste-recommendations');
+    const field = byTestId<HTMLTextAreaElement>('bulk-reorder-paste-fallback-field')!;
+    field.value = '1\tCola\t8\t25';
+    field.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    click('bulk-reorder-paste-fallback-use');
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(8);
+    expect(byTestId('bulk-reorder-paste-fallback')).toBeNull();
+  });
+
+  it('shows a paste fallback box when reading the clipboard is refused', async () => {
+    const readText = jest.fn(() => Promise.reject(new Error('refused')));
+    Object.defineProperty(window.navigator, 'clipboard', { value: { readText }, configurable: true });
+    const { byTestId, click } = await render([candidate({ productId: 1, name: 'Cola' })]);
+
+    click('bulk-reorder-paste-recommendations');
+    await Promise.resolve();
+
+    expect(byTestId('bulk-reorder-paste-fallback')).not.toBeNull();
+  });
+
+  it('reports a pasted row error without changing any row', async () => {
+    const readText = jest.fn(() => Promise.resolve('1\tCola\t8'));
+    Object.defineProperty(window.navigator, 'clipboard', { value: { readText }, configurable: true });
+    const { fixture, host, click } = await render([candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })]);
+
+    click('bulk-reorder-paste-recommendations');
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(host.querySelector('[data-testid="bulk-reorder-paste-row-error"]')?.textContent).toContain(
+      'expected four tab-separated values'
+    );
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(5);
+  });
+
+  it('holds a name-mismatched row for review and only fills it once the operator ticks to accept it', async () => {
+    const readText = jest.fn(() => Promise.resolve('1\tSomething else\t8\t25'));
+    Object.defineProperty(window.navigator, 'clipboard', { value: { readText }, configurable: true });
+    const { fixture, host, click } = await render([candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 })]);
+
+    click('bulk-reorder-paste-recommendations');
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(5);
+    const checkbox = host.querySelector<HTMLInputElement>('[data-testid="bulk-reorder-paste-row-accept-mismatch"]')!;
+    checkbox.click();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(8);
+    expect(fixture.componentInstance.rows[0].proposedRestockTo).toBe(25);
+    expect(host.querySelector('[data-testid="bulk-reorder-paste-row"]')).toBeNull();
+  });
+
+  it('never changes a row that was not named in the pasted text', async () => {
+    const readText = jest.fn(() => Promise.resolve('2\tChips\t4\t15'));
+    Object.defineProperty(window.navigator, 'clipboard', { value: { readText }, configurable: true });
+    const { fixture, click } = await render([
+      candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 }),
+      candidate({ productId: 2, name: 'Chips', lowStockThreshold: 3, restockTo: 12 })
+    ]);
+
+    click('bulk-reorder-paste-recommendations');
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(5);
+    expect(fixture.componentInstance.rows[1].proposedLowStockThreshold).toBe(4);
+  });
+});

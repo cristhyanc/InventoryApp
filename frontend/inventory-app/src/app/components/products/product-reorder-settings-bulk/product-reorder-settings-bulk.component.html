@@ -27,6 +27,95 @@
       }
 
       @if (step === 'edit') {
+        <!--
+          Copy for AI chat / Paste recommendations (issue #1408): a manual round trip through any
+          chat or spreadsheet. Restockroo calls no AI service itself - this only builds and reads a
+          tab-separated table of the four fields already shown above.
+        -->
+        <fieldset class="mb-4 flex flex-wrap items-start gap-3" [disabled]="saving">
+          <legend class="mb-1 w-full text-md-body font-semibold">AI chat recommendations</legend>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" class="btn btn-secondary" data-testid="bulk-reorder-copy-ai-chat" (click)="copyForAiChat()">
+              Copy for AI chat
+            </button>
+            <button type="button" class="btn btn-secondary" data-testid="bulk-reorder-paste-recommendations" (click)="pasteRecommendations()">
+              Paste recommendations
+            </button>
+          </div>
+
+          @if (showCopyFallback) {
+            <div class="flex w-full flex-col gap-1" data-testid="bulk-reorder-copy-fallback">
+              <label class="field-label" for="bulk-reorder-copy-fallback-field">
+                Copying failed - select this text and copy it with your keyboard
+              </label>
+              <textarea
+                #copyFallbackField
+                id="bulk-reorder-copy-fallback-field"
+                class="w-full rounded-lg border border-md-gray-200 p-2 font-mono text-xs"
+                rows="6"
+                readonly
+                data-testid="bulk-reorder-copy-fallback-field"
+                [value]="copyFallbackText"></textarea>
+              <div class="flex gap-2">
+                <button type="button" class="btn btn-secondary" data-testid="bulk-reorder-copy-select-all" (click)="selectCopyFallbackText()">
+                  Select all
+                </button>
+                <button type="button" class="btn btn-link" (click)="dismissCopyFallback()">Dismiss</button>
+              </div>
+            </div>
+          }
+
+          @if (showPasteFallback) {
+            <div class="flex w-full flex-col gap-1" data-testid="bulk-reorder-paste-fallback">
+              <label class="field-label" for="bulk-reorder-paste-fallback-field">
+                Reading the clipboard failed - paste the recommendations here instead
+              </label>
+              <textarea
+                id="bulk-reorder-paste-fallback-field"
+                class="w-full rounded-lg border border-md-gray-200 p-2 font-mono text-xs"
+                rows="6"
+                data-testid="bulk-reorder-paste-fallback-field"
+                [value]="pasteFallbackText"
+                (input)="pasteFallbackText = $any($event.target).value"></textarea>
+              <div class="flex gap-2">
+                <button type="button" class="btn btn-secondary" data-testid="bulk-reorder-paste-fallback-use" (click)="useFallbackPasteText()">
+                  Use this text
+                </button>
+                <button type="button" class="btn btn-link" (click)="showPasteFallback = false">Cancel</button>
+              </div>
+            </div>
+          }
+
+          @if (pasteRows.length > 0) {
+            <div class="w-full rounded-lg border border-md-gray-200 p-3" data-testid="bulk-reorder-paste-review">
+              <p class="mb-2 text-md-body font-semibold">Review the pasted recommendations</p>
+              <ul class="flex flex-col gap-2">
+                @for (pasteRow of pasteRows; track pasteRow.line) {
+                  <li data-testid="bulk-reorder-paste-row">
+                    @if (pasteRow.kind === 'error') {
+                      <p class="m-0 text-md-badge value-negative" role="alert" data-testid="bulk-reorder-paste-row-error">
+                        Row {{ pasteRow.line }}: {{ pasteRow.message }}
+                      </p>
+                    } @else {
+                      <label class="flex flex-wrap items-center gap-2 text-md-body">
+                        <input
+                          type="checkbox"
+                          data-testid="bulk-reorder-paste-row-accept-mismatch"
+                          (change)="acceptPasteRowNameMismatch(pasteRow)" />
+                        <span>
+                          Row {{ pasteRow.line }}: pasted name "{{ pasteRow.pastedName }}" differs from
+                          "{{ pasteRow.matchedName }}". Tick to accept and fill in its values anyway.
+                        </span>
+                      </label>
+                    }
+                  </li>
+                }
+              </ul>
+              <button type="button" class="btn btn-link mt-2" (click)="dismissPasteReview()">Dismiss</button>
+            </div>
+          }
+        </fieldset>
+
         <fieldset class="mb-4 flex flex-wrap items-end gap-3" [disabled]="saving">
           <legend class="mb-1 w-full text-md-body font-semibold">Common values</legend>
           <label class="flex flex-col gap-1 text-sm">

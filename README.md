@@ -3345,7 +3345,22 @@ cards on a phone) and a pager. Everything on it uses data and permissions the pa
   toast reports how many products changed and the list shows the new values; if a product's
   settings changed since you read them, the draft is kept and that row is marked with its new
   current values to review before trying again; any other failure also keeps the draft and shows
-  the server's own message.
+  the server's own message. **Copy for AI chat** and **Paste recommendations** (issue #1408) let
+  you hand the dialog's reorder settings to any chat or spreadsheet and bring a reply back, with no
+  AI service called by Restockroo itself. Copy for AI chat puts a short instruction line and a
+  tab-separated table - the header `Product ID`, `Product name`, `Low Stock Threshold`,
+  `Restock To`, then one row per selected product with its *current* settings (a tab or line break
+  inside a name becomes a space) - on the clipboard, or, if the clipboard refuses the write, in a
+  read-only text box with its own **Select all** button. Paste recommendations reads the clipboard,
+  or accepts the same text pasted into a text box when the clipboard refuses the read; it accepts
+  the four columns with or without the header, in any order, and for any subset of the selected
+  products. Every row is matched to a product by its Product ID alone, never by name, and a
+  malformed row, a non-numeric or negative value, a Restock To below its threshold, a blank value
+  (never read as a zero), a duplicate Product ID or a Product ID that is not one of the selected
+  products is reported on that row without changing it; a pasted name that differs from the
+  product's own is a warning you tick to accept before that row's values are filled in. A row with
+  no problem fills the dialog's proposed values immediately - the same preview **Apply changes**
+  already uses - and a row left out of the paste is never touched.
 - **Pager**: 5, 10, 20, 50 or 100 per page, 10 by default; changing the size, a filter or the sort
   returns to page 1, and a refresh that shortens the list stays on the last page that still exists.
   Paging is over the list already loaded, so turning a page loads nothing.
