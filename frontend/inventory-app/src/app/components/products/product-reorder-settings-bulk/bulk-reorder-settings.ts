@@ -64,16 +64,29 @@ export function initialBulkReorderSettingsRows(
  * this rule's own error (`VALUES_REQUIRED_MESSAGE`), never read as `0`.
  */
 export function rowValidationError(row: BulkReorderSettingsRow): string | null {
-  if (row.proposedLowStockThreshold === null || row.proposedRestockTo === null) {
+  return reorderSettingsValidationError(row.proposedLowStockThreshold, row.proposedRestockTo);
+}
+
+/**
+ * The one reorder-settings rule behind {@link rowValidationError}, for a pair of values wherever it
+ * came from - typed into a row or pasted from an AI chat reply (`reorder-settings-ai-chat.ts`, issue
+ * #1408) - so a pasted pair is accepted or refused with exactly the sentence a typed one would get.
+ * `null` is a blank value, this rule's own error, never `0`.
+ */
+export function reorderSettingsValidationError(
+  lowStockThreshold: number | null,
+  restockTo: number | null
+): string | null {
+  if (lowStockThreshold === null || restockTo === null) {
     return VALUES_REQUIRED_MESSAGE;
   }
-  if (row.proposedLowStockThreshold < 0) {
+  if (lowStockThreshold < 0) {
     return NEGATIVE_LOW_STOCK_THRESHOLD_MESSAGE;
   }
-  if (row.proposedRestockTo < 0) {
+  if (restockTo < 0) {
     return NEGATIVE_RESTOCK_TO_MESSAGE;
   }
-  if (row.proposedRestockTo < row.proposedLowStockThreshold) {
+  if (restockTo < lowStockThreshold) {
     return RESTOCK_TO_BELOW_THRESHOLD_MESSAGE;
   }
   return null;

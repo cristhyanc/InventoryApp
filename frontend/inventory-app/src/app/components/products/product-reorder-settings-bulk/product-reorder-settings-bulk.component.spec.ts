@@ -542,3 +542,247 @@ describe('ProductReorderSettingsBulkComponent copy for AI chat (issue #1408)', (
     expect(fixture.componentInstance.rows[1].proposedLowStockThreshold).toBe(4);
   });
 });
+
+describe('ProductReorderSettingsBulkComponent clipboard answers after the draft moved on (issue #1408)', () => {
+  /** A clipboard promise the test resolves or rejects itself, after moving the dialog along. */
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((promiseResolve, promiseReject) => {
+      resolve = promiseResolve;
+      reject = promiseReject;
+    });
+    return { promise, resolve, reject };
+  }
+
+  let pendingReads: ReturnType<typeof deferred<string>>[];
+  let pendingWrites: ReturnType<typeof deferred<void>>[];
+  let setBulkReorderSettings: jest.Mock;
+
+  beforeEach(() => {
+    jest.spyOn(dialogPrototype, 'showModal').mockImplementation(() => undefined);
+    jest.spyOn(dialogPrototype, 'close').mockImplementation(() => undefined);
+    pendingReads = [];
+    pendingWrites = [];
+    const readText = jest.fn(() => {
+      const read = deferred<string>();
+      pendingReads.push(read);
+      return read.promise;
+    });
+    const writeText = jest.fn(() => {
+      const write = deferred<void>();
+      pendingWrites.push(write);
+      return write.promise;
+    });
+    Object.defineProperty(window.navigator, 'clipboard', { value: { readText, writeText }, configurable: true });
+    setBulkReorderSettings = jest.fn(() => of<ProductReorderSettingsBulkApplied>({ changedCount: 1 }));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    TestBed.resetTestingModule();
+    Object.defineProperty(window.navigator, 'clipboard', { value: undefined, configurable: true });
+  });
+
+  async function settle(fixture: ComponentFixture<ProductReorderSettingsBulkComponent>) {
+    for (let i = 0; i < 3; i++) {
+      await Promise.resolve();
+    }
+    fixture.detectChanges();
+  }
+
+  async function render(candidates: BulkReorderSettingsCandidate[]) {
+    await TestBed.configureTestingModule({
+      imports: [ProductReorderSettingsBulkComponent],
+      providers: [{ provide: ProductService, useValue: { setBulkReorderSettings } }]
+    }).compileComponents();
+
+    const fixture: ComponentFixture<ProductReorderSettingsBulkComponent> =
+      TestBed.createComponent(ProductReorderSettingsBulkComponent);
+    fixture.componentRef.setInput('candidates', candidates);
+    const setOpen = (value: boolean) => {
+      fixture.componentRef.setInput('open', value);
+      fixture.detectChanges();
+    };
+    setOpen(true);
+
+    const host = fixture.nativeElement as HTMLElement;
+    const byTestId = <T extends Element = HTMLElement>(testId: string): T | null => host.querySelector<T>(`[data-testid="${testId}"]`);
+    const clickTestId = (testId: string) => {
+      byTestId<HTMLButtonElement>(testId)!.click();
+      fixture.detectChanges();
+    };
+    const clickText = (label: string) => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent?.trim() === label)!
+        .click();
+      fixture.detectChanges();
+    };
+    const setRowThreshold = (name: string, value: string) => {
+      const input = host.querySelector<HTMLInputElement>(`input[aria-label="Proposed Low Stock Threshold for ${name}"]`)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+
+    return { fixture, host, byTestId, clickTestId, clickText, setOpen, setRowThreshold };
+  }
+
+  const cola = () => candidate({ productId: 1, name: 'Cola', lowStockThreshold: 5, restockTo: 20 });
+
+  it('does not change the confirmed rows when a read started on the edit step answers at the confirmation step', async () => {
+    const { fixture, byTestId, clickTestId, clickText, setRowThreshold } = await render([cola()]);
+    setRowThreshold('Cola', '7');
+    clickTestId('bulk-reorder-paste-recommendations');
+
+    clickText('Apply changes');
+    pendingReads[0].resolve('1\tCola\t9\t40');
+    await settle(fixture);
+
+    expect(byTestId('bulk-reorder-settings-confirmation')).not.toBeNull();
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(7);
+    expect(fixture.componentInstance.rows[0].proposedRestockTo).toBe(20);
+
+    clickText('Confirm');
+    expect(setBulkReorderSettings).toHaveBeenCalledWith([
+      { productId: 1, expectedLowStockThreshold: 5, expectedRestockTo: 20, lowStockThreshold: 7, restockTo: 20 }
+    ]);
+  });
+
+  it('does not apply that stale read after returning to the edit step either', async () => {
+    const { fixture, clickTestId, clickText, setRowThreshold } = await render([cola()]);
+    setRowThreshold('Cola', '7');
+    clickTestId('bulk-reorder-paste-recommendations');
+
+    clickText('Apply changes');
+    clickText('Back');
+    pendingReads[0].resolve('1\tCola\t9\t40');
+    await settle(fixture);
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(7);
+    expect(fixture.componentInstance.pasteRows).toEqual([]);
+  });
+
+  it('does not change the rows being saved when a read answers while the write is in flight', async () => {
+    const response = new Subject<ProductReorderSettingsBulkApplied>();
+    setBulkReorderSettings.mockImplementation(() => response.asObservable());
+    const { fixture, clickTestId, clickText, setRowThreshold } = await render([cola()]);
+    setRowThreshold('Cola', '7');
+    clickTestId('bulk-reorder-paste-recommendations');
+    clickText('Apply changes');
+    clickText('Confirm');
+    expect(fixture.componentInstance.saving).toBe(true);
+
+    pendingReads[0].resolve('1\tCola\t9\t40');
+    await settle(fixture);
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(7);
+    expect(fixture.componentInstance.pasteRows).toEqual([]);
+  });
+
+  it('keeps a read refused while saving from opening the paste fallback box', async () => {
+    const response = new Subject<ProductReorderSettingsBulkApplied>();
+    setBulkReorderSettings.mockImplementation(() => response.asObservable());
+    const { fixture, clickTestId, clickText, setRowThreshold } = await render([cola()]);
+    setRowThreshold('Cola', '7');
+    clickTestId('bulk-reorder-paste-recommendations');
+    clickText('Apply changes');
+    clickText('Confirm');
+
+    pendingReads[0].reject(new Error('refused'));
+    await settle(fixture);
+
+    expect(fixture.componentInstance.showPasteFallback).toBe(false);
+  });
+
+  it('does not apply a read from before a close and reopen to the fresh selection', async () => {
+    const { fixture, clickTestId, setOpen } = await render([cola()]);
+    clickTestId('bulk-reorder-paste-recommendations');
+
+    setOpen(false);
+    fixture.componentRef.setInput('candidates', [
+      candidate({ productId: 1, name: 'Cola', lowStockThreshold: 6, restockTo: 30 }),
+      candidate({ productId: 2, name: 'Chips', lowStockThreshold: 3, restockTo: 12 })
+    ]);
+    setOpen(true);
+    pendingReads[0].resolve('1\tCola\t9\t40\n2\tWrong name\t4\t15');
+    await settle(fixture);
+
+    expect(fixture.componentInstance.rows.map((row) => [row.proposedLowStockThreshold, row.proposedRestockTo])).toEqual([
+      [6, 30],
+      [3, 12]
+    ]);
+    expect(fixture.componentInstance.pasteRows).toEqual([]);
+  });
+
+  it('applies only the newest read when two reads answer out of order', async () => {
+    const { fixture, clickTestId } = await render([cola()]);
+    clickTestId('bulk-reorder-paste-recommendations');
+    clickTestId('bulk-reorder-paste-recommendations');
+
+    pendingReads[1].resolve('1\tCola\t8\t25');
+    await settle(fixture);
+    pendingReads[0].resolve('1\tCola\t9\t40');
+    await settle(fixture);
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(8);
+    expect(fixture.componentInstance.rows[0].proposedRestockTo).toBe(25);
+  });
+
+  it('lets text used from the fallback box win over a clipboard read still in flight', async () => {
+    const { fixture, byTestId, clickTestId } = await render([cola()]);
+    clickTestId('bulk-reorder-paste-recommendations');
+    fixture.componentInstance.openPasteFallback();
+    fixture.detectChanges();
+    const field = byTestId<HTMLTextAreaElement>('bulk-reorder-paste-fallback-field')!;
+    field.value = '1\tCola\t8\t25';
+    field.dispatchEvent(new Event('input'));
+    clickTestId('bulk-reorder-paste-fallback-use');
+
+    pendingReads[0].resolve('1\tCola\t9\t40');
+    await settle(fixture);
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(8);
+  });
+
+  it('still applies a read that answers while the dialog stays on the edit step', async () => {
+    const { fixture, clickTestId } = await render([cola()]);
+    clickTestId('bulk-reorder-paste-recommendations');
+
+    pendingReads[0].resolve('1\tCola\t9\t40');
+    await settle(fixture);
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(9);
+    expect(fixture.componentInstance.rows[0].proposedRestockTo).toBe(40);
+  });
+
+  it('does not open the copy fallback box on a reopened dialog when an earlier write is refused late', async () => {
+    const { fixture, byTestId, clickTestId, setOpen } = await render([cola()]);
+    clickTestId('bulk-reorder-copy-ai-chat');
+
+    setOpen(false);
+    setOpen(true);
+    pendingWrites[0].reject(new Error('refused'));
+    await settle(fixture);
+
+    expect(byTestId('bulk-reorder-copy-fallback')).toBeNull();
+  });
+
+  it('ignores a name-mismatch tick and fallback text once the dialog is no longer editing', async () => {
+    const { fixture, clickText, setRowThreshold } = await render([cola()]);
+    fixture.componentInstance.openPasteFallback();
+    fixture.componentInstance.pasteFallbackText = '1\tSomething else\t9\t40';
+    fixture.componentInstance.useFallbackPasteText();
+    fixture.detectChanges();
+    const mismatch = fixture.componentInstance.pasteRows[0];
+    setRowThreshold('Cola', '7');
+    clickText('Apply changes');
+
+    fixture.componentInstance.acceptPasteRowNameMismatch(mismatch);
+    fixture.componentInstance.pasteFallbackText = '1\tCola\t9\t40';
+    fixture.componentInstance.useFallbackPasteText();
+
+    expect(fixture.componentInstance.rows[0].proposedLowStockThreshold).toBe(7);
+    expect(fixture.componentInstance.rows[0].proposedRestockTo).toBe(20);
+  });
+});
