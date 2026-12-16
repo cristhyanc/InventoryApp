@@ -13,10 +13,11 @@ advice and has not had legal review.
 
 [Parent] issue #1424 is customer feedback through machine QR codes. Its first child, issue #1411,
 added the private, signed-in link an operator turns on for a machine - nothing public-facing exists
-yet; the anonymous lookup and submission endpoints are issues #1425 and #1427. The repository
-owner's business outcome for this issue is that the Privacy Policy discloses the feature **before**
-the public feedback form reaches production, so a member of the public who later scans a machine's
-sticker is told what happens to what they send before they send it.
+yet. The anonymous lookup and submission API is issue #1425, the public form that uses it is issue
+#1412, and issue #1427 is only the email-sending foundation the operator notices of issue #1414 will
+need. The repository owner's business outcome for this issue is that the Privacy Policy discloses
+the feature **before** the public feedback form reaches production, so a member of the public who
+later scans a machine's sticker is told what happens to what they send before they send it.
 
 The published Privacy Policy (effective 13 November 2026) covers business users, Nayax, Azure,
 Google sign-in and AWS SQS. It says nothing about a member of the public submitting feedback about
@@ -24,38 +25,53 @@ one machine, so three of its sections need the following addition.
 
 ## The decisions this disclosure rests on
 
-- **What a sender provides:** a message, a star rating and, only if they choose to give one, a
-  reply email address - nothing else, and no account.
+- **What a sender provides (the approved submission contract of issue #1425):** the feedback
+  category, the message, and - optional - a star rating, the machine selection code the feedback is
+  about and a reply email address; a product name is required when the category is a suggestion. No
+  account, and nothing else.
 - **Who receives it:** the business operating the machine the feedback names, through its
   signed-in access to its own data.
 - **Who hosts it:** Restockroo, on the same infrastructure as the rest of the service.
 - **Retention (decision D6, 14 December 2026):** a reply email address is erased automatically 90
-  days after the business marks the feedback item Resolved. The message and rating are not subject
-  to that 90-day rule; they are kept as part of the business's own records, the same as any other
-  business data.
-- **The email provider (decision D5):** not yet adopted. The disclosure below commits to naming the
-  provider once one is in use, rather than naming one now.
+  days after the business marks the feedback item Resolved. The rest of the feedback - category,
+  message, rating, selection code and product name - is not subject to that 90-day rule; it is kept
+  as part of the business's own records, the same as any other business data.
+- **What email is for (issue #1414, and the foundation in issue #1427):** email notifies the
+  machine's **operator** - the business's own opted-in users - that new feedback has arrived, with a
+  deliberately restricted payload. Issues #1414 and #1427 exclude customer emails: nothing is sent
+  to the feedback sender, and the sender's message, reply email address, rating, product name and
+  selection code are not given to the email provider. There is no "reply on the sender's behalf"
+  flow anywhere in the approved design.
+- **The email provider (decision D5):** Azure Communication Services Email is the provider
+  **chosen** in issue #1427. Choosing it is not the same as having it configured and sending: no
+  live sending is enabled by this issue or by #1427's foundation, so the disclosure below says the
+  chosen provider is not yet in use and commits to recording when it is.
 
 ## The paragraphs
 
 **"Information we collect"** gains a bullet in its existing list:
 
-> A message, a star rating and, if given, a reply email address, submitted by a member of the
-> public through the feedback link printed on a machine.
+> Feedback about a machine, sent by a member of the public through the link printed on that
+> machine: the kind of feedback it is, their message and, where they give them, a star rating, the
+> machine selection code the feedback is about and a reply email address. A suggestion also includes
+> the name of the product being suggested. No account is needed to send feedback.
 
 **"Who receives information"** gains a paragraph:
 
-> When a member of the public sends feedback about a machine, Restockroo hosts that message, rating
-> and any reply email address, and shows it to the business operating that machine. If we later
-> adopt an email delivery provider to send a reply on the sender's behalf, we will name that
-> provider here once it is in use.
+> When a member of the public sends feedback about a machine, Restockroo hosts that feedback and
+> shows it to the business operating that machine. Where the business has asked to be told about new
+> feedback, we notify that business's own users by email. That notice does not contain the sender's
+> message, star rating, reply email address, product name or selection code, and we do not email the
+> sender. Azure Communication Services Email is the provider we have chosen to deliver those
+> notices; it is not yet in use, and we will record here when it is.
 
 **"Security and retention"** gains a paragraph:
 
 > A reply email address given with machine feedback is erased automatically 90 days after the
-> business marks that feedback Resolved. The message and rating are kept as part of the relevant
-> business's records. A feedback sender does not need an account to ask us to delete their message
-> or reply email sooner: email admin@restockroo.com.au.
+> business marks that feedback Resolved. The rest of that feedback is kept as part of the relevant
+> business's records: the kind of feedback, the message, any star rating, selection code and product
+> name. A feedback sender does not need an account to ask us to delete their feedback or reply email
+> sooner: email admin@restockroo.com.au.
 
 ## The effective date
 
