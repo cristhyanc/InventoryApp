@@ -79,15 +79,27 @@ describe('PrivacyPolicyPageComponent (issue #1214)', () => {
     const host = render();
 
     expect(text(host.querySelector('#information-we-collect'))).toContain(
-      'A message, a star rating and, if given, a reply email address, submitted by a member of the public through the feedback link printed on a machine.'
+      'Feedback about a machine, sent by a member of the public through the link printed on that machine: the kind of feedback it is, their message and, where they give them, a star rating, the machine selection code the feedback is about and a reply email address. A suggestion also includes the name of the product being suggested. No account is needed to send feedback.'
     );
     expect(text(host.querySelector('#who-receives-information'))).toContain(
-      'Restockroo hosts that message, rating and any reply email address, and shows it to the business operating that machine.'
+      'Restockroo hosts that feedback and shows it to the business operating that machine.'
     );
     expect(text(host.querySelector('#security-and-retention'))).toContain(
       'A reply email address given with machine feedback is erased automatically 90 days after the business marks that feedback Resolved.'
     );
     expect(host.querySelector('#security-and-retention a[href="mailto:admin@restockroo.com.au"]')).not.toBeNull();
+  });
+
+  it('describes feedback notifications as operator alerts with no sender email and no live sending (issue #1429)', () => {
+    const section = text(render().querySelector('#who-receives-information'));
+
+    expect(section).toContain(
+      'Where the business has asked to be told about new feedback, we notify that business’s own users by email. That notice does not contain the sender’s message, star rating, reply email address, product name or selection code, and we do not email the sender.'
+    );
+    expect(section).toContain(
+      'Azure Communication Services Email is the provider we have chosen to deliver those notices; it is not yet in use, and we will record here when it is.'
+    );
+    expect(section).not.toContain('on the sender’s behalf');
   });
 
   it('links onward to the Terms of Use page', () => {

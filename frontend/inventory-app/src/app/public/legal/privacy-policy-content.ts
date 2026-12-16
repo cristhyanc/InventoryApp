@@ -13,8 +13,9 @@ import { LegalPageContent } from './legal-page-content';
  *   overseas countries says itself not to publish it.
  *
  * Issue #1429 added the machine customer feedback disclosure in sections 2, 4 and 8, from
- * `docs/legal/customer-feedback-privacy-paragraph.md` (parent #1424), ahead of the public feedback
- * form it describes (issues #1425 and #1427) reaching production.
+ * `docs/legal/customer-feedback-privacy-paragraph.md` (parent #1424), ahead of what it describes
+ * reaching production: the anonymous feedback API (issue #1425), the public form that uses it
+ * (issue #1412) and the email foundation the operator notices need (issue #1427).
  */
 export const PRIVACY_POLICY_CONTENT: LegalPageContent = {
   title: 'Restockroo Privacy Policy',
@@ -39,7 +40,7 @@ export const PRIVACY_POLICY_CONTENT: LegalPageContent = {
             'Receipts, invoices and other uploaded attachments, which may contain personal information.',
             'Information from an authorised Nayax connection, including operator and machine identifiers, product and sales records, and credentials needed to maintain the connection.',
             'Support correspondence and information you submit when reporting a problem.',
-            'A message, a star rating and, if given, a reply email address, submitted by a member of the public through the feedback link printed on a machine.',
+            'Feedback about a machine, sent by a member of the public through the link printed on that machine: the kind of feedback it is, their message and, where they give them, a star rating, the machine selection code the feedback is about and a reply email address. A suggestion also includes the name of the product being suggested. No account is needed to send feedback.',
             'Technical, diagnostic and audit records about requests, errors, sign-in, administrative actions and service activity. Depending on platform settings, these may include device/browser information, network information and identifiers associated with an action.'
           ]
         },
@@ -60,7 +61,7 @@ export const PRIVACY_POLICY_CONTENT: LegalPageContent = {
       body: [
         'Authorised members of your business can access information according to their permissions. Authorised support personnel may access relevant information when needed to investigate issues, maintain the service or protect security.',
         'We use service providers for hosting, authentication, diagnostics and integrations. Relevant services include Microsoft Azure and Microsoft Entra, Google when you choose Google sign-in, and Nayax when your business connects it. Where enabled, Amazon Web Services SQS transports Nayax sales events. Providers receive information needed for their role. We may also disclose information when required or authorised by law, or to advisers assisting with a dispute or legal obligation.',
-        'When a member of the public sends feedback about a machine, Restockroo hosts that message, rating and any reply email address, and shows it to the business operating that machine. If we later adopt an email delivery provider to send a reply on the sender’s behalf, we will name that provider here once it is in use.'
+        'When a member of the public sends feedback about a machine, Restockroo hosts that feedback and shows it to the business operating that machine. Where the business has asked to be told about new feedback, we notify that business’s own users by email. That notice does not contain the sender’s message, star rating, reply email address, product name or selection code, and we do not email the sender. Azure Communication Services Email is the provider we have chosen to deliver those notices; it is not yet in use, and we will record here when it is.'
       ]
     },
     {
@@ -93,7 +94,7 @@ export const PRIVACY_POLICY_CONTENT: LegalPageContent = {
       body: [
         'We take reasonable technical and organisational steps to protect information from unauthorised access, loss or misuse. No online service can guarantee absolute security.',
         'We retain information for as long as reasonably needed to provide the service, maintain security, resolve disputes and meet applicable recordkeeping obligations. Account closure does not necessarily remove every record immediately: restricted backups, audit records or legally required records may remain for their applicable retention period. We will explain relevant retention when responding to a deletion request.',
-        'A reply email address given with machine feedback is erased automatically 90 days after the business marks that feedback Resolved. The message and rating are kept as part of the relevant business’s records. A feedback sender does not need an account to ask us to delete their message or reply email sooner: email admin@restockroo.com.au.'
+        'A reply email address given with machine feedback is erased automatically 90 days after the business marks that feedback Resolved. The rest of that feedback is kept as part of the relevant business’s records: the kind of feedback, the message, any star rating, selection code and product name. A feedback sender does not need an account to ask us to delete their feedback or reply email sooner: email admin@restockroo.com.au.'
       ]
     },
     {
