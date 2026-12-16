@@ -15,6 +15,7 @@ using Inventory.Application.InventoryCounting;
 using Inventory.Application.MachineStock;
 using Inventory.Application.MachineStockSync;
 using Inventory.Application.Machines;
+using Inventory.Application.Machines.FeedbackLinks;
 using Inventory.Application.Members;
 using Inventory.Application.Nayax;
 using Inventory.Application.NayaxFeeSettings;
@@ -387,6 +388,10 @@ public static class ApplicationServiceCollectionExtensions
         // Deleting one the business added by mistake (issue #896): only while nothing refers to it
         // and no provider names it, decided and carried out as one operation in the store.
         services.AddScoped<DeleteLocalMachine>();
+
+        // Customer feedback links of a machine (issue #1411).
+        services.AddScoped<GetMachineFeedbackLink>();
+        services.AddScoped<ChangeMachineFeedbackLink>();
         // Provider machine linking (issue #742): the one place a provider machine becomes - or waits
         // to become - one of those records. It reads the live fleet, so unlike the five above it
         // needs a working provider connection.

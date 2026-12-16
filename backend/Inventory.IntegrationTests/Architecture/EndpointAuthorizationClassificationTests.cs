@@ -430,6 +430,13 @@ public class EndpointAuthorizationClassificationTests
     // it may only remove a machine nothing refers to, so it is not a stronger power than the create
     // it undoes.
     [InlineData("api/local-machines/{id:long}", "DELETE", Capability.InventoryOperate)]
+    // A machine's customer feedback link (issue #1411) hangs off the same resource and capability
+    // (the repository owner's decision D3 of 14 December 2026); a support session may read it and
+    // is refused every write by the same central rule.
+    [InlineData("api/local-machines/{machineId:long}/feedback-link", "GET", Capability.InventoryOperate)]
+    [InlineData("api/local-machines/{machineId:long}/feedback-link", "PUT", Capability.InventoryOperate)]
+    [InlineData("api/local-machines/{machineId:long}/feedback-link/disable", "POST", Capability.InventoryOperate)]
+    [InlineData("api/local-machines/{machineId:long}/feedback-link/rotate", "POST", Capability.InventoryOperate)]
 
     // Provider machine linking (issue #742): the join between the two machine resources above. It
     // declares the same capability both of them do - deciding which machine a provider number means

@@ -182,6 +182,12 @@ public class EndpointPlanRequirementTests
         new("LocalMachinesController.Reactivate", PlanRequirementKind.None), // POST api/local-machines/{id:long}/reactivate
         new("LocalMachinesController.Rename", PlanRequirementKind.None), // PUT api/local-machines/{id:long}
 
+        // A machine's customer feedback link (issue #1411): every plan (decision D4 of 14 December 2026).
+        new("MachineFeedbackLinksController.Disable", PlanRequirementKind.None), // POST api/local-machines/{machineId:long}/feedback-link/disable
+        new("MachineFeedbackLinksController.Enable", PlanRequirementKind.None), // PUT api/local-machines/{machineId:long}/feedback-link
+        new("MachineFeedbackLinksController.Get", PlanRequirementKind.None), // GET api/local-machines/{machineId:long}/feedback-link
+        new("MachineFeedbackLinksController.Rotate", PlanRequirementKind.None), // POST api/local-machines/{machineId:long}/feedback-link/rotate
+
         // Deciding which machine a provider number means reads the provider's fleet.
         new("MachineLinkReviewController.Apply", PlanRequirementKind.ViaProviderGate), // POST api/machine-link-review/apply
         new("MachineLinkReviewController.Review", PlanRequirementKind.ViaProviderGate), // POST api/machine-link-review

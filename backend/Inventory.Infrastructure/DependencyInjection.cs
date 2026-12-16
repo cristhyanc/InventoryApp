@@ -18,6 +18,7 @@ using Inventory.Application.Legal;
 using Inventory.Application.MachineStock;
 using Inventory.Application.MachineStockSync;
 using Inventory.Application.Machines;
+using Inventory.Application.Machines.FeedbackLinks;
 using Inventory.Application.Maintenance;
 using Inventory.Application.Members;
 using Inventory.Application.Nayax;
@@ -388,6 +389,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<ISiteCommissionStore, EfSiteCommissionStore>();
         services.AddScoped<ICategoryStore, EfCategoryStore>();
         services.AddScoped<ILocalMachineStore, EfLocalMachineStore>();
+        services.AddScoped<IMachineFeedbackLinkStore, EfMachineFeedbackLinkStore>();
         // Provider machine linking (issue #742): the one adapter that writes
         // LocalMachine.ExternalMachineId, and the only reason the port above never does. Scoped like
         // every other adapter here: its authoritative read and its write are one transaction on the

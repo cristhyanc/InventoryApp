@@ -4636,9 +4636,24 @@ of the live Nayax fleet — so a business with no provider had no machines.
   other machine says, in the server's own words, what refers to it — "This machine cannot be deleted
   because its history refers to it (2 machine stock counts, 1 operating expense)" — and is
   deactivated instead. What counts as history is a machine stock count, a stock movement (a refill
-  included), a pick-list refill or an operating expense; **nothing is ever deleted along with the
-  machine**, which is exactly why a machine with any of them is refused. A machine from Nayax is
-  never offered Delete.
+  included), a pick-list refill or an operating expense; **none of that history is ever deleted
+  along with the machine**, which is exactly why a machine with any of them is refused. The one thing
+  that does go with it is the machine's customer feedback link (below), so its sticker stops working.
+  A machine from Nayax is never offered Delete.
+- **Customer feedback links** (issue #1411, the first part of customer feedback by QR code, #1424).
+  Each machine can have its own private link that customers reach by scanning a sticker on that
+  machine, so two machines at the same site get two different stickers. Every machine starts with
+  no link. The API is `/api/local-machines/{id}/feedback-link` (the same Operator-and-up access as the
+  rest of the machine list, on every plan): `GET` shows the link, `PUT` turns it on and sets the
+  **label customers will see** (required, up to 80 characters; the machine's own name is never shown
+  to customers), `POST .../disable` turns it off and `POST .../rotate` replaces it. Turning a link off
+  keeps it, so turning it on again makes the printed sticker work again. **Replacing a link makes
+  every printed sticker of that machine stop working**, so only do it when a sticker must be
+  withdrawn, then print a new one. Renaming a machine does not change its link; a link cannot be
+  turned on for an inactive machine, and an inactive machine's link does not accept feedback. Every
+  change sends the version of the link you were looking at, so if somebody else changed it first you
+  are told to reload rather than overwriting their change. The customer page, the sticker printing
+  and the feedback inbox are later parts (#1425, #1412, #1415, #1413).
 - **A machine from Nayax is renamed, deactivated and deleted in Nayax, not here.** The list offers no
   Rename, Deactivate or Delete on a row marked "From Nayax", and the API refuses all three with `400`
   and the sentence "This machine comes from Nayax and cannot be renamed here. Nothing was saved." (or

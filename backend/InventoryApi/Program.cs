@@ -5,6 +5,7 @@ using Inventory.Application.Commissions;
 using Inventory.Application.ConnectedMachines;
 using Inventory.Application.Imports;
 using Inventory.Application.Maintenance;
+using Inventory.Application.Machines.FeedbackLinks;
 using Inventory.Application.Members;
 using Inventory.Application.Nayax;
 using Inventory.Application.NayaxReconciliation;
@@ -23,6 +24,7 @@ using Inventory.Application.Businesses;
 using Inventory.Application.Products;
 using InventoryApi.Adapters.Businesses;
 using InventoryApi.Adapters.Commissions;
+using InventoryApi.Adapters.Machines;
 using InventoryApi.Adapters.Mapping;
 using InventoryApi.Adapters.Members;
 using InventoryApi.Adapters.Nayax;
@@ -302,6 +304,9 @@ builder.Services.AddScoped<IMemberManagementAudit, LoggingMemberManagementAudit>
 // because neither entry type has a field for the invite token, which is what keeps the secret out
 // of the audit trail structurally rather than by a sink's discretion.
 builder.Services.AddScoped<IMemberInviteAudit, LoggingMemberInviteAudit>();
+// The machine feedback link audit trail (issue #1411), on the same terms: the entry type has no
+// field for the token or the public label.
+builder.Services.AddScoped<IMachineFeedbackLinkAudit, LoggingMachineFeedbackLinkAudit>();
 // The Owner's business-settings audit trail (issue #548). The port is satisfied in this layer for
 // the reason the diagnostics audit's is: the event carries the request's correlation id, which is a
 // transport fact. The event names the fields that changed and never a value - see
