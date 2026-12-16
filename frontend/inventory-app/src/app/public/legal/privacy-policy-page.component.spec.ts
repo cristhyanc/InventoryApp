@@ -70,9 +70,24 @@ describe('PrivacyPolicyPageComponent (issue #1214)', () => {
   it('lists what is collected as bullets, and links the contact email and the OAIC', () => {
     const host = render();
 
-    expect(host.querySelectorAll('#information-we-collect li')).toHaveLength(6);
+    expect(host.querySelectorAll('#information-we-collect li')).toHaveLength(7);
     expect(host.querySelector('#who-we-are a[href="mailto:admin@restockroo.com.au"]')).not.toBeNull();
     expect(host.querySelector('#questions-and-complaints a[href="https://www.oaic.gov.au"]')).not.toBeNull();
+  });
+
+  it('discloses the machine customer feedback a member of the public can submit (issue #1429)', () => {
+    const host = render();
+
+    expect(text(host.querySelector('#information-we-collect'))).toContain(
+      'A message, a star rating and, if given, a reply email address, submitted by a member of the public through the feedback link printed on a machine.'
+    );
+    expect(text(host.querySelector('#who-receives-information'))).toContain(
+      'Restockroo hosts that message, rating and any reply email address, and shows it to the business operating that machine.'
+    );
+    expect(text(host.querySelector('#security-and-retention'))).toContain(
+      'A reply email address given with machine feedback is erased automatically 90 days after the business marks that feedback Resolved.'
+    );
+    expect(host.querySelector('#security-and-retention a[href="mailto:admin@restockroo.com.au"]')).not.toBeNull();
   });
 
   it('links onward to the Terms of Use page', () => {

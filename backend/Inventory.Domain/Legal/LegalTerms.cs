@@ -27,12 +27,12 @@ public static class LegalTerms
     /// calendar date they took effect on.
     ///
     /// <para>A date rather than a number because that is what the documents themselves publish -
-    /// "Effective date: 13 November 2026" - so the stored value can be read against the document it
+    /// "Effective date: 16 December 2026" - so the stored value can be read against the document it
     /// refers to years later without a lookup table. It is the exact string a request must carry:
     /// nothing parses, normalises or reformats it, because a comparison that accepted several
     /// spellings of one date would be a comparison the two sides could disagree about.</para>
     /// </summary>
-    public const string CurrentVersion = "2026-11-13";
+    public const string CurrentVersion = "2026-12-16";
 
     /// <summary>
     /// The refusal for a request that carries no accepted version, or one that is not
