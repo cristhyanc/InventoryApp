@@ -128,6 +128,17 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
   pasteFallbackText = '';
   pasteRows: ParsedPasteRow[] = [];
 
+  /**
+   * Which clipboard operation may still write to this dialog. A clipboard promise resolves whenever
+   * the browser answers - possibly after the operator moved to the confirmation step, while the
+   * write is saving, or after the dialog was closed and reopened over another selection - so each
+   * call takes a new generation and its callback does nothing unless that generation is still the
+   * current one. Leaving the edit step, closing or reopening the dialog all start a new generation,
+   * which withdraws every read or write still in flight, and a later Paste recommendations withdraws
+   * an earlier one, so only the newest read can ever fill in rows.
+   */
+  private clipboardGeneration = 0;
+
   readonly titleId = `bulk-reorder-settings-title-${++ProductReorderSettingsBulkComponent.instances}`;
 
   @ViewChild('firstField') private readonly firstField?: ElementRef<HTMLInputElement>;
@@ -220,6 +231,10 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
    * selectable box when the Clipboard API is missing or the write is refused - never both at once.
    */
   copyForAiChat(): void {
+    if (!this.isEditingDraft) {
+      return;
+    }
+
     const text = aiChatCopyText(this.rows);
     this.copyFallbackText = text;
 
@@ -229,12 +244,17 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
       return;
     }
 
+    const generation = this.startClipboardOperation();
     clipboard.writeText(text).then(
       () => {
-        this.showCopyFallback = false;
+        if (this.isCurrentClipboardOperation(generation)) {
+          this.showCopyFallback = false;
+        }
       },
       () => {
-        this.showCopyFallback = true;
+        if (this.isCurrentClipboardOperation(generation)) {
+          this.showCopyFallback = true;
+        }
       }
     );
   }
@@ -252,30 +272,55 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
    * paste into by hand when the Clipboard API is missing or the read is refused.
    */
   pasteRecommendations(): void {
+    if (!this.isEditingDraft) {
+      return;
+    }
+
     const clipboard = navigator.clipboard;
     if (!clipboard?.readText) {
       this.openPasteFallback();
       return;
     }
 
+    // Read against the generation this click started: the answer is applied only while it is still
+    // the newest clipboard operation of this same open, editing dialog (see `clipboardGeneration`).
+    const generation = this.startClipboardOperation();
     clipboard.readText().then(
-      (text) => this.handlePastedText(text),
-      () => this.openPasteFallback()
+      (text) => {
+        if (this.isCurrentClipboardOperation(generation)) {
+          this.handlePastedText(text);
+        }
+      },
+      () => {
+        if (this.isCurrentClipboardOperation(generation)) {
+          this.openPasteFallback();
+        }
+      }
     );
   }
 
   openPasteFallback(): void {
+    if (!this.isEditingDraft) {
+      return;
+    }
+
     this.showPasteFallback = true;
     this.pasteFallbackText = '';
   }
 
   useFallbackPasteText(): void {
+    if (!this.isEditingDraft) {
+      return;
+    }
+
+    // Text typed into the box supersedes any clipboard read still in flight.
+    this.startClipboardOperation();
     this.handlePastedText(this.pasteFallbackText);
   }
 
   /** Ticking the mismatch warning fills that one row's proposed values immediately. */
   acceptPasteRowNameMismatch(pasteRow: ParsedPasteRow): void {
-    if (pasteRow.kind !== 'ok' || !pasteRow.nameMismatch) {
+    if (!this.isEditingDraft || pasteRow.kind !== 'ok' || !pasteRow.nameMismatch) {
       return;
     }
 
@@ -285,6 +330,19 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
 
   dismissPasteReview(): void {
     this.pasteRows = [];
+  }
+
+  /** Only an open dialog on its edit step, not saving, may change the draft from the clipboard. */
+  private get isEditingDraft(): boolean {
+    return this.open && this.step === 'edit' && !this.saving;
+  }
+
+  private startClipboardOperation(): number {
+    return ++this.clipboardGeneration;
+  }
+
+  private isCurrentClipboardOperation(generation: number): boolean {
+    return generation === this.clipboardGeneration && this.isEditingDraft;
   }
 
   private handlePastedText(text: string): void {
@@ -314,6 +372,8 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
 
     this.error = '';
     this.step = 'confirm';
+    // The rows confirmed are the rows reviewed: a clipboard answer arriving now must not change them.
+    this.startClipboardOperation();
   }
 
   backToEdit(): void {
@@ -322,6 +382,7 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
     }
 
     this.step = 'edit';
+    this.startClipboardOperation();
   }
 
   cancel(): void {
@@ -407,6 +468,8 @@ export class ProductReorderSettingsBulkComponent implements OnChanges {
   }
 
   private reset(): void {
+    // Closing or reopening withdraws every clipboard operation the previous draft started.
+    this.startClipboardOperation();
     this.step = 'edit';
     this.rows = [];
     this.commonLowStockThreshold = null;

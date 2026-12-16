@@ -1,4 +1,4 @@
-import { BulkReorderSettingsRow } from './bulk-reorder-settings';
+import { BulkReorderSettingsRow, reorderSettingsValidationError } from './bulk-reorder-settings';
 
 /**
  * Copy for AI chat / Paste recommendations (issue #1408): a text round trip over the dialog's own
@@ -17,11 +17,10 @@ const HEADER_CELLS = COPY_HEADER.map((cell) => cell.trim().toLowerCase());
 
 export const PASTE_MALFORMED_ROW_MESSAGE =
   'Could not read this row: expected four tab-separated values (Product ID, Product name, Low Stock Threshold, Restock To).';
-export const PASTE_BLANK_VALUE_MESSAGE = 'Low Stock Threshold and Restock To are required.';
 export const PASTE_DUPLICATE_ID_MESSAGE = 'This Product ID appears more than once in the pasted text.';
 export const PASTE_ID_NOT_IN_SELECTION_MESSAGE = 'This Product ID is not one of the selected products.';
-export const PASTE_RESTOCK_BELOW_THRESHOLD_MESSAGE =
-  'Restock To must be greater than or equal to the Low Stock Threshold.';
+export const PASTE_LOW_STOCK_THRESHOLD_NOT_A_NUMBER_MESSAGE = 'Low Stock Threshold must be a number.';
+export const PASTE_RESTOCK_TO_NOT_A_NUMBER_MESSAGE = 'Restock To must be a number.';
 
 /** A tab/line break inside a name would otherwise split or multiply a column, so each becomes a space. */
 function sanitizeNameForCopy(name: string): string {
@@ -73,6 +72,20 @@ function parseWholeNumber(raw: string): number | null {
 }
 
 /**
+ * A pasted value cell as the shared rule reads it: blank is `null` - checked before any numeric
+ * parsing, so it is never read as `0` - and anything `Number` cannot read as a finite number is
+ * `'not-a-number'`, a paste-only error a typed `<input type="number">` cannot produce.
+ */
+function parsePastedValue(raw: string): number | null | 'not-a-number' {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : 'not-a-number';
+}
+
+/**
  * Reads the clipboard's or the fallback box's text into one result per data row: with or without
  * the header, in any order, naming a subset of `rows`. Matching is by Product ID alone - a pasted
  * name is only ever compared for the mismatch warning, never used to find the row.
@@ -110,20 +123,25 @@ export function parseAiChatPasteText(text: string, rows: readonly BulkReorderSet
       return { line, kind: 'error', message: PASTE_MALFORMED_ROW_MESSAGE };
     }
 
-    if (thresholdCell.trim() === '' || restockToCell.trim() === '') {
-      return { line, kind: 'error', message: PASTE_BLANK_VALUE_MESSAGE };
+    const lowStockThreshold = parsePastedValue(thresholdCell);
+    const restockTo = parsePastedValue(restockToCell);
+    // A blank cell is reported by the shared rule below (as `null`), before either value is judged
+    // as a number; a cell that is present but not a finite number is the paste's own error.
+    if (lowStockThreshold !== null && restockTo !== null) {
+      if (lowStockThreshold === 'not-a-number') {
+        return { line, kind: 'error', message: PASTE_LOW_STOCK_THRESHOLD_NOT_A_NUMBER_MESSAGE };
+      }
+      if (restockTo === 'not-a-number') {
+        return { line, kind: 'error', message: PASTE_RESTOCK_TO_NOT_A_NUMBER_MESSAGE };
+      }
     }
+    const threshold = lowStockThreshold === 'not-a-number' ? null : lowStockThreshold;
+    const restock = restockTo === 'not-a-number' ? null : restockTo;
 
-    const lowStockThreshold = Number(thresholdCell.trim());
-    const restockTo = Number(restockToCell.trim());
-    if (!Number.isFinite(lowStockThreshold) || lowStockThreshold < 0) {
-      return { line, kind: 'error', message: 'Low Stock Threshold must be a number that is zero or greater.' };
-    }
-    if (!Number.isFinite(restockTo) || restockTo < 0) {
-      return { line, kind: 'error', message: 'Restock To must be a number that is zero or greater.' };
-    }
-    if (restockTo < lowStockThreshold) {
-      return { line, kind: 'error', message: PASTE_RESTOCK_BELOW_THRESHOLD_MESSAGE };
+    // The same reorder-settings rule, and the same sentences, a typed row gets (bulk-reorder-settings.ts).
+    const policyError = reorderSettingsValidationError(threshold, restock);
+    if (policyError !== null) {
+      return { line, kind: 'error', message: policyError };
     }
 
     if ((idCounts.get(productId) ?? 0) > 1) {
@@ -143,8 +161,9 @@ export function parseAiChatPasteText(text: string, rows: readonly BulkReorderSet
       pastedName,
       matchedName: matched.name,
       nameMismatch: pastedName !== matched.name.trim(),
-      lowStockThreshold,
-      restockTo
+      // The shared rule accepted the pair, so neither value is blank.
+      lowStockThreshold: threshold as number,
+      restockTo: restock as number
     };
   });
 }

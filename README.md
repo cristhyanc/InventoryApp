@@ -3360,7 +3360,11 @@ cards on a phone) and a pager. Everything on it uses data and permissions the pa
   products is reported on that row without changing it; a pasted name that differs from the
   product's own is a warning you tick to accept before that row's values are filled in. A row with
   no problem fills the dialog's proposed values immediately - the same preview **Apply changes**
-  already uses - and a row left out of the paste is never touched.
+  already uses - and a row left out of the paste is never touched. A pasted value is checked with
+  exactly the rule, and the same message, a value typed into the row gets. A clipboard answer that
+  arrives only after you pressed **Apply changes**, while the change is saving, or after the dialog
+  was closed is ignored, and a second Paste recommendations replaces the first, so the rows you
+  confirm are always the rows you reviewed.
 - **Pager**: 5, 10, 20, 50 or 100 per page, 10 by default; changing the size, a filter or the sort
   returns to page 1, and a refresh that shortens the list stays on the last page that still exists.
   Paging is over the list already loaded, so turning a page loads nothing.
