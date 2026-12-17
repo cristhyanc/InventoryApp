@@ -94,6 +94,13 @@ public sealed class CrossBusinessAccessException : Exception
 /// joining one - and nothing else, an update and a delete of one included. See
 /// <see cref="EnforceLegalAcceptanceWrite"/>.
 ///
+/// Since issue #1425 there is a seventh, on exactly the sixth's terms: while
+/// <c>AppDbContext.BeginCustomerFeedbackWrite</c> holds a lease, a denied scope may create
+/// <em>new <see cref="CustomerFeedbackItem"/> rows of that one business</em> - feedback a member of
+/// the public sent about one of its machines, the business taken from the link row the anonymous
+/// route read - and nothing else, an update and a delete of one included. See
+/// <see cref="EnforceCustomerFeedbackWrite"/>.
+///
 /// Since issue #1282 the cost of all of it grows with the rows rather than with their square, and
 /// the rules themselves are untouched: the tracked graph is read <em>once</em> per save and handed to
 /// every rule below, the principal of a foreign key is found in an index built once per principal
@@ -211,6 +218,12 @@ internal static class BusinessOwnershipEnforcer
         if (context.LegalAcceptanceWriteBusinessId is { } acceptingBusinessId)
         {
             EnforceLegalAcceptanceWrite(context, entries, acceptingBusinessId);
+            return;
+        }
+
+        if (context.CustomerFeedbackWriteBusinessId is { } feedbackBusinessId)
+        {
+            EnforceCustomerFeedbackWrite(context, entries, feedbackBusinessId);
             return;
         }
 
@@ -538,6 +551,48 @@ internal static class BusinessOwnershipEnforcer
                             + "acceptance of the Terms of Use: that path may only create that "
                             + "business's own acceptance rows, and may neither change nor delete "
                             + "one.");
+
+                default:
+                    break;
+            }
+        }
+
+        EnforceRelationships(context, entries);
+    }
+
+    /// <summary>
+    /// The customer feedback window of <c>AppDbContext.BeginCustomerFeedbackWrite</c> (issue #1425):
+    /// on a denied scope, <em>new <see cref="CustomerFeedbackItem"/> rows of
+    /// <paramref name="businessId"/></em> are stamped and accepted, and every other tenant-owned
+    /// write is refused exactly as it is without a lease.
+    ///
+    /// <para>It is the seventh exception to "a denied scope writes nothing tenant-owned", reviewed on
+    /// its own issue (the repository owner's decision D1 of 14 December 2026): one entity type, one
+    /// state - an insert - and one business, whose id is the key of the link row the anonymous
+    /// route's own write transaction read, never a value a request supplied. Stamping goes through
+    /// <see cref="StampOrVerifyNewRow"/> and <see cref="EnforceRelationships"/> still runs, so the
+    /// row cannot point at another business's machine or link.</para>
+    /// </summary>
+    private static void EnforceCustomerFeedbackWrite(
+        AppDbContext context,
+        IReadOnlyList<EntityEntry<IBusinessOwned>> entries,
+        int businessId)
+    {
+        foreach (var entry in entries)
+        {
+            switch (entry.State)
+            {
+                case EntityState.Added when entry.Entity is CustomerFeedbackItem:
+                    StampOrVerifyNewRow(entry, businessId);
+                    break;
+
+                case EntityState.Added:
+                case EntityState.Modified:
+                case EntityState.Deleted:
+                    throw new CrossBusinessAccessException(
+                        $"{entry.Metadata.ClrType.Name} cannot be written while recording customer "
+                            + "feedback: that path may only create that business's own feedback "
+                            + "rows, and may neither change nor delete one.");
 
                 default:
                     break;

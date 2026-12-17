@@ -12,17 +12,17 @@ using Xunit;
 namespace InventoryApi.Tests.Architecture;
 
 /// <summary>
-/// Every endpoint declares how it is authorized, and there are exactly five ways to do it
-/// (issue #525, one slice of #502; the fifth added by issue #924).
+/// Every endpoint declares how it is authorized, and there are exactly six ways to do it
+/// (issue #525, one slice of #502; the fifth added by issue #924, the sixth by issue #1425).
 ///
 /// <para>The reason this test exists is the failure mode it removes. Before capability policies, an
 /// endpoint that declared nothing beyond <c>[Authorize]</c> was reachable by every active member of
 /// a business, and a <em>new</em> endpoint that declared nothing was reachable the same way - open
 /// by default, and invisibly so, because nothing in the diff said "this is open". This test turns
-/// that into a build failure: an action that is in none of the five classes below, and whose
+/// that into a build failure: an action that is in none of the six classes below, and whose
 /// controller is not on the pending list, fails here until the same pull request classifies it.</para>
 ///
-/// <para>The five classes, which are the complete set:</para>
+/// <para>The six classes, which are the complete set:</para>
 /// <list type="number">
 ///   <item><b>A capability policy.</b> <c>[RequireCapability(...)]</c> on the action or its
 ///   controller. This is what a business endpoint normally is.</item>
@@ -53,6 +53,14 @@ namespace InventoryApi.Tests.Architecture;
 ///   recorded in this test and in docs/architecture.md § Capability authorization together, which is
 ///   what the fourth class's remarks said a fifth would have to be: a reviewed boundary decision made
 ///   in both places, never a kind that quietly appears.</item>
+///   <item><b>The public customer feedback surface.</b> <c>[AllowAnonymous]</c> <em>and</em>
+///   <see cref="PublicFeedbackEndpointAttribute"/> together, on an endpoint named in
+///   <see cref="PublicFeedbackAllowlist"/> below (issue #1425, the repository owner's decision D1 of
+///   14 December 2026). It is the sixth class because its caller is a member of the public with no
+///   account at all, which none of the five above can express: each of them requires an
+///   authenticated caller. It is the only anonymous surface in the API, it is closed - two routes,
+///   both <c>POST</c> - and any other <c>[AllowAnonymous]</c> endpoint fails the build. Recorded here
+///   and in docs/architecture.md § Public customer feedback endpoints together.</item>
 /// </list>
 ///
 /// <para>The classes are mutually exclusive, which is asserted rather than assumed: an endpoint
@@ -165,6 +173,28 @@ public class EndpointAuthorizationClassificationTests
     }
 
     /// <summary>
+    /// Every anonymous endpoint, as its route template and method - class 6, and the closed allowlist
+    /// issue #1425 introduced under the repository owner's decision D1 of 14 December 2026. Exactly
+    /// these two: a member of the public looks up which machine a sticker's link is for, and sends
+    /// feedback about it. Both carry the token in the JSON body and answer nothing a business owns
+    /// beyond the link's own public label (docs/architecture.md § Public customer feedback
+    /// endpoints). Adding a line here is a new owner decision on its own issue, never a local
+    /// choice.
+    /// </summary>
+    internal static readonly PublicFeedbackEndpoint[] PublicFeedbackAllowlist =
+    [
+        new("api/public/feedback/lookup", "POST"),
+        new("api/public/feedback/submissions", "POST"),
+    ];
+
+    /// <summary>One allowlisted anonymous endpoint: the route template and the HTTP method together.</summary>
+    internal sealed record PublicFeedbackEndpoint(string Route, string Method)
+    {
+        /// <inheritdoc />
+        public override string ToString() => $"{Method} {Route}";
+    }
+
+    /// <summary>
     /// Class 4: the one endpoint that is its own class. It is named rather than marked, because a
     /// marker would be a mechanism somebody could reuse - and it is named by route <em>and</em>
     /// method (issue #681), so a second action added at this route would be classified on its own
@@ -202,7 +232,7 @@ public class EndpointAuthorizationClassificationTests
     /// </summary>
     private const BindingFlags ActionCandidates = BindingFlags.Public | BindingFlags.Instance;
 
-    /// <summary>How an endpoint declares its authorization. Exactly five, and no "other".</summary>
+    /// <summary>How an endpoint declares its authorization. Exactly six, and no "other".</summary>
     private enum EndpointClass
     {
         CapabilityPolicy,
@@ -210,18 +240,19 @@ public class EndpointAuthorizationClassificationTests
         MembershipNotRequired,
         OwnAccess,
         PriceCollector,
+        PublicFeedback,
     }
 
     #region Every endpoint is classified
 
     /// <summary>
-    /// The rule itself: every action on every controller is in one of the five classes, with no
+    /// The rule itself: every action on every controller is in one of the six classes, with no
     /// exception and no pending list (issue #526 removed the last one). A new endpoint therefore
     /// cannot default to "every member may call it" - the build fails until somebody decides what
     /// it requires.
     /// </summary>
     [Fact]
-    public void Every_endpoint_declares_one_of_the_five_authorization_classes()
+    public void Every_endpoint_declares_one_of_the_six_authorization_classes()
     {
         var unclassified = Endpoints()
             .Where(endpoint => ClassesOf(endpoint).Count == 0)
@@ -234,7 +265,8 @@ public class EndpointAuthorizationClassificationTests
             "Every endpoint must declare how it is authorized: a capability policy "
                 + "([RequireCapability]), the platform diagnostics policy plus its marker, the "
                 + "reviewed membership-not-required marker, GET api/me/access, or the price "
-                + "collector policy plus its marker on an allowlisted collector route. An endpoint "
+                + "collector policy plus its marker on an allowlisted collector route, or the public "
+                + "feedback marker with [AllowAnonymous] on an allowlisted public route. An endpoint "
                 + "that declares none of them is reachable by every active member of its business, "
                 + "which is what issue #502 exists to end (AGENTS.md § Architecture rules, "
                 + "docs/architecture.md § Capability authorization). Unclassified endpoint(s): "
@@ -265,13 +297,14 @@ public class EndpointAuthorizationClassificationTests
     }
 
     /// <summary>
-    /// The recognised classes are exactly five. A sixth would be a new way for an endpoint to be
+    /// The recognised classes are exactly six. A seventh would be a new way for an endpoint to be
     /// authorized, which is a boundary decision to be made here and in docs/architecture.md
     /// together rather than a kind that quietly appears - which is exactly how the fifth arrived
-    /// (issue #924, under the owner's reviewed design on parent #817).
+    /// (issue #924, under the owner's reviewed design on parent #817) and how the sixth did (issue
+    /// #1425, the owner's decision D1).
     /// </summary>
     [Fact]
-    public void Exactly_five_classes_are_recognised()
+    public void Exactly_six_classes_are_recognised()
     {
         Assert.Equal(
             [
@@ -280,6 +313,7 @@ public class EndpointAuthorizationClassificationTests
                 EndpointClass.MembershipNotRequired,
                 EndpointClass.OwnAccess,
                 EndpointClass.PriceCollector,
+                EndpointClass.PublicFeedback,
             ],
             Enum.GetValues<EndpointClass>());
     }
@@ -960,12 +994,85 @@ public class EndpointAuthorizationClassificationTests
 
     #endregion
 
+    #region Class 6: the public customer feedback surface (issue #1425)
+
+    /// <summary>
+    /// The closed allowlist: the only endpoints that may be anonymous at all are the two public
+    /// feedback routes, and both carry the marker. An <c>[AllowAnonymous]</c> anywhere else - on any
+    /// other route, or another method of these two routes - fails here, whatever else it declares.
+    /// </summary>
+    [Fact]
+    public void Only_the_two_allowlisted_public_feedback_routes_may_be_anonymous()
+    {
+        var anonymous = Endpoints()
+            .Where(endpoint => HasAttribute<AllowAnonymousAttribute>(endpoint))
+            .Select(endpoint => $"{endpoint.HttpMethod} {endpoint.Route}")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(
+            PublicFeedbackAllowlist.Select(entry => entry.ToString()).Order(StringComparer.Ordinal),
+            anonymous);
+    }
+
+    /// <summary>
+    /// The marker and <c>[AllowAnonymous]</c> appear together and only together, and a marked
+    /// endpoint declares nothing else: no capability, no policy, no scope and no other marker, so the
+    /// surface has exactly one authorization story.
+    /// </summary>
+    [Fact]
+    public void The_public_feedback_surface_declares_both_halves_and_nothing_else()
+    {
+        var marked = Endpoints().Where(HasPublicFeedbackMarker).ToArray();
+
+        Assert.Equal(2, marked.Length);
+        foreach (var endpoint in marked)
+        {
+            Assert.True(HasAttribute<AllowAnonymousAttribute>(endpoint));
+            Assert.True(IsPublicFeedbackAllowlisted(endpoint), $"{endpoint.Route} is not on the reviewed public allowlist.");
+            Assert.Empty(CapabilitiesOf(endpoint));
+            Assert.Empty(AuthorizeAttributesOf(endpoint));
+            Assert.False(HasAttribute<RequiredScopeAttribute>(endpoint));
+            Assert.False(HasPlatformDiagnosticsMarker(endpoint));
+            Assert.False(HasMembershipNotRequiredMarker(endpoint));
+            Assert.False(HasPriceCollectorMarker(endpoint));
+        }
+
+        Assert.All(
+            Endpoints().Where(endpoint => HasAttribute<AllowAnonymousAttribute>(endpoint)),
+            endpoint => Assert.True(HasPublicFeedbackMarker(endpoint), $"{endpoint.Route} is anonymous without the public feedback marker."));
+    }
+
+    /// <summary>The class-6 surface, endpoint by endpoint, as issue #1425 lists it.</summary>
+    [Theory]
+    [InlineData("api/public/feedback/lookup", "POST")]
+    [InlineData("api/public/feedback/submissions", "POST")]
+    public void The_public_feedback_endpoints_are_class_six_and_nothing_else(string route, string httpMethod)
+    {
+        var endpoint = Endpoint(route, httpMethod);
+
+        Assert.Equal([EndpointClass.PublicFeedback], ClassesOf(endpoint));
+    }
+
+    /// <summary>
+    /// The public allowlist is matched by method as well as route (issue #681's rule): a <c>GET</c>
+    /// on either route would put the token in a URL, and would be a second, unreviewed endpoint.
+    /// </summary>
+    [Fact]
+    public void An_allowlisted_public_route_does_not_exempt_a_different_method_on_it()
+    {
+        Assert.All(PublicFeedbackAllowlist, entry => Assert.Equal("POST", entry.Method));
+        Assert.DoesNotContain(PublicFeedbackAllowlist[0] with { Method = "GET" }, PublicFeedbackAllowlist);
+    }
+
+    #endregion
+
     #region Minimal APIs and inherited actions (issue #681)
 
     /// <summary>
     /// The only non-controller endpoint registrations this application is allowed to make, by the
     /// mapping call that makes them. Both are the anonymous health probes of issue #164, which serve
-    /// no business data and resolve no business at all - they are deliberately outside the five
+    /// no business data and resolve no business at all - they are deliberately outside the six
     /// classes, and that decision is recorded here.
     /// </summary>
     private static readonly string[] AllowedEndpointMappings = ["MapControllers", "MapHealthChecks"];
@@ -989,7 +1096,7 @@ public class EndpointAuthorizationClassificationTests
     /// The classification rules read controllers, so an endpoint registered as a minimal API would
     /// not be classified at all - and would not fail anything (issue #681). Rather than teach the
     /// reflection scan a second endpoint model, this makes introducing one a build failure: a
-    /// minimal API is an endpoint, an endpoint must declare how it is authorized, and the five
+    /// minimal API is an endpoint, an endpoint must declare how it is authorized, and the six
     /// classes are declared with attributes on a controller action.
     ///
     /// <para>Checked against the source text, like
@@ -1011,7 +1118,7 @@ public class EndpointAuthorizationClassificationTests
 
         Assert.True(
             offenders.Length == 0,
-            "Every endpoint declares how it is authorized, and the five classes are declared with "
+            "Every endpoint declares how it is authorized, and the six classes are declared with "
                 + "attributes on a controller action - so this application registers no minimal API. "
                 + "A minimal-API endpoint is invisible to the classification rules above and would "
                 + "be reachable by every active member of its business with nothing in the diff "
@@ -1106,7 +1213,7 @@ public class EndpointAuthorizationClassificationTests
     #region There is no pending list
 
     /// <summary>
-    /// The same rule as <see cref="Every_endpoint_declares_one_of_the_five_authorization_classes"/>,
+    /// The same rule as <see cref="Every_endpoint_declares_one_of_the_six_authorization_classes"/>,
     /// asked one controller at a time, which is what issue #525's pending list used to say and what
     /// issue #526 turned into a standing fact: every controller in the API is classified end to end.
     /// It is kept beside the per-endpoint rule because this is the failure message a reviewer wants
@@ -1253,7 +1360,7 @@ public class EndpointAuthorizationClassificationTests
     }
 
     /// <summary>
-    /// Which of the five classes an endpoint is in. A set rather than a single value, so
+    /// Which of the six classes an endpoint is in. A set rather than a single value, so
     /// <see cref="No_endpoint_is_in_more_than_one_class"/> can assert the exclusivity instead of
     /// this helper hiding it behind a first match.
     /// </summary>
@@ -1295,6 +1402,17 @@ public class EndpointAuthorizationClassificationTests
             classes.Add(EndpointClass.PriceCollector);
         }
 
+        // Both halves and the reviewed route, matched on route and method: the marker without
+        // [AllowAnonymous] would be an endpoint nobody can reach, [AllowAnonymous] without the marker
+        // is exactly the open endpoint this test exists to refuse, and a marked route not on the
+        // allowlist is not classified at all, and so a build failure.
+        if (HasPublicFeedbackMarker(endpoint)
+            && HasAttribute<AllowAnonymousAttribute>(endpoint)
+            && IsPublicFeedbackAllowlisted(endpoint))
+        {
+            classes.Add(EndpointClass.PublicFeedback);
+        }
+
         return classes;
     }
 
@@ -1326,6 +1444,13 @@ public class EndpointAuthorizationClassificationTests
     private static bool IsPriceCollectorAllowlisted(ApiEndpoint endpoint) =>
         PriceCollectorAllowlist.Contains(
             new PriceCollectorEndpoint(endpoint.Route, endpoint.HttpMethod));
+
+    private static bool HasPublicFeedbackMarker(ApiEndpoint endpoint) =>
+        HasAttribute<PublicFeedbackEndpointAttribute>(endpoint);
+
+    private static bool IsPublicFeedbackAllowlisted(ApiEndpoint endpoint) =>
+        PublicFeedbackAllowlist.Contains(
+            new PublicFeedbackEndpoint(endpoint.Route, endpoint.HttpMethod));
 
     private static bool HasPriceCollectorPolicy(ApiEndpoint endpoint) =>
         AuthorizeAttributesOf(endpoint)

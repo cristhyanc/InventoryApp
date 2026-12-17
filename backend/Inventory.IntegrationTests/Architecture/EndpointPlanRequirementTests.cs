@@ -284,6 +284,12 @@ public class EndpointPlanRequirementTests
         new("PriceCollectorController.SearchOutcome", PlanRequirementKind.None), // POST api/price-collector/work-items/{workItemId:long}/outcome
         new("PriceCollectorController.Work", PlanRequirementKind.None), // GET api/price-collector/work
 
+        // The anonymous customer feedback routes (issue #1425): a member of the public, a denied
+        // scope and no business resolved for the request, so there is no plan to ask about. Customer
+        // feedback is on every plan (decision D4).
+        new("PublicFeedbackController.Lookup", PlanRequirementKind.None), // POST api/public/feedback/lookup
+        new("PublicFeedbackController.Submit", PlanRequirementKind.None), // POST api/public/feedback/submissions
+
         // Purchase cost history: this business's own records.
         new("ProductPurchaseCostsController.PurchaseCostSummary", PlanRequirementKind.None), // GET api/products/purchase-cost-summary
 
@@ -519,7 +525,7 @@ public class EndpointPlanRequirementTests
     /// The four kinds are the complete vocabulary. A fifth would be a new way for a plan to decide
     /// an endpoint, which is a decision to record here and in docs/architecture.md together rather
     /// than one that quietly appears - the rule
-    /// <see cref="EndpointAuthorizationClassificationTests.Exactly_five_classes_are_recognised"/>
+    /// <see cref="EndpointAuthorizationClassificationTests.Exactly_six_classes_are_recognised"/>
     /// applies to the role half.
     /// </summary>
     [Fact]

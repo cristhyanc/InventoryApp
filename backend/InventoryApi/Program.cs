@@ -5,6 +5,7 @@ using Inventory.Application.Commissions;
 using Inventory.Application.ConnectedMachines;
 using Inventory.Application.Imports;
 using Inventory.Application.Maintenance;
+using Inventory.Application.Feedback.Public;
 using Inventory.Application.Machines.FeedbackLinks;
 using Inventory.Application.Members;
 using Inventory.Application.Nayax;
@@ -24,6 +25,7 @@ using Inventory.Application.Businesses;
 using Inventory.Application.Products;
 using InventoryApi.Adapters.Businesses;
 using InventoryApi.Adapters.Commissions;
+using InventoryApi.Adapters.Feedback;
 using InventoryApi.Adapters.Machines;
 using InventoryApi.Adapters.Mapping;
 using InventoryApi.Adapters.Members;
@@ -307,6 +309,10 @@ builder.Services.AddScoped<IMemberInviteAudit, LoggingMemberInviteAudit>();
 // The machine feedback link audit trail (issue #1411), on the same terms: the entry type has no
 // field for the token or the public label.
 builder.Services.AddScoped<IMachineFeedbackLinkAudit, LoggingMachineFeedbackLinkAudit>();
+// The anonymous customer feedback trail (issue #1425), on the same terms: the entry type has no
+// field for the token, the message, the product name, the selection code, the reply email or the
+// client address, so none of them can reach the log by a sink's discretion.
+builder.Services.AddScoped<IPublicFeedbackAudit, LoggingPublicFeedbackAudit>();
 // The Owner's business-settings audit trail (issue #548). The port is satisfied in this layer for
 // the reason the diagnostics audit's is: the event carries the request's correlation id, which is a
 // transport fact. The event names the fields that changed and never a value - see
@@ -427,6 +433,11 @@ builder.Services.AddSingleton<IPriceCollectorRunSettings>(serviceProvider =>
 // testing environment adds its own frontend's origin with Cors:AdditionalAllowedOrigins, and an
 // invalid entry fails startup here. See BrowserClientOrigins.
 var browserClientOrigins = BrowserClientOrigins.Resolve(builder.Configuration);
+
+// Which proxies may tell the API the real client address (issue #1425): only X-Forwarded-For, only
+// its rightmost entry, and only from loopback or the configured ForwardedHeaders:KnownProxies /
+// KnownNetworks. An invalid entry fails startup here. See TrustedForwardedHeaders.
+var trustedForwardedHeaders = TrustedForwardedHeaders.Create(builder.Configuration);
 
 builder.Services.AddCors(options =>
 {
@@ -717,6 +728,11 @@ await E2ETestFixture.SeedAsync(
 // the exception handler below here, so anything inside it can only see the 200 the response still
 // held. It emits nothing for every other request, and it cannot change a response: see
 // SupportSessionAuditMiddleware.
+// The real client address (issue #1425), first so everything after it sees the same address. It
+// changes HttpContext.Connection.RemoteIpAddress only for a request whose peer is a trusted proxy;
+// the anonymous feedback route's per-client throttle is the one reader of that address.
+app.UseForwardedHeaders(trustedForwardedHeaders);
+
 app.UseMiddleware<SupportSessionAuditMiddleware>();
 
 // First in the pipeline so exceptions from controllers, services, and the Nayax
