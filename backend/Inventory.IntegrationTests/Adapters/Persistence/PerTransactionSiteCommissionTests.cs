@@ -403,6 +403,50 @@ public class PerTransactionSiteCommissionTests
         Assert.Equal(0.30m, Assert.Single(row.Machines, x => x.MachineId == OtherMachineId).CommissionDue);
     }
 
+    /// <summary>
+    /// A site with no agreement owes a valid zero, and has no rate: Machine Profitability shows the
+    /// zero commission amount and no percentage, in the response and as an empty export cell - with
+    /// full provider coverage and without it, where an empty percentage must not be mistaken for an
+    /// unmeasured figure.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_machine_whose_site_has_no_agreement_owes_zero_and_shows_no_percentage(bool fullCoverage)
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.NayaxSales.AddRange(Sales(1, 5, MondayMorningUtc, 2m, cost: 1m));
+            if (fullCoverage)
+                foreach (var source in new[] { ProviderDataSource.SalesSync, ProviderDataSource.SettlementImport })
+                    seed.ProviderDataCoverages.Add(new ProviderDataCoverage
+                    {
+                        Provider = ExternalProvider.Nayax,
+                        Source = source,
+                        FromUtc = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+                        ToUtc = new DateTime(2026, 10, 8, 0, 0, 0, DateTimeKind.Utc),
+                        RecordedAtUtc = new DateTime(2026, 10, 8, 0, 0, 0, DateTimeKind.Utc),
+                    });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var site = Assert.Single((await SiteCommissions(db).Handle(Monday, Monday, null, CancellationToken.None)).Rows);
+        var report = await Machines(db, SiteCommissions(db)).Handle(Filter(Monday), CancellationToken.None);
+
+        Assert.Equal(0m, site.CommissionDue);
+        Assert.False(site.HasConfigurationGap);
+        Assert.Null(Assert.Single(site.Machines).SinglePercentageRate);
+        var row = Assert.Single(report.Rows);
+        Assert.Equal(0m, row.SiteCommission);
+        Assert.Null(row.CommissionPercent);
+
+        var table = await Exports(db, SiteCommissions(db)).Handle("machine-profitability", Filter(Monday), CancellationToken.None);
+        var header = table.Rows[0].ToList();
+        Assert.Equal(string.Empty, table.Rows[1][header.IndexOf("CommissionPercent")]);
+    }
+
     private static ReportingFilterDto Filter(DateTime businessDate) => new(From: businessDate, To: businessDate);
 
     private static SiteCommissionAgreement PerTransactionAgreement(decimal amount, DateTime from, DateTime? to) => new()

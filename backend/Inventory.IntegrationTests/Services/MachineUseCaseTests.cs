@@ -51,14 +51,14 @@ public class MachineUseCaseTests
     private static GetMachineDashboard MachineDashboard(AppDbContext db, INayaxLynxClient nayax) =>
         new(
             nayax,
-            new EfMachineDashboardFactsStore(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar)),
+            new EfMachineDashboardFactsStore(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar), Time.Calendar),
             Time.Clock,
             Time.Calendar);
 
     private static ListMachineDashboard MachineDashboardListing(AppDbContext db, INayaxLynxClient nayax) =>
         new(
             nayax,
-            new EfMachineDashboardFactsStore(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar)),
+            new EfMachineDashboardFactsStore(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar), Time.Calendar),
             new EfNayaxMachineLinkStore(db),
             Time.Clock,
             Time.Calendar);

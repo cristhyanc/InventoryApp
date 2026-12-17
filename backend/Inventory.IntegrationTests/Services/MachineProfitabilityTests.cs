@@ -33,7 +33,7 @@ public class MachineProfitabilityTests
     private static GetMachineDashboard MachineDashboard(AppDbContext db, INayaxLynxClient nayax) =>
         new(
             nayax,
-            new EfMachineDashboardFactsStore(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar)),
+            new EfMachineDashboardFactsStore(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar), Time.Calendar),
             Time.Clock,
             Time.Calendar);
 
