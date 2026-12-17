@@ -71,33 +71,39 @@ public static class SiteCommissionAgreementTermsPolicy
         CommissionBasis? basis,
         decimal? amountPerTransaction)
     {
-        var type = commissionType ?? CommissionType.Percentage;
-        switch (type)
+        return (commissionType ?? CommissionType.Percentage) switch
         {
-            case CommissionType.Percentage:
-                if (!commissionRate.HasValue)
-                    throw new DomainValidationException(PercentageRequiresRateMessage);
-                if (amountPerTransaction.HasValue)
-                    throw new DomainValidationException(PercentageWithAmountMessage);
-                return new SiteCommissionAgreementTerms(
-                    CommissionType.Percentage, commissionRate, basis ?? CommissionBasis.GrossSales, null);
+            CommissionType.Percentage => PercentageTerms(commissionRate, basis, amountPerTransaction),
+            CommissionType.PerTransaction => PerTransactionTerms(commissionRate, basis, amountPerTransaction),
+            _ => throw new DomainValidationException(UnknownTypeMessage),
+        };
+    }
 
-            case CommissionType.PerTransaction:
-                if (commissionRate.HasValue)
-                    throw new DomainValidationException(PerTransactionWithRateMessage);
-                if (basis.HasValue)
-                    throw new DomainValidationException(PerTransactionWithBasisMessage);
-                if (!amountPerTransaction.HasValue)
-                    throw new DomainValidationException(PerTransactionRequiresAmountMessage);
-                var amount = amountPerTransaction.Value;
-                if (amount <= 0m || amount > MaximumAmountPerTransaction)
-                    throw new DomainValidationException(AmountOutOfRangeMessage);
-                if (decimal.Round(amount, 2) != amount)
-                    throw new DomainValidationException(AmountPrecisionMessage);
-                return new SiteCommissionAgreementTerms(CommissionType.PerTransaction, null, null, amount);
+    private static SiteCommissionAgreementTerms PercentageTerms(
+        decimal? commissionRate, CommissionBasis? basis, decimal? amountPerTransaction)
+    {
+        if (!commissionRate.HasValue)
+            throw new DomainValidationException(PercentageRequiresRateMessage);
+        if (amountPerTransaction.HasValue)
+            throw new DomainValidationException(PercentageWithAmountMessage);
+        return new SiteCommissionAgreementTerms(
+            CommissionType.Percentage, commissionRate, basis ?? CommissionBasis.GrossSales, null);
+    }
 
-            default:
-                throw new DomainValidationException(UnknownTypeMessage);
-        }
+    private static SiteCommissionAgreementTerms PerTransactionTerms(
+        decimal? commissionRate, CommissionBasis? basis, decimal? amountPerTransaction)
+    {
+        if (commissionRate.HasValue)
+            throw new DomainValidationException(PerTransactionWithRateMessage);
+        if (basis.HasValue)
+            throw new DomainValidationException(PerTransactionWithBasisMessage);
+        if (!amountPerTransaction.HasValue)
+            throw new DomainValidationException(PerTransactionRequiresAmountMessage);
+        var amount = amountPerTransaction.Value;
+        if (amount <= 0m || amount > MaximumAmountPerTransaction)
+            throw new DomainValidationException(AmountOutOfRangeMessage);
+        if (decimal.Round(amount, 2) != amount)
+            throw new DomainValidationException(AmountPrecisionMessage);
+        return new SiteCommissionAgreementTerms(CommissionType.PerTransaction, null, null, amount);
     }
 }

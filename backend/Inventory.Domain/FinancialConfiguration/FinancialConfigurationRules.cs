@@ -149,9 +149,9 @@ public static class SiteCommissionCalculator
     public static decimal EligibleSales(CommissionAgreement agreement, decimal sale, NayaxPaymentType paymentType)
     {
         ArgumentNullException.ThrowIfNull(agreement);
-        return agreement.CommissionType == CommissionType.PerTransaction
-            ? (ChargesTransaction(agreement, sale) ? sale : 0m)
-            : EligibleSales(agreement.Basis ?? CommissionBasis.GrossSales, sale, paymentType);
+        if (agreement.CommissionType != CommissionType.PerTransaction)
+            return EligibleSales(agreement.Basis ?? CommissionBasis.GrossSales, sale, paymentType);
+        return ChargesTransaction(agreement, sale) ? sale : 0m;
     }
 
     /// <summary>
@@ -169,9 +169,9 @@ public static class SiteCommissionCalculator
     public static decimal CommissionAmount(CommissionAgreement agreement, decimal sale, NayaxPaymentType paymentType)
     {
         ArgumentNullException.ThrowIfNull(agreement);
-        return agreement.CommissionType == CommissionType.PerTransaction
-            ? (ChargesTransaction(agreement, sale) ? agreement.AmountPerTransaction ?? 0m : 0m)
-            : EligibleSales(agreement.Basis ?? CommissionBasis.GrossSales, sale, paymentType) * (agreement.CommissionRate ?? 0m);
+        if (agreement.CommissionType != CommissionType.PerTransaction)
+            return EligibleSales(agreement.Basis ?? CommissionBasis.GrossSales, sale, paymentType) * (agreement.CommissionRate ?? 0m);
+        return ChargesTransaction(agreement, sale) ? agreement.AmountPerTransaction ?? 0m : 0m;
     }
 }
 
