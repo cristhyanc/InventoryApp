@@ -34,7 +34,7 @@ public class EfPublicFeedbackStoreTests
         await using (var db = TestAppDbContext.Denied(options))
         {
             var result = await new EfPublicFeedbackStore(db).SubmitAsync(
-                MachineFeedbackLinkPolicy.HashToken(token), Record(), CancellationToken.None);
+                MachineFeedbackLinkPolicy.HashToken(token), Record(), admitNew: true, CancellationToken.None);
             Assert.Equal(
                 (PublicFeedbackStoreOutcome.Stored, (int?)link.Id, (int?)BusinessB),
                 (result.Outcome, result.LinkId, result.BusinessId));
@@ -65,12 +65,83 @@ public class EfPublicFeedbackStoreTests
         {
             await using var db = TestAppDbContext.Denied(options);
             var result = await new EfPublicFeedbackStore(db).SubmitAsync(
-                MachineFeedbackLinkPolicy.HashToken(token), record, CancellationToken.None);
+                MachineFeedbackLinkPolicy.HashToken(token), record, admitNew: true, CancellationToken.None);
             Assert.Equal(expected, result.Outcome);
         }
 
         await using var reader = TestAppDbContext.Unrestricted(options);
         Assert.Single(await reader.CustomerFeedback.ToListAsync());
+    }
+
+    /// <summary>
+    /// With the caller's limits spent (<c>admitNew</c> false) a retry is still recognised by the same
+    /// insert, a would-be new row is rolled back, and a token naming no usable link is answered as
+    /// unavailable before any write lock is taken.
+    /// </summary>
+    [Fact]
+    public async Task Without_admitting_new_rows_a_retry_is_recognised_and_a_new_row_is_rolled_back()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var options = await CreateSqliteAsync(connection);
+        var (link, token) = await SeedLinkAsync(options, BusinessA);
+        var hash = MachineFeedbackLinkPolicy.HashToken(token);
+        var stored = Record();
+
+        await using (var db = TestAppDbContext.Denied(options))
+            Assert.Equal(PublicFeedbackStoreOutcome.Stored, (await new EfPublicFeedbackStore(db).SubmitAsync(hash, stored, admitNew: true, CancellationToken.None)).Outcome);
+
+        await using (var db = TestAppDbContext.Denied(options))
+        {
+            var store = new EfPublicFeedbackStore(db);
+
+            var retry = await store.SubmitAsync(hash, stored, admitNew: false, CancellationToken.None);
+            Assert.Equal(
+                (PublicFeedbackStoreOutcome.AlreadyStored, (int?)link.Id, (int?)BusinessA),
+                (retry.Outcome, retry.LinkId, retry.BusinessId));
+
+            var fresh = await store.SubmitAsync(hash, Record(), admitNew: false, CancellationToken.None);
+            Assert.Equal(
+                (PublicFeedbackStoreOutcome.NotAdmitted, (int?)link.Id, (int?)BusinessA),
+                (fresh.Outcome, fresh.LinkId, fresh.BusinessId));
+
+            var unknown = await store.SubmitAsync(
+                MachineFeedbackLinkPolicy.HashToken(MachineFeedbackLinkPolicy.NewToken()), Record(), admitNew: false, CancellationToken.None);
+            Assert.Equal(PublicFeedbackStoreOutcome.Unavailable, unknown.Outcome);
+
+            // The rolled-back insert left nothing tracked, so the context keeps working.
+            Assert.Equal(
+                PublicFeedbackStoreOutcome.Stored,
+                (await store.SubmitAsync(hash, Record(), admitNew: true, CancellationToken.None)).Outcome);
+        }
+
+        await using var reader = TestAppDbContext.Unrestricted(options);
+        var rows = await reader.CustomerFeedback.ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, row => row.ClientRequestId == stored.ClientRequestId);
+    }
+
+    [Fact]
+    public async Task A_retry_is_recognised_only_for_its_own_link()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var options = await CreateSqliteAsync(connection);
+        var (_, tokenA) = await SeedLinkAsync(options, BusinessA);
+        var (_, tokenB) = await SeedLinkAsync(options, BusinessB);
+        var record = Record();
+
+        await using (var db = TestAppDbContext.Denied(options))
+            await new EfPublicFeedbackStore(db).SubmitAsync(MachineFeedbackLinkPolicy.HashToken(tokenA), record, admitNew: true, CancellationToken.None);
+
+        await using (var db = TestAppDbContext.Denied(options))
+        {
+            // The same request id under another business's link is not a retry of business A's row.
+            var other = await new EfPublicFeedbackStore(db).SubmitAsync(
+                MachineFeedbackLinkPolicy.HashToken(tokenB), record, admitNew: false, CancellationToken.None);
+            Assert.Equal((PublicFeedbackStoreOutcome.NotAdmitted, (int?)BusinessB), (other.Outcome, other.BusinessId));
+        }
+
+        await using var reader = TestAppDbContext.Unrestricted(options);
+        Assert.Equal(BusinessA, Assert.Single(await reader.CustomerFeedback.ToListAsync()).BusinessId);
     }
 
     [Fact]
@@ -84,7 +155,7 @@ public class EfPublicFeedbackStoreTests
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 new EfPublicFeedbackStore(db).SubmitAsync(
-                    MachineFeedbackLinkPolicy.HashToken(token), Record(), CancellationToken.None));
+                    MachineFeedbackLinkPolicy.HashToken(token), Record(), admitNew: true, CancellationToken.None));
         }
 
         await using var reader = TestAppDbContext.Unrestricted(options);
@@ -107,7 +178,7 @@ public class EfPublicFeedbackStoreTests
         {
             db.Categories.Add(new Category { Name = "Snacks" });
             await Assert.ThrowsAsync<CrossBusinessAccessException>(() =>
-                new EfPublicFeedbackStore(db).SubmitAsync(MachineFeedbackLinkPolicy.HashToken(token), Record(), CancellationToken.None));
+                new EfPublicFeedbackStore(db).SubmitAsync(MachineFeedbackLinkPolicy.HashToken(token), Record(), admitNew: true, CancellationToken.None));
         }
 
         await using (var db = TestAppDbContext.Denied(options))
@@ -115,7 +186,7 @@ public class EfPublicFeedbackStoreTests
             var tracked = await db.MachineFeedbackLinks.IgnoreQueryFilters().SingleAsync(row => row.Id == link.Id);
             tracked.PublicLabel = "Changed";
             await Assert.ThrowsAsync<CrossBusinessAccessException>(() =>
-                new EfPublicFeedbackStore(db).SubmitAsync(MachineFeedbackLinkPolicy.HashToken(token), Record(), CancellationToken.None));
+                new EfPublicFeedbackStore(db).SubmitAsync(MachineFeedbackLinkPolicy.HashToken(token), Record(), admitNew: true, CancellationToken.None));
         }
 
         await using var reader = TestAppDbContext.Unrestricted(options);
@@ -136,7 +207,7 @@ public class EfPublicFeedbackStoreTests
         var (link, token) = await SeedLinkAsync(options, BusinessA);
 
         await using var db = TestAppDbContext.Denied(options);
-        await new EfPublicFeedbackStore(db).SubmitAsync(MachineFeedbackLinkPolicy.HashToken(token), Record(), CancellationToken.None);
+        await new EfPublicFeedbackStore(db).SubmitAsync(MachineFeedbackLinkPolicy.HashToken(token), Record(), admitNew: true, CancellationToken.None);
 
         db.CustomerFeedback.Add(Row(link));
         await Assert.ThrowsAsync<CrossBusinessAccessException>(() => db.SaveChangesAsync());
@@ -157,7 +228,7 @@ public class EfPublicFeedbackStoreTests
         Assert.Null(await store.FindPublicLabelAsync(MachineFeedbackLinkPolicy.HashToken(shared), CancellationToken.None));
         Assert.Equal(
             PublicFeedbackStoreOutcome.Unavailable,
-            (await store.SubmitAsync(MachineFeedbackLinkPolicy.HashToken(shared), Record(), CancellationToken.None)).Outcome);
+            (await store.SubmitAsync(MachineFeedbackLinkPolicy.HashToken(shared), Record(), admitNew: true, CancellationToken.None)).Outcome);
     }
 
     private static PublicFeedbackRecord Record() =>

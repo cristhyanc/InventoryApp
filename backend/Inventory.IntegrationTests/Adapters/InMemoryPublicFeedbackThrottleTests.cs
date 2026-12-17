@@ -69,6 +69,40 @@ public class InMemoryPublicFeedbackThrottleTests
     }
 
     [Fact]
+    public void A_released_slot_is_given_back_to_all_three_windows()
+    {
+        var throttle = new InMemoryPublicFeedbackThrottle(new SteppingClock(), perToken: 1, perClient: 1, perInstance: 1, Hour);
+
+        var taken = throttle.TryAcquire("link", "client");
+        Assert.True(taken.Allowed);
+        Assert.NotNull(taken.AcquiredAtUtc);
+        Assert.False(throttle.TryAcquire("link", "client").Allowed);
+
+        throttle.Release("link", "client", taken);
+
+        Assert.True(throttle.TryAcquire("link", "client").Allowed);
+    }
+
+    [Fact]
+    public void Releasing_a_refused_decision_or_a_slot_that_already_left_the_window_changes_nothing()
+    {
+        var clock = new SteppingClock();
+        var throttle = new InMemoryPublicFeedbackThrottle(clock, perToken: 1, perClient: 100, perInstance: 100, Hour);
+
+        var first = throttle.TryAcquire("link", "client");
+        var refused = throttle.TryAcquire("link", "client");
+        throttle.Release("link", "client", refused);
+        Assert.False(throttle.TryAcquire("link", "client").Allowed);
+
+        clock.Advance(Hour);
+        var second = throttle.TryAcquire("link", "client");
+        Assert.True(second.Allowed);
+        // The first slot left the window an hour ago: releasing it must not free the second one.
+        throttle.Release("link", "client", first);
+        Assert.False(throttle.TryAcquire("link", "client").Allowed);
+    }
+
+    [Fact]
     public void The_retry_after_is_never_less_than_one_second()
     {
         var clock = new SteppingClock();

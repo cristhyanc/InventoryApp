@@ -15,7 +15,8 @@ namespace Inventory.Infrastructure.Feedback;
 /// shared store replaces this one (docs/architecture.md § Public customer feedback endpoints).</para>
 ///
 /// <para>A submission is counted against all three windows only when all three allow it, so a
-/// refused attempt consumes nothing. A refusal carries the time until the earliest exceeded window
+/// refused attempt consumes nothing, and <see cref="Release"/> gives the slot back when the
+/// submission turns out to be a retry of one already stored. A refusal carries the time until the earliest exceeded window
 /// frees a slot, which the route returns as <c>Retry-After</c>. Keys whose windows are empty are
 /// dropped as the clock passes them, so memory is bounded by the submissions of the last hour.</para>
 /// </summary>
@@ -32,9 +33,9 @@ public sealed class InMemoryPublicFeedbackThrottle : IPublicFeedbackThrottle
     private readonly int _perInstance;
     private readonly TimeSpan _window;
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, Queue<DateTime>> _tokens = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Queue<DateTime>> _clients = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Queue<DateTime>> _instance = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LinkedList<DateTime>> _tokens = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LinkedList<DateTime>> _clients = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LinkedList<DateTime>> _instance = new(StringComparer.Ordinal);
     private int _callsSinceSweep;
 
     public InMemoryPublicFeedbackThrottle(IClock clock)
@@ -89,18 +90,51 @@ public sealed class InMemoryPublicFeedbackThrottle : IPublicFeedbackThrottle
                 return new PublicFeedbackThrottleDecision(false, retryAfter);
             }
 
-            token.Enqueue(now);
-            client.Enqueue(now);
-            instance.Enqueue(now);
-            return PublicFeedbackThrottleDecision.Allow;
+            token.AddLast(now);
+            client.AddLast(now);
+            instance.AddLast(now);
+            return new PublicFeedbackThrottleDecision(true, TimeSpan.Zero, now);
         }
     }
 
-    private Queue<DateTime> Window(Dictionary<string, Queue<DateTime>> windows, string key, DateTime now)
+    /// <inheritdoc />
+    public void Release(string tokenHash, string clientAddressKey, PublicFeedbackThrottleDecision decision)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(tokenHash);
+        ArgumentException.ThrowIfNullOrEmpty(clientAddressKey);
+        ArgumentNullException.ThrowIfNull(decision);
+
+        if (!decision.Allowed || decision.AcquiredAtUtc is not { } acquiredAt)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            RemoveOne(_tokens, tokenHash, acquiredAt);
+            RemoveOne(_clients, clientAddressKey, acquiredAt);
+            RemoveOne(_instance, GlobalKey, acquiredAt);
+        }
+    }
+
+    /// <summary>
+    /// Removes one entry recorded at <paramref name="acquiredAt"/>, searching from the newest end
+    /// (a release follows its acquisition within one request). Entries recorded at the same instant
+    /// are interchangeable, so which of them goes does not matter.
+    /// </summary>
+    private static void RemoveOne(Dictionary<string, LinkedList<DateTime>> windows, string key, DateTime acquiredAt)
+    {
+        if (windows.TryGetValue(key, out var window) && window.FindLast(acquiredAt) is { } entry)
+        {
+            window.Remove(entry);
+        }
+    }
+
+    private LinkedList<DateTime> Window(Dictionary<string, LinkedList<DateTime>> windows, string key, DateTime now)
     {
         if (!windows.TryGetValue(key, out var window))
         {
-            window = new Queue<DateTime>();
+            window = new LinkedList<DateTime>();
             windows.Add(key, window);
         }
 
@@ -109,22 +143,22 @@ public sealed class InMemoryPublicFeedbackThrottle : IPublicFeedbackThrottle
     }
 
     /// <summary>Zero while the window has room; otherwise the time until its oldest entry leaves it (at least one second).</summary>
-    private TimeSpan Exceeded(Queue<DateTime> window, int limit, DateTime now)
+    private TimeSpan Exceeded(LinkedList<DateTime> window, int limit, DateTime now)
     {
         if (window.Count < limit)
         {
             return TimeSpan.Zero;
         }
 
-        var wait = window.Peek() + _window - now;
+        var wait = window.First!.Value + _window - now;
         return wait < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : wait;
     }
 
-    private void Prune(Queue<DateTime> window, DateTime now)
+    private void Prune(LinkedList<DateTime> window, DateTime now)
     {
-        while (window.Count > 0 && window.Peek() + _window <= now)
+        while (window.First is { } oldest && oldest.Value + _window <= now)
         {
-            window.Dequeue();
+            window.RemoveFirst();
         }
     }
 
@@ -140,7 +174,7 @@ public sealed class InMemoryPublicFeedbackThrottle : IPublicFeedbackThrottle
         Sweep(_clients, now);
     }
 
-    private void Sweep(Dictionary<string, Queue<DateTime>> windows, DateTime now)
+    private void Sweep(Dictionary<string, LinkedList<DateTime>> windows, DateTime now)
     {
         foreach (var key in windows.Keys.ToList())
         {

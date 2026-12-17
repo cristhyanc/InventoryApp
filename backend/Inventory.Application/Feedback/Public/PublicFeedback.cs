@@ -45,6 +45,14 @@ public sealed class PublicFeedback
     /// <summary>
     /// Validates, throttles, drops a honeypot hit silently, and otherwise stores the submission.
     /// One audit event is recorded for every outcome.
+    ///
+    /// <para><strong>Retries and the limits.</strong> The limits count new rows, not requests. A
+    /// retry of a submission already stored (same link, same request id) is answered with the
+    /// original 202 whether or not a slot is free, and if it took one it gives it back. That needs no
+    /// read of feedback rows: the store makes the same insert, the unique index refuses it, and when
+    /// no slot was free an insert that <em>would</em> have been new is rolled back and answered 429.
+    /// An unavailable token still spends its slot, and while the limits are spent it is answered 429
+    /// like any other refused attempt, so a throttled caller learns nothing about the link.</para>
     /// </summary>
     public async Task<PublicFeedbackSubmissionResult> SubmitAsync(
         PublicFeedbackSubmission submission, CancellationToken cancellationToken)
@@ -67,16 +75,18 @@ public sealed class PublicFeedback
         }
 
         var throttle = _throttle.TryAcquire(tokenHash, submission.ClientAddressKey);
-        if (!throttle.Allowed)
-        {
-            Audit(null, null, feedback.Category, PublicFeedbackAuditOutcome.Throttled);
-            return PublicFeedbackSubmissionResult.Throttled(throttle.RetryAfter);
-        }
 
         // A form field no person sees: anything in it was filled in by a script. The script gets the
-        // ordinary answer and nothing is written, so it learns nothing from the difference.
+        // ordinary answer and nothing is written, so it learns nothing from the difference. It is
+        // never stored, so it can never be a retry: it keeps its slot, and is refused like any other
+        // attempt once the limits are spent.
         if (!string.IsNullOrEmpty(submission.Honeypot))
         {
+            if (!throttle.Allowed)
+            {
+                return Throttled(null, null, feedback.Category, throttle);
+            }
+
             Audit(null, null, feedback.Category, PublicFeedbackAuditOutcome.Honeypot);
             return PublicFeedbackSubmissionResult.Accepted;
         }
@@ -84,6 +94,7 @@ public sealed class PublicFeedback
         var stored = await _store.SubmitAsync(
             tokenHash,
             new PublicFeedbackRecord(requestId, feedback, _clock.UtcNow),
+            admitNew: throttle.Allowed,
             cancellationToken);
 
         switch (stored.Outcome)
@@ -93,13 +104,34 @@ public sealed class PublicFeedback
                 return PublicFeedbackSubmissionResult.Accepted;
 
             case PublicFeedbackStoreOutcome.AlreadyStored:
+                // Nothing new was written, so the retry does not keep the slot it took.
+                if (throttle.Allowed)
+                {
+                    _throttle.Release(tokenHash, submission.ClientAddressKey, throttle);
+                }
+
                 Audit(stored.LinkId, stored.BusinessId, feedback.Category, PublicFeedbackAuditOutcome.Replayed);
                 return PublicFeedbackSubmissionResult.Accepted;
 
+            case PublicFeedbackStoreOutcome.NotAdmitted:
+                return Throttled(stored.LinkId, stored.BusinessId, feedback.Category, throttle);
+
             default:
+                if (!throttle.Allowed)
+                {
+                    return Throttled(null, null, feedback.Category, throttle);
+                }
+
                 Audit(null, null, feedback.Category, PublicFeedbackAuditOutcome.Unavailable);
                 return PublicFeedbackSubmissionResult.Unavailable;
         }
+    }
+
+    private PublicFeedbackSubmissionResult Throttled(
+        int? linkId, int? businessId, CustomerFeedbackCategory category, PublicFeedbackThrottleDecision throttle)
+    {
+        Audit(linkId, businessId, category, PublicFeedbackAuditOutcome.Throttled);
+        return PublicFeedbackSubmissionResult.Throttled(throttle.RetryAfter);
     }
 
     private static string? HashOf(string? token) =>

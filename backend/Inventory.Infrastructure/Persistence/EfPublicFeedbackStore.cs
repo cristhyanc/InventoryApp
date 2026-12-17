@@ -28,7 +28,12 @@ namespace Inventory.Infrastructure.Persistence;
 ///
 /// <para><strong>Retries.</strong> The unique <c>(BusinessId, LinkId, ClientRequestId)</c> index is what holds a
 /// retried submission to one row: the insert is refused by the database and answered as already
-/// stored, so no read of feedback rows is needed at all.</para>
+/// stored, so no read of feedback rows is needed at all. The same holds when the caller's limits are
+/// spent (<c>admitNew</c> false): the insert is still made, so a retry is still recognised by the
+/// index, but an insert that succeeds - a new submission - is rolled back with the transaction and
+/// answered <see cref="PublicFeedbackStoreOutcome.NotAdmitted"/>. Before taking the write lock for
+/// that probe the link is looked up once without it, so a refused attempt with a token that names no
+/// usable link never queues behind other writers.</para>
 /// </summary>
 public sealed class EfPublicFeedbackStore : IPublicFeedbackStore
 {
@@ -57,10 +62,15 @@ public sealed class EfPublicFeedbackStore : IPublicFeedbackStore
 
     /// <inheritdoc />
     public async Task<PublicFeedbackStoreResult> SubmitAsync(
-        string tokenHash, PublicFeedbackRecord record, CancellationToken cancellationToken)
+        string tokenHash, PublicFeedbackRecord record, bool admitNew, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenHash);
         ArgumentNullException.ThrowIfNull(record);
+
+        if (!admitNew && await FindLinkAsync(tokenHash, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.Unavailable, null, null);
+        }
 
         await using var transaction = await SqliteWriteLockTransaction.BeginAsync(_db, cancellationToken)
             .ConfigureAwait(false);
@@ -104,6 +114,14 @@ public sealed class EfPublicFeedbackStore : IPublicFeedbackStore
             // the transaction's disposal ends it.
             _db.Entry(item).State = EntityState.Detached;
             return new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.AlreadyStored, link.Id, link.BusinessId);
+        }
+
+        if (!admitNew)
+        {
+            // A new submission while the caller's limits are spent: the transaction's disposal rolls
+            // the insert back, so nothing is written.
+            _db.Entry(item).State = EntityState.Detached;
+            return new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.NotAdmitted, link.Id, link.BusinessId);
         }
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
