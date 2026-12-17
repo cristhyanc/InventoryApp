@@ -163,15 +163,11 @@ public static class CustomerFeedbackPolicy
     /// </summary>
     public static bool TryParseCategory(string? value, out CustomerFeedbackCategory category)
     {
-        foreach (var candidate in Enum.GetValues<CustomerFeedbackCategory>()
-                     .Where(candidate => string.Equals(value, candidate.ToString(), StringComparison.Ordinal)))
-        {
-            category = candidate;
-            return true;
-        }
-
-        category = default;
-        return false;
+        // The categories are numbered from 1, so the default (0) never matches a published name
+        // and doubles as "no match".
+        category = Enum.GetValues<CustomerFeedbackCategory>()
+            .FirstOrDefault(candidate => string.Equals(value, candidate.ToString(), StringComparison.Ordinal));
+        return category != default;
     }
 
     /// <summary>
