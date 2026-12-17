@@ -16799,18 +16799,25 @@ non-empty `website` field (hidden from people by the form) gets the same `202` a
 **Throttling** (`Inventory.Infrastructure.Feedback.InMemoryPublicFeedbackThrottle`, one singleton):
 per token hash 10, per client address 30 and per API instance 500 **new rows** per rolling hour;
 a new submission over any of them is `429` with `Retry-After` in seconds, and a refused attempt
-consumes nothing. A **retry is never throttled**: the same link and request id is the original `202`
-whether or not a slot is free, and an allowed retry gives back the slot it took
-(`IPublicFeedbackThrottle.Release`), so repeating one request id spends one slot in total. That
-needs no read of feedback rows - no new `IgnoreQueryFilters` path and no wider lease: when no slot is
-free the store still makes the same leased insert inside its `BEGIN IMMEDIATE` transaction, the
-unique index recognises a retry, and an insert that succeeds (a new submission) is rolled back and
-answered `429`. Before taking the write lock for that probe the link is read once without it, so a
-refused attempt with a token naming no usable link never queues behind writers; such an attempt, a
-refused honeypot hit and the same request id sent to a *different* link are all `429`, so a
-throttled caller learns nothing about links. The cost accepted: once the limits are spent, a refused
-attempt with a real (printed) token still takes the write lock briefly for the rolled-back insert,
-where before it touched nothing. Counters are **in memory**: a restart forgets them, and a second App Service instance would count
+consumes nothing. **Database work is bounded by the limits, not by the number of requests:** only
+the store opens a transaction (and takes the SQLite write lock), and every call to it needs a free
+slot. An attempt the throttle refuses - a new request id, the same id for a *different* link, an
+unavailable token, a honeypot hit - is `429` without touching the database, so a throttled caller
+learns nothing about links and a flood with a printed token costs no write lock. **Retries** keep
+the original `202` through `Inventory.Infrastructure.Feedback.InMemoryPublicFeedbackReplayMemory`
+(one singleton): every (token hash, request id) pair this process stored, or recognised as a retry,
+in the last 24 hours (`CustomerFeedbackPolicy.ReplayWindow`), with the link and business ids for the
+audit event and nothing else. A remembered retry is answered before the throttle, with no slot and
+no database work, however often it repeats. The memory holds at most 12,000 pairs (the instance
+ceiling times 24 hours; oldest out first), and each entry needed a free slot, so it cannot grow
+faster than the limits admit. It is process memory filled only from the store's own answers - not a
+read of feedback rows, no new `IgnoreQueryFilters` path, and the lease is unchanged. A retry this
+process does not remember (stored before a restart) takes a slot like a new submission, is
+recognised by the unique index, gives the slot back (`IPublicFeedbackThrottle.Release`) and is
+remembered from then on. **The gap:** after a restart, a retry of a pre-restart submission is `429`
+while its limits are spent again in the new process (it is the original `202` as soon as a slot is
+free); closing it without touching the database for refused attempts would need a read of
+`CustomerFeedback`, which is an owner decision this issue does not make. Counters are **in memory**: a restart forgets them, and a second App Service instance would count
 separately, multiplying every limit - the API runs as one instance, and scaling out needs a shared
 store first. Lookups are not throttled (a token is 256 random bits and a lookup writes nothing).
 

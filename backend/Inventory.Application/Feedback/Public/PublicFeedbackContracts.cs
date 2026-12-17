@@ -65,12 +65,6 @@ public enum PublicFeedbackStoreOutcome
 
     /// <summary>The token names no usable link; nothing was written.</summary>
     Unavailable,
-
-    /// <summary>
-    /// The submission would have been a new row, but the caller did not admit new rows (its quota
-    /// was spent): the insert was rolled back and nothing was written.
-    /// </summary>
-    NotAdmitted,
 }
 
 /// <summary>
@@ -96,12 +90,10 @@ public interface IPublicFeedbackStore
     /// Inside one write transaction: reads the link, and only if it is usable inserts the feedback
     /// row with the business and machine taken from that link row. A second submission with the same
     /// request id for the same link writes nothing and answers <see cref="PublicFeedbackStoreOutcome.AlreadyStored"/>.
-    /// When <paramref name="admitNew"/> is <c>false</c> the store still recognises such a retry, but a
-    /// submission that would be a new row is rolled back and answered
-    /// <see cref="PublicFeedbackStoreOutcome.NotAdmitted"/>.
+    /// The store is only called with a free throttle slot, so every call is bounded by the limits.
     /// </summary>
     Task<PublicFeedbackStoreResult> SubmitAsync(
-        string tokenHash, PublicFeedbackRecord record, bool admitNew, CancellationToken cancellationToken);
+        string tokenHash, PublicFeedbackRecord record, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -128,6 +120,27 @@ public interface IPublicFeedbackThrottle
     /// refused decision, or one whose slot has already left the window, changes nothing.
     /// </summary>
     void Release(string tokenHash, string clientAddressKey, PublicFeedbackThrottleDecision decision);
+}
+
+/// <summary>A submission this process stored or saw replayed: which link and business it belongs to.</summary>
+public sealed record PublicFeedbackAcceptedSubmission(int LinkId, int BusinessId);
+
+/// <summary>
+/// The in-memory record of submissions this process has accepted (issue #1425): which (token hash,
+/// request id) pairs were stored or recognised as retries in the last
+/// <see cref="Inventory.Domain.Feedback.CustomerFeedbackPolicy.ReplayWindow"/>. It lets a retry be
+/// answered with its original <c>202</c> while the limits are spent <em>without touching the
+/// database</em>, so an attempt the throttle refuses never takes the write lock. It is process
+/// memory, not a read of feedback rows: it holds only what this process itself wrote or confirmed,
+/// and a restart forgets it, like the throttle's counters.
+/// </summary>
+public interface IPublicFeedbackReplayMemory
+{
+    /// <summary>The accepted submission for this pair, or <c>null</c> when this process has none in the window.</summary>
+    PublicFeedbackAcceptedSubmission? Find(string tokenHash, Guid clientRequestId);
+
+    /// <summary>Records that this pair was stored or recognised as a retry of a stored row.</summary>
+    void Remember(string tokenHash, Guid clientRequestId, PublicFeedbackAcceptedSubmission submission);
 }
 
 /// <summary>What happened to one public submission, for the audit trail.</summary>

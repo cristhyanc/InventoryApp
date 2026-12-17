@@ -93,6 +93,21 @@ public static class CustomerFeedbackPolicy
     /// <summary>The window the three limits above count over.</summary>
     public static readonly TimeSpan ThrottleWindow = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// How long a retry of an accepted submission is recognised without the database while the
+    /// limits are spent: the 24 hours the issue promises the original answer for.
+    /// </summary>
+    public static readonly TimeSpan ReplayWindow = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// The most accepted submissions the replay memory holds: every new row the instance ceiling
+    /// admits across one replay window. Every entry is a row in the database and each one needed a free
+    /// slot to be recorded, so in normal use it never evicts; the cap (oldest out first) only
+    /// guarantees memory stays bounded whatever happens.
+    /// </summary>
+    public static readonly int ReplayMemoryCapacity =
+        SubmissionsPerInstancePerHour * (int)(ReplayWindow / ThrottleWindow);
+
     public const string CategoryRefusal =
         "Choose what the feedback is about: a product suggestion, restock, machine fault, payment issue or general feedback.";
 

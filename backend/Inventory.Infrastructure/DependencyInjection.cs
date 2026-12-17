@@ -397,6 +397,8 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IPublicFeedbackStore, EfPublicFeedbackStore>();
         services.AddSingleton<IPublicFeedbackThrottle>(provider =>
             new Feedback.InMemoryPublicFeedbackThrottle(provider.GetRequiredService<IClock>()));
+        services.AddSingleton<IPublicFeedbackReplayMemory>(provider =>
+            new Feedback.InMemoryPublicFeedbackReplayMemory(provider.GetRequiredService<IClock>()));
         // Provider machine linking (issue #742): the one adapter that writes
         // LocalMachine.ExternalMachineId, and the only reason the port above never does. Scoped like
         // every other adapter here: its authoritative read and its write are one transaction on the

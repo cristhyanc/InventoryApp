@@ -4665,7 +4665,9 @@ of the live Nayax fleet — so a business with no provider had no machines.
   selection code, a reply email address and, for a product suggestion, the product's name). A link
   that is off, replaced, on an inactive machine or in a business that is not active simply answers
   "This feedback link is not available." Sending is limited to 10 an hour per link, 30 an hour per
-  customer and 500 an hour overall. **No email is sent** to anybody; a reply email address is only
+  customer and 500 an hour overall; sending the same message again (a retry) is accepted without
+  counting against those limits (one exception right after a restart is described in
+  docs/architecture.md). **No email is sent** to anybody; a reply email address is only
   stored so the operator can reply by hand. Before the public form goes live, set the App Service's
   trusted proxy address (`ForwardedHeaders__KnownProxies__0`) as described in docs/architecture.md
   § Public customer feedback endpoints, so the per-customer limit counts each customer separately.
