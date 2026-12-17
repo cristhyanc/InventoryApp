@@ -65,6 +65,12 @@ public enum PublicFeedbackStoreOutcome
 
     /// <summary>The token names no usable link; nothing was written.</summary>
     Unavailable,
+
+    /// <summary>
+    /// The submission would have been a new row, but the caller did not admit new rows (its quota
+    /// was spent): the insert was rolled back and nothing was written.
+    /// </summary>
+    NotAdmitted,
 }
 
 /// <summary>
@@ -90,13 +96,19 @@ public interface IPublicFeedbackStore
     /// Inside one write transaction: reads the link, and only if it is usable inserts the feedback
     /// row with the business and machine taken from that link row. A second submission with the same
     /// request id for the same link writes nothing and answers <see cref="PublicFeedbackStoreOutcome.AlreadyStored"/>.
+    /// When <paramref name="admitNew"/> is <c>false</c> the store still recognises such a retry, but a
+    /// submission that would be a new row is rolled back and answered
+    /// <see cref="PublicFeedbackStoreOutcome.NotAdmitted"/>.
     /// </summary>
     Task<PublicFeedbackStoreResult> SubmitAsync(
-        string tokenHash, PublicFeedbackRecord record, CancellationToken cancellationToken);
+        string tokenHash, PublicFeedbackRecord record, bool admitNew, CancellationToken cancellationToken);
 }
 
-/// <summary>The throttle's decision for one submission.</summary>
-public sealed record PublicFeedbackThrottleDecision(bool Allowed, TimeSpan RetryAfter)
+/// <summary>
+/// The throttle's decision for one submission. An allowed decision carries the instant its slot was
+/// recorded at, so <see cref="IPublicFeedbackThrottle.Release"/> can give back exactly that slot.
+/// </summary>
+public sealed record PublicFeedbackThrottleDecision(bool Allowed, TimeSpan RetryAfter, DateTime? AcquiredAtUtc = null)
 {
     public static PublicFeedbackThrottleDecision Allow { get; } = new(true, TimeSpan.Zero);
 }
@@ -104,11 +116,18 @@ public sealed record PublicFeedbackThrottleDecision(bool Allowed, TimeSpan Retry
 /// <summary>
 /// The in-memory abuse limits of the submission route (issue #1425): per link token, per client
 /// address and one ceiling for the whole instance, each over a rolling hour. A submission is counted
-/// against all three only when all three allow it.
+/// against all three only when all three allow it. A slot is only kept by a submission that wrote a
+/// new row: a retry of one already stored gives its slot back.
 /// </summary>
 public interface IPublicFeedbackThrottle
 {
     PublicFeedbackThrottleDecision TryAcquire(string tokenHash, string clientAddressKey);
+
+    /// <summary>
+    /// Gives back the slot an allowed <paramref name="decision"/> took from all three windows. A
+    /// refused decision, or one whose slot has already left the window, changes nothing.
+    /// </summary>
+    void Release(string tokenHash, string clientAddressKey, PublicFeedbackThrottleDecision decision);
 }
 
 /// <summary>What happened to one public submission, for the audit trail.</summary>

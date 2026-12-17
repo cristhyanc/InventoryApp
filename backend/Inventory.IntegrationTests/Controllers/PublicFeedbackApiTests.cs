@@ -346,6 +346,97 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
     }
 
     /// <summary>
+    /// The limits count new rows, not requests: the same request id sent well past the per-link limit
+    /// is the original 202 every time, writes one row and spends one slot, so the link still has
+    /// room for exactly the rest of its new submissions.
+    /// </summary>
+    [Fact]
+    public async Task Repeating_one_request_id_past_the_per_link_limit_is_202_one_row_and_one_slot()
+    {
+        var (_, token) = await _factory.SeedLinkAsync(_factory.TradingBusinessId, "Lobby");
+        var client = _factory.Anonymous();
+        var body = Submission(token, Guid.NewGuid());
+
+        for (var i = 0; i < CustomerFeedbackPolicy.SubmissionsPerTokenPerHour + 2; i++)
+            await AssertReceivedAsync(await client.PostAsync(SubmitRoute, Body(body)));
+
+        Assert.Single(await _factory.FeedbackAsync());
+
+        for (var i = 1; i < CustomerFeedbackPolicy.SubmissionsPerTokenPerHour; i++)
+            await AssertReceivedAsync(await client.PostAsync(SubmitRoute, Body(Submission(token))));
+
+        AssertThrottled(await client.PostAsync(SubmitRoute, Body(Submission(token))));
+        Assert.Equal(CustomerFeedbackPolicy.SubmissionsPerTokenPerHour, (await _factory.FeedbackAsync()).Count);
+    }
+
+    [Fact]
+    public async Task A_retry_after_the_per_link_limit_is_spent_is_still_the_original_202()
+    {
+        var (_, token) = await _factory.SeedLinkAsync(_factory.TradingBusinessId, "Lobby");
+        var original = Submission(token, Guid.NewGuid());
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.1").PostAsync(SubmitRoute, Body(original)));
+        for (var i = 1; i < CustomerFeedbackPolicy.SubmissionsPerTokenPerHour; i++)
+            await AssertReceivedAsync(await _factory.Anonymous($"203.0.113.{i + 1}").PostAsync(SubmitRoute, Body(Submission(token))));
+
+        AssertThrottled(await _factory.Anonymous("203.0.113.100").PostAsync(SubmitRoute, Body(Submission(token))));
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.101").PostAsync(SubmitRoute, Body(original)));
+        AssertThrottled(await _factory.Anonymous("203.0.113.102").PostAsync(SubmitRoute, Body(Submission(token))));
+
+        Assert.Equal(CustomerFeedbackPolicy.SubmissionsPerTokenPerHour, (await _factory.FeedbackAsync()).Count);
+    }
+
+    /// <summary>
+    /// With the per-client limit spent, the client's retry is the original 202, while a new request
+    /// id - including the same id sent to a different link, which is not a retry of anything there -
+    /// and an unavailable token are still 429, so a throttled caller learns nothing about links.
+    /// </summary>
+    [Fact]
+    public async Task A_retry_after_the_per_client_limit_is_spent_is_202_and_only_a_true_retry_is()
+    {
+        var tokens = new List<string>();
+        for (var i = 0; i < 4; i++)
+            tokens.Add((await _factory.SeedLinkAsync(_factory.TradingBusinessId, $"Machine {i}")).Token);
+        var (otherLink, otherToken) = await _factory.SeedLinkAsync(_factory.OtherBusinessId, "B lobby");
+        var client = _factory.Anonymous("198.51.100.7");
+        var requestId = Guid.NewGuid();
+        var original = Submission(tokens[0], requestId);
+
+        await AssertReceivedAsync(await client.PostAsync(SubmitRoute, Body(original)));
+        for (var i = 1; i < CustomerFeedbackPolicy.SubmissionsPerClientPerHour; i++)
+            await AssertReceivedAsync(await client.PostAsync(SubmitRoute, Body(Submission(tokens[i % 4]))));
+
+        AssertThrottled(await client.PostAsync(SubmitRoute, Body(Submission(tokens[1]))));
+        await AssertReceivedAsync(await client.PostAsync(SubmitRoute, Body(original)));
+        AssertThrottled(await client.PostAsync(SubmitRoute, Body(Submission(tokens[1], requestId))));
+        AssertThrottled(await client.PostAsync(SubmitRoute, Body(Submission(otherToken, requestId))));
+        AssertThrottled(await client.PostAsync(SubmitRoute, Body(Submission(MachineFeedbackLinkPolicy.NewToken()))));
+
+        var rows = await _factory.FeedbackAsync();
+        Assert.Equal(CustomerFeedbackPolicy.SubmissionsPerClientPerHour, rows.Count);
+        Assert.Single(rows, row => row.ClientRequestId == requestId);
+        Assert.DoesNotContain(rows, row => row.LinkId == otherLink.Id || row.BusinessId == _factory.OtherBusinessId);
+    }
+
+    [Fact]
+    public async Task A_retry_after_the_instance_ceiling_is_spent_is_still_the_original_202()
+    {
+        _factory.UseInstanceCeiling(3);
+        var (_, token) = await _factory.SeedLinkAsync(_factory.TradingBusinessId, "Lobby");
+        var (_, otherToken) = await _factory.SeedLinkAsync(_factory.OtherBusinessId, "B lobby");
+        var original = Submission(token, Guid.NewGuid());
+
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.1").PostAsync(SubmitRoute, Body(original)));
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.2").PostAsync(SubmitRoute, Body(Submission(token))));
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.3").PostAsync(SubmitRoute, Body(Submission(otherToken))));
+
+        AssertThrottled(await _factory.Anonymous("203.0.113.4").PostAsync(SubmitRoute, Body(Submission(otherToken))));
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.5").PostAsync(SubmitRoute, Body(original)));
+        AssertThrottled(await _factory.Anonymous("203.0.113.6").PostAsync(SubmitRoute, Body(Submission(token))));
+
+        Assert.Equal(3, (await _factory.FeedbackAsync()).Count);
+    }
+
+    /// <summary>
     /// A caller connecting directly (not through the trusted proxy) cannot pick its throttle key by
     /// sending its own <c>X-Forwarded-For</c>: the header is ignored and every attempt counts against
     /// the address the connection really came from.
@@ -461,6 +552,12 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
 
     #endregion
 
+    private static async Task AssertReceivedAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal("{\"status\":\"received\"}", await response.Content.ReadAsStringAsync());
+    }
+
     private static void AssertThrottled(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
@@ -496,6 +593,9 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
         private readonly ResettableThrottle _throttle = new();
 
         public int OtherBusinessId { get; private set; }
+
+        /// <summary>Replaces this test's throttle with one whose instance-wide ceiling is <paramref name="perInstance"/>.</summary>
+        public void UseInstanceCeiling(int perInstance) => _throttle.Reset(perInstance);
 
         public HttpClient Anonymous(string peer = DefaultPeer, string? forwardedFor = null)
         {
@@ -590,12 +690,21 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
         {
             private InMemoryPublicFeedbackThrottle _inner = New();
 
-            public void Reset() => _inner = New();
+            public void Reset(int perInstance = CustomerFeedbackPolicy.SubmissionsPerInstancePerHour) => _inner = New(perInstance);
 
             public PublicFeedbackThrottleDecision TryAcquire(string tokenHash, string clientAddressKey) =>
                 _inner.TryAcquire(tokenHash, clientAddressKey);
 
-            private static InMemoryPublicFeedbackThrottle New() => new(new SystemClockForTests());
+            public void Release(string tokenHash, string clientAddressKey, PublicFeedbackThrottleDecision decision) =>
+                _inner.Release(tokenHash, clientAddressKey, decision);
+
+            private static InMemoryPublicFeedbackThrottle New(int perInstance = CustomerFeedbackPolicy.SubmissionsPerInstancePerHour) =>
+                new(
+                    new SystemClockForTests(),
+                    CustomerFeedbackPolicy.SubmissionsPerTokenPerHour,
+                    CustomerFeedbackPolicy.SubmissionsPerClientPerHour,
+                    perInstance,
+                    CustomerFeedbackPolicy.ThrottleWindow);
         }
 
         private sealed class SystemClockForTests : IClock

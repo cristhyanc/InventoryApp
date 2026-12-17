@@ -16797,9 +16797,20 @@ business, so it means exactly "one row per link and request id", and it holds be
 non-empty `website` field (hidden from people by the form) gets the same `202` and stores nothing.
 
 **Throttling** (`Inventory.Infrastructure.Feedback.InMemoryPublicFeedbackThrottle`, one singleton):
-per token hash 10, per client address 30 and per API instance 500 submissions per rolling hour;
-over any of them is `429` with `Retry-After` in seconds, and a refused attempt consumes nothing.
-Counters are **in memory**: a restart forgets them, and a second App Service instance would count
+per token hash 10, per client address 30 and per API instance 500 **new rows** per rolling hour;
+a new submission over any of them is `429` with `Retry-After` in seconds, and a refused attempt
+consumes nothing. A **retry is never throttled**: the same link and request id is the original `202`
+whether or not a slot is free, and an allowed retry gives back the slot it took
+(`IPublicFeedbackThrottle.Release`), so repeating one request id spends one slot in total. That
+needs no read of feedback rows - no new `IgnoreQueryFilters` path and no wider lease: when no slot is
+free the store still makes the same leased insert inside its `BEGIN IMMEDIATE` transaction, the
+unique index recognises a retry, and an insert that succeeds (a new submission) is rolled back and
+answered `429`. Before taking the write lock for that probe the link is read once without it, so a
+refused attempt with a token naming no usable link never queues behind writers; such an attempt, a
+refused honeypot hit and the same request id sent to a *different* link are all `429`, so a
+throttled caller learns nothing about links. The cost accepted: once the limits are spent, a refused
+attempt with a real (printed) token still takes the write lock briefly for the rolled-back insert,
+where before it touched nothing. Counters are **in memory**: a restart forgets them, and a second App Service instance would count
 separately, multiplying every limit - the API runs as one instance, and scaling out needs a shared
 store first. Lookups are not throttled (a token is 256 random bits and a lookup writes nothing).
 
