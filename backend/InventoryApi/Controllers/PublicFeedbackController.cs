@@ -105,10 +105,16 @@ public sealed class PublicFeedbackController : ControllerBase
     /// used for nothing else - never stored, never logged. A request with no address at all shares
     /// one key, which only makes its limit stricter.
     /// </summary>
-    private string ClientAddressKey() =>
-        HttpContext.Connection.RemoteIpAddress is { } address
-            ? (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString()
-            : "unknown";
+    private string ClientAddressKey()
+    {
+        var address = HttpContext.Connection.RemoteIpAddress;
+        if (address is null)
+        {
+            return "unknown";
+        }
+
+        return address.IsIPv4MappedToIPv6 ? address.MapToIPv4().ToString() : address.ToString();
+    }
 
     /// <summary>
     /// A plain fixed body rather than a problem document, so nothing per request (a trace id, for
