@@ -35,7 +35,9 @@ public sealed record MachineProfitabilityMachineFacts(
     int UncostedTransactionCount,
     decimal UncostedSalesAmount,
     int TransactionCount,
-    decimal CommissionPercent,
+    // The rate only when one percentage agreement charged every sale of the machine (issue #1420);
+    // null otherwise, so a machine charged per transaction never shows a made-up percentage.
+    decimal? CommissionPercent,
     decimal CommissionDue,
     bool CommissionComplete,
     decimal OperatingExpenses,

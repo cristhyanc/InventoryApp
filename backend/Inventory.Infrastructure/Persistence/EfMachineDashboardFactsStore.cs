@@ -68,17 +68,7 @@ public sealed class EfMachineDashboardFactsStore : IMachineDashboardFactsStore
                 .OrderBy(agreement => agreement.EffectiveFrom)
                 .ToListAsync(cancellationToken)
             : [];
-        var agreements = agreementEntities.Select(agreement => new CommissionAgreement(
-            agreement.Id,
-            agreement.SiteId,
-            agreement.EffectiveFrom,
-            agreement.EffectiveTo,
-            agreement.CommissionRate,
-            agreement.Frequency,
-            agreement.Basis,
-            agreement.PaymentDueDaysAfterPeriodEnd,
-            agreement.CreatedAt,
-            agreement.UpdatedAt)).ToList();
+        var agreements = agreementEntities.Select(agreement => agreement.ToDomain()).ToList();
 
         var today0 = await BuildPeriodFactsAsync(sales, agreements, siteId, window.Today, machineId, cancellationToken);
         var currentWeekFacts = await BuildPeriodFactsAsync(sales, agreements, siteId, window.CurrentWeek, machineId, cancellationToken);

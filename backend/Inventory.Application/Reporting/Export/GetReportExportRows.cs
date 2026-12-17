@@ -91,7 +91,8 @@ public sealed class GetReportExportRows
                 "NayaxProductCostPrice", "CostOfGoods", "CostingStatus", "CostSource",
                 "GrossProfit", "GrossMarginPercent", "DirectProfit",
                 "DirectMarginPercent", "FeeExGst", "FeeGST", "FeeIncGST", "FeeSource",
-                "CommissionRate", "CommissionBasis", "CommissionAmount", "TransactionStatusId",
+                "CommissionRate", "CommissionType", "AmountPerTransaction", "CommissionBasis",
+                "CommissionAmount", "TransactionStatusId",
                 "TransactionStatus", "IsCompleted", SalesDataAvailabilityHeader, SalesDataAsOfUtcHeader
             }
         };
@@ -110,7 +111,8 @@ public sealed class GetReportExportRows
             Number(x.NayaxProductCostPrice), Number(x.CostOfGoods), x.CostingStatus, x.CostSource,
             Number(x.GrossProfit), Number(x.GrossMarginPercent),
             Number(x.DirectProfit), Number(x.DirectMarginPercent), Number(x.FeeExGst), Number(x.FeeGst),
-            Number(x.FeeIncGst), x.FeeSource, Number(x.CommissionRate), x.CommissionBasis ?? string.Empty,
+            Number(x.FeeIncGst), x.FeeSource, Number(x.CommissionRate),
+            x.CommissionType ?? string.Empty, Number(x.AmountPerTransaction), x.CommissionBasis ?? string.Empty,
             Number(x.CommissionAmount), Number(x.TransactionStatusId), x.TransactionStatus, x.IsCompleted.ToString(),
             AvailabilityExportCells.State(availability), AvailabilityExportCells.AsOfUtc(availability)
         }));

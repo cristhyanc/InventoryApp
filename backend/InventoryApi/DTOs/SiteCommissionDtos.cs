@@ -4,8 +4,18 @@ using Inventory.Domain.FinancialConfiguration;
 
 namespace InventoryApi.DTOs;
 
-public record SiteCommissionAgreementDto(long SiteId, DateTime EffectiveFrom, DateTime? EffectiveTo, decimal CommissionRate,
-    CommissionFrequency Frequency, CommissionBasis Basis, int? PaymentDueDaysAfterPeriodEnd);
+/// <summary>
+/// A new site commission agreement.
+///
+/// <para>Issue #1420 added <paramref name="CommissionType"/> and <paramref name="AmountPerTransaction"/>
+/// and made the rate and basis optional. A body that names no type is a percentage agreement, read
+/// exactly as before - so the existing agreement form keeps working unchanged - and a per-transaction
+/// agreement carries an amount and neither a rate nor a basis. <c>SiteCommissionAgreementTermsPolicy</c>
+/// decides which combinations are accepted.</para>
+/// </summary>
+public record SiteCommissionAgreementDto(long SiteId, DateTime EffectiveFrom, DateTime? EffectiveTo, decimal? CommissionRate,
+    CommissionFrequency Frequency, CommissionBasis? Basis, int? PaymentDueDaysAfterPeriodEnd,
+    CommissionType? CommissionType = null, decimal? AmountPerTransaction = null);
 
 /// <summary>
 /// The date an existing agreement is to stop covering sales after, inclusive (issue #1254).
@@ -23,10 +33,14 @@ public record SiteCommissionAgreementDto(long SiteId, DateTime EffectiveFrom, Da
 /// start date, which is not what went wrong.
 /// </param>
 public record EndSiteCommissionAgreementDto([property: JsonRequired] DateTime EndDate);
-public record SiteCommissionMachineDto(long MachineId, string MachineName, int TransactionCount, decimal GrossSales, decimal CardSales, decimal CashSales, decimal EligibleSales, decimal CommissionDue, bool IsComplete = true, bool HasConfigurationGap = false, bool HasOverlap = false);
+public record SiteCommissionMachineDto(long MachineId, string MachineName, int TransactionCount, decimal GrossSales, decimal CardSales, decimal CashSales, decimal EligibleSales, decimal CommissionDue, bool IsComplete = true, bool HasConfigurationGap = false, bool HasOverlap = false)
+{
+    /// <summary>How many of this machine's sales a per-transaction agreement charged (issue #1420).</summary>
+    public int ChargedTransactionCount { get; init; }
+}
 public record SiteCommissionProductDto(string ProductName, int TotalVends, decimal TotalSales);
 public record SiteCommissionRowDto(long SiteId, string SiteName, DateTime PeriodStart, DateTime PeriodEnd, CommissionFrequency Frequency,
-    CommissionBasis Basis, decimal GrossSales, decimal CardSales, decimal CashSales, decimal EligibleSales, decimal CommissionRate,
+    CommissionBasis? Basis, decimal GrossSales, decimal CardSales, decimal CashSales, decimal EligibleSales, decimal? CommissionRate,
     decimal CommissionDue, IReadOnlyList<SiteCommissionMachineDto> Machines,
     IReadOnlyList<SiteCommissionProductDto> Products,
     string? DataQuality = null)
@@ -34,6 +48,18 @@ public record SiteCommissionRowDto(long SiteId, string SiteName, DateTime Period
     public bool HasConfigurationGap { get; init; }
     public bool HasOverlap { get; init; }
     public bool UsesMultipleRates { get; init; }
+
+    /// <summary>
+    /// The displayed agreement's type (issue #1420). A per-transaction agreement has a null
+    /// <c>CommissionRate</c> and <c>Basis</c> and carries <see cref="AmountPerTransaction"/> instead.
+    /// </summary>
+    public CommissionType CommissionType { get; init; }
+
+    /// <summary>The displayed per-transaction agreement's amount; null for a percentage one.</summary>
+    public decimal? AmountPerTransaction { get; init; }
+
+    /// <summary>How many of the site's sales a per-transaction agreement charged (issue #1420).</summary>
+    public int ChargedTransactionCount { get; init; }
 }
 public record SiteCommissionReportDto(DateTime From, DateTime To, IReadOnlyList<SiteCommissionRowDto> Rows)
 {

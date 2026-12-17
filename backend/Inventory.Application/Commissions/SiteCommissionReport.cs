@@ -13,7 +13,23 @@ public sealed record SiteCommissionMachineReportRow(
     decimal CommissionDue,
     bool IsComplete = true,
     bool HasConfigurationGap = false,
-    bool HasOverlap = false);
+    bool HasOverlap = false)
+{
+    /// <summary>
+    /// How many of this machine's sales a per-transaction agreement charged its amount on
+    /// (issue #1420); 0 when every sale was charged by percentage or by nothing.
+    /// </summary>
+    public int ChargedTransactionCount { get; init; }
+
+    /// <summary>
+    /// The rate, only when one percentage agreement charged every sale of this machine in the period
+    /// (issue #1420); 0 when the site has no agreement at all, which is a valid zero; and
+    /// <see langword="null"/> otherwise - a per-transaction agreement, two agreements, or a sale no
+    /// agreement covered - so no made-up percentage is ever shown. <see cref="CommissionDue"/> stays
+    /// the authoritative figure.
+    /// </summary>
+    public decimal? SinglePercentageRate { get; init; }
+}
 
 public sealed record SiteCommissionProductReportRow(
     string ProductName,
@@ -26,12 +42,12 @@ public sealed record SiteCommissionReportRow(
     DateTime PeriodStart,
     DateTime PeriodEnd,
     CommissionFrequency Frequency,
-    CommissionBasis Basis,
+    CommissionBasis? Basis,
     decimal GrossSales,
     decimal CardSales,
     decimal CashSales,
     decimal EligibleSales,
-    decimal CommissionRate,
+    decimal? CommissionRate,
     decimal CommissionDue,
     IReadOnlyList<SiteCommissionMachineReportRow> Machines,
     IReadOnlyList<SiteCommissionProductReportRow> Products,
@@ -39,7 +55,31 @@ public sealed record SiteCommissionReportRow(
 {
     public bool HasConfigurationGap { get; init; }
     public bool HasOverlap { get; init; }
+
+    /// <summary>
+    /// Whether the period's sales were charged on more than one set of terms - two rates, two
+    /// amounts per transaction, or a percentage and a per-transaction agreement (issue #1420 widened
+    /// it from rates alone).
+    /// </summary>
     public bool UsesMultipleRates { get; init; }
+
+    /// <summary>
+    /// The displayed agreement's type (issue #1420); <see cref="Inventory.Domain.FinancialConfiguration.CommissionType.Percentage"/>
+    /// for a site with no agreement, as before the type existed.
+    /// </summary>
+    public CommissionType CommissionType { get; init; } = CommissionType.Percentage;
+
+    /// <summary>
+    /// The displayed agreement's amount per transaction; <see langword="null"/> unless it is a
+    /// per-transaction agreement (issue #1420).
+    /// </summary>
+    public decimal? AmountPerTransaction { get; init; }
+
+    /// <summary>
+    /// How many of the site's sales in the period a per-transaction agreement charged its amount on
+    /// (issue #1420).
+    /// </summary>
+    public int ChargedTransactionCount { get; init; }
 }
 
 /// <summary>

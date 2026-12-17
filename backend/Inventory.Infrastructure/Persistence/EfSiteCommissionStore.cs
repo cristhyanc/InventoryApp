@@ -56,7 +56,7 @@ public sealed class EfSiteCommissionStore : ISiteCommissionStore
             .Where(agreement => !siteId.HasValue || agreement.SiteId == siteId.Value)
             .OrderBy(agreement => agreement.EffectiveFrom)
             .ToListAsync(cancellationToken))
-        .Select(ToDomain)
+        .Select(agreement => agreement.ToDomain())
         .ToList();
 
     public Task<bool> HasOverlappingAgreementAsync(
@@ -76,7 +76,7 @@ public sealed class EfSiteCommissionStore : ISiteCommissionStore
     {
         var entity = await _db.SiteCommissionAgreements.AsNoTracking()
             .FirstOrDefaultAsync(agreement => agreement.Id == agreementId, cancellationToken);
-        return entity is null ? null : ToDomain(entity);
+        return entity is null ? null : entity.ToDomain();
     }
 
     public async Task<CommissionAgreement> SetAgreementEndDateAsync(
@@ -93,7 +93,7 @@ public sealed class EfSiteCommissionStore : ISiteCommissionStore
         entity.EffectiveTo = endDate;
         entity.UpdatedAt = occurredAtUtc;
         await _db.SaveChangesAsync(cancellationToken);
-        return ToDomain(entity);
+        return entity.ToDomain();
     }
 
     public async Task<CommissionAgreement> AddAgreementAsync(
@@ -105,14 +105,16 @@ public sealed class EfSiteCommissionStore : ISiteCommissionStore
             SiteId = agreement.SiteId,
             EffectiveFrom = agreement.EffectiveFrom,
             EffectiveTo = agreement.EffectiveTo,
+            CommissionType = agreement.CommissionType,
             CommissionRate = agreement.CommissionRate,
+            AmountPerTransaction = agreement.AmountPerTransaction,
             Frequency = agreement.Frequency,
             Basis = agreement.Basis,
             PaymentDueDaysAfterPeriodEnd = agreement.PaymentDueDaysAfterPeriodEnd
         };
         _db.SiteCommissionAgreements.Add(entity);
         await _db.SaveChangesAsync(cancellationToken);
-        return ToDomain(entity);
+        return entity.ToDomain();
     }
 
     /// <summary>
@@ -130,17 +132,4 @@ public sealed class EfSiteCommissionStore : ISiteCommissionStore
 
         public ValueTask DisposeAsync() => _transaction.DisposeAsync();
     }
-
-    private static CommissionAgreement ToDomain(SiteCommissionAgreementEntity entity) =>
-        new(
-            entity.Id,
-            entity.SiteId,
-            entity.EffectiveFrom,
-            entity.EffectiveTo,
-            entity.CommissionRate,
-            entity.Frequency,
-            entity.Basis,
-            entity.PaymentDueDaysAfterPeriodEnd,
-            entity.CreatedAt,
-            entity.UpdatedAt);
 }

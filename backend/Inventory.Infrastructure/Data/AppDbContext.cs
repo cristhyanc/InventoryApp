@@ -1791,6 +1791,9 @@ public class AppDbContext : DbContext
         // Each business configures its own effective-dated fee rates.
         modelBuilder.Entity<NayaxProcessingFeeRate>().HasIndex(r => new { r.BusinessId, r.EffectiveFrom }).IsUnique();
         modelBuilder.Entity<SiteCommissionAgreement>().Property(x => x.CommissionRate).HasColumnType("decimal(18,4)");
+        // A per-transaction agreement's amount (issue #1420): whole cents, at most $10.00, checked by
+        // SiteCommissionAgreementTermsPolicy before it is stored.
+        modelBuilder.Entity<SiteCommissionAgreement>().Property(x => x.AmountPerTransaction).HasColumnType("decimal(18,2)");
         // SiteId is a remote Nayax identifier, so the agreement key must be scoped by business
         // as well: the same site id from two operator accounts is two different sites.
         modelBuilder.Entity<SiteCommissionAgreement>().HasIndex(x => new { x.BusinessId, x.SiteId, x.EffectiveFrom }).IsUnique();

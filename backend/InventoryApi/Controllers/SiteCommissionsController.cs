@@ -95,14 +95,20 @@ public sealed class SiteCommissionsController : ControllerBase
                     machine.CommissionDue,
                     machine.IsComplete,
                     machine.HasConfigurationGap,
-                    machine.HasOverlap)).ToList(),
+                    machine.HasOverlap)
+                {
+                    ChargedTransactionCount = machine.ChargedTransactionCount
+                }).ToList(),
                 row.Products.Select(product => new SiteCommissionProductDto(
                     product.ProductName, product.TotalVends, product.TotalSales)).ToList(),
                 row.DataQuality)
             {
                 HasConfigurationGap = row.HasConfigurationGap,
                 HasOverlap = row.HasOverlap,
-                UsesMultipleRates = row.UsesMultipleRates
+                UsesMultipleRates = row.UsesMultipleRates,
+                CommissionType = row.CommissionType,
+                AmountPerTransaction = row.AmountPerTransaction,
+                ChargedTransactionCount = row.ChargedTransactionCount
             }).ToList())
         {
             // An unusable provider is this business's state, not a failed call (issue #731): the
@@ -122,6 +128,12 @@ public sealed class SiteCommissionsController : ControllerBase
     public Task<IReadOnlyList<CommissionAgreement>> Agreements([FromQuery] long? siteId, CancellationToken ct) =>
         _getAgreements.Handle(siteId, ct);
 
+    /// <summary>
+    /// Adds an agreement. A body with no commission type is a percentage agreement, exactly as
+    /// before issue #1420; a per-transaction one carries an amount per transaction and no rate or
+    /// basis, and every refusal of those terms is a <c>400</c> carrying
+    /// <c>SiteCommissionAgreementTermsPolicy</c>'s own sentence, through <c>DomainExceptionHandler</c>.
+    /// </summary>
     [HttpPost("agreements")]
     public async Task<ActionResult<CommissionAgreement>> SaveAgreement(SiteCommissionAgreementDto dto, CancellationToken ct)
     {
@@ -135,7 +147,9 @@ public sealed class SiteCommissionsController : ControllerBase
                 dto.CommissionRate,
                 dto.Frequency,
                 dto.Basis,
-                dto.PaymentDueDaysAfterPeriodEnd),
+                dto.PaymentDueDaysAfterPeriodEnd,
+                dto.CommissionType,
+                dto.AmountPerTransaction),
             ct);
         return CreatedAtAction(nameof(Agreements), new { siteId = agreement.SiteId }, agreement);
     }

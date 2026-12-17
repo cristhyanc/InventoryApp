@@ -32,6 +32,11 @@ public readonly record struct TransactionRowResult(
     decimal? CommissionAmount,
     bool HasOverlappingCommission,
     bool CommissionUnavailable,
+    // The covering agreement's type and, for a per-transaction agreement, its amount (issue #1420).
+    // Null when no agreement covers the sale. CommissionRate and CommissionBasis are null for a
+    // per-transaction agreement, because it has neither.
+    CommissionType? CommissionType,
+    decimal? AmountPerTransaction,
     // True only when a persisted cost exists AND the sale is completed; gates GrossProfit.
     bool IsCosted,
     decimal? GrossProfit,
@@ -102,7 +107,9 @@ public static class TransactionRowPolicy
                         item.Basis,
                         null,
                         default,
-                        default)),
+                        default,
+                        item.CommissionType,
+                        item.AmountPerTransaction)),
                     sale.SiteId.Value,
                     sale.BusinessDate);
             }
@@ -130,6 +137,7 @@ public static class TransactionRowPolicy
         return new TransactionRowResult(
             feeExGst, feeGst, feeIncGst, feeSource, feeUnavailable,
             agreement?.CommissionRate, agreement?.Basis, commissionAmount, hasOverlappingCommission, commissionUnavailable,
+            agreement?.CommissionType, agreement?.AmountPerTransaction,
             isCosted,
             grossProfit, grossProfit.HasValue ? ReportingCalculations.PercentageOf(grossProfit.Value, sale.Sale) : null,
             directProfit, directProfit.HasValue ? ReportingCalculations.PercentageOf(directProfit.Value, sale.Sale) : null);

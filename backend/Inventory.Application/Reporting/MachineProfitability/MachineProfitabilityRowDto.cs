@@ -14,7 +14,9 @@ public record MachineProfitabilityRowDto(
     decimal SiteCommission = 0m,
     decimal? DirectProfit = null,
     decimal? DirectMarginPercent = null,
-    decimal CommissionPercent = 0m,
+    // Issue #1420: the rate only when one percentage agreement charged every sale of this machine in
+    // the period, otherwise null; SiteCommission stays the authoritative figure.
+    decimal? CommissionPercent = null,
     decimal CardSales = 0m,
     decimal CashSales = 0m)
 {

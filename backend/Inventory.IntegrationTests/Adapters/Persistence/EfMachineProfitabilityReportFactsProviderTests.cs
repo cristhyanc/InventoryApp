@@ -53,7 +53,12 @@ public class EfMachineProfitabilityReportFactsProviderTests
                         CommissionFrequency.Monthly, CommissionBasis.GrossSales, 0m, 0m, 0m, 0m, rate,
                         machines.Sum(machine => machine.Due),
                         machines.Select(machine => new SiteCommissionMachineReportRow(
-                            machine.MachineId, $"Machine {machine.MachineId}", 0, 0m, 0m, 0m, 0m, machine.Due)).ToList(),
+                            machine.MachineId, $"Machine {machine.MachineId}", 0, 0m, 0m, 0m, 0m, machine.Due)
+                        {
+                            // Each machine charged by the one percentage agreement at this rate
+                            // (issue #1420 moved CommissionPercent onto the machine row).
+                            SinglePercentageRate = rate,
+                        }).ToList(),
                         [])
                 ]));
         return mock.Object;
