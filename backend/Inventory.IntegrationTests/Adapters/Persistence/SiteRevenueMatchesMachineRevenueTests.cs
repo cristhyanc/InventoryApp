@@ -229,7 +229,7 @@ public class SiteRevenueMatchesMachineRevenueTests : IDisposable
     private async Task<MachineDashboardFacts> MachineFactsAsync(long machineId)
     {
         await using var db = TestAppDbContext.For(_options, BusinessId);
-        return await new EfMachineDashboardFactsStore(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar))
+        return await new EfMachineDashboardFactsStore(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar), Time.Calendar)
             .GetFactsAsync(machineId, SiteId, Time.Window, CancellationToken.None);
     }
 

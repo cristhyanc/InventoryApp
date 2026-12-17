@@ -190,8 +190,7 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                     !machineHasConfigurationGap && !machineHasOverlap, machineHasConfigurationGap, machineHasOverlap)
                 {
                     ChargedTransactionCount = machineChargedTransactions,
-                    SinglePercentageRate = SinglePercentageRate(
-                        machineAgreements, machineHasUncoveredSale, siteAgreements.Count),
+                    SinglePercentageRate = SinglePercentageRate(machineAgreements, machineHasUncoveredSale),
                 });
                 gross += machineGross;
                 card += machineCard;
@@ -248,14 +247,13 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
 
     /// <summary>
     /// The machine's rate for Machine Profitability's <c>CommissionPercent</c> (issue #1420): the
-    /// rate only when one percentage agreement charged every one of its sales; 0 when its site has
-    /// no agreement at all (a valid zero, as before); otherwise <see langword="null"/>.
+    /// rate only when one percentage agreement charged every one of its sales, and
+    /// <see langword="null"/> otherwise - including a site with no agreement at all, whose commission
+    /// is a valid zero amount but which has no rate to show.
     /// </summary>
     private static decimal? SinglePercentageRate(
-        IReadOnlySet<CommissionAgreement> agreements, bool hasUncoveredSale, int siteAgreementCount)
+        IReadOnlySet<CommissionAgreement> agreements, bool hasUncoveredSale)
     {
-        if (siteAgreementCount == 0)
-            return 0m;
         if (hasUncoveredSale || agreements.Count != 1)
             return null;
         var agreement = agreements.Single();

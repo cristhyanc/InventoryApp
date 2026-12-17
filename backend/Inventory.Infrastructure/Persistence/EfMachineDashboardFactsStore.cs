@@ -1,5 +1,6 @@
 using Inventory.Application.Machines;
 using Inventory.Application.NayaxProcessingFees;
+using Inventory.Application.Time;
 using Inventory.Domain.FinancialConfiguration;
 using Inventory.Domain.Machines;
 using Inventory.Domain.NayaxSqs;
@@ -21,11 +22,22 @@ public sealed class EfMachineDashboardFactsStore : IMachineDashboardFactsStore
 {
     private readonly AppDbContext _db;
     private readonly IGetNayaxProcessingFees _nayaxProcessingFees;
+    private readonly IBusinessCalendar _businessCalendar;
 
-    public EfMachineDashboardFactsStore(AppDbContext db, IGetNayaxProcessingFees nayaxProcessingFees)
+    /// <param name="db">The caller's business-scoped context.</param>
+    /// <param name="nayaxProcessingFees">The processing-fee use case each period's fees come from.</param>
+    /// <param name="businessCalendar">
+    /// The current business's calendar. A site commission agreement is effective-dated by business
+    /// date, so every sale's agreement - and the window of agreements loaded, and the coverage the
+    /// profitability status is judged on - is resolved from the sale's business date (AGENTS.md §
+    /// Site commissions, issues #1252 and #1420), never from the date of its stored UTC instant.
+    /// </param>
+    public EfMachineDashboardFactsStore(
+        AppDbContext db, IGetNayaxProcessingFees nayaxProcessingFees, IBusinessCalendar businessCalendar)
     {
         _db = db;
         _nayaxProcessingFees = nayaxProcessingFees;
+        _businessCalendar = businessCalendar;
     }
 
     public async Task<MachineDashboardFacts> GetFactsAsync(
@@ -59,7 +71,7 @@ public sealed class EfMachineDashboardFactsStore : IMachineDashboardFactsStore
 
         var agreementFrom = lastSales.Count == 0
             ? window.BusinessToday
-            : lastSales.Min(sale => sale.MachineAuthorizationTime.Date);
+            : lastSales.Min(sale => _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime));
         var agreementEntities = siteId.HasValue
             ? await _db.SiteCommissionAgreements.AsNoTracking()
                 .Where(agreement => agreement.SiteId == siteId.Value &&
@@ -102,9 +114,12 @@ public sealed class EfMachineDashboardFactsStore : IMachineDashboardFactsStore
             completedSales.Count > 0,
             siteId.HasValue,
             siteId.HasValue && agreements.Count > 0 && completedSales.Any(sale =>
-                agreements.Count(agreement => agreement.SiteId == siteId.Value &&
-                    agreement.EffectiveFrom.Date <= sale.MachineAuthorizationTime.Date &&
-                    (!agreement.EffectiveTo.HasValue || agreement.EffectiveTo.Value.Date >= sale.MachineAuthorizationTime.Date)) != 1));
+            {
+                var businessDate = _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime);
+                return agreements.Count(agreement => agreement.SiteId == siteId.Value &&
+                    agreement.EffectiveFrom.Date <= businessDate &&
+                    (!agreement.EffectiveTo.HasValue || agreement.EffectiveTo.Value.Date >= businessDate)) != 1;
+            }));
 
         return new MachineDashboardFacts(
             today0, currentWeekFacts, previousComparableWeekFacts, lastWeekFacts, monthToDateFacts, twoWeeksAgoFacts,
@@ -139,7 +154,11 @@ public sealed class EfMachineDashboardFactsStore : IMachineDashboardFactsStore
             CommissionAgreement? agreement;
             try
             {
-                agreement = EffectiveFinancialConfiguration.ResolveAgreement(agreements, resolvedSiteId, sale.MachineAuthorizationTime);
+                // Resolved by the sale's business date (issues #1252 and #1420), exactly as the
+                // Commission and Transactions reports resolve it: a 00:30 Sydney sale after a new
+                // agreement begins is still on the previous UTC date.
+                agreement = EffectiveFinancialConfiguration.ResolveAgreement(
+                    agreements, resolvedSiteId, _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime));
             }
             catch (InvalidOperationException)
             {

@@ -16312,10 +16312,16 @@ through bookkeeping, machine profitability and the reports dashboard). The domai
 entity and the transaction report's `EffectiveCommissionAgreement` carry the type and amount, and
 `SiteCommissionAgreement.ToDomain()` is the one entity-to-domain mapping those readers share.
 
-**Resolution, gaps and overlaps are unchanged.** The agreement is still resolved by each sale's
-business date (issue #1252), so a site that ends a 10% agreement on 31 December and starts $0.20
-per transaction on 1 January is charged 10% on 31 December sales and $0.20 per sale from 1 January.
-A configuration gap and an overlap make figures provisional for both types, no agreement is still a
+**Every consumer resolves the agreement by each sale's business date** (issue #1252), so a site that
+ends a 10% agreement on 31 December and starts $0.20 per transaction on 1 January is charged 10% on
+31 December sales and $0.20 per sale from 1 January. The machine dashboard
+(`EfMachineDashboardFactsStore`) was the one consumer that still used the date of the stored UTC
+instant - for the agreements it loaded, for each sale's agreement and for the coverage its
+profitability status is judged on - so a 00:30 Sydney sale after a new agreement began was charged
+the old terms there while the Commission and Transactions reports charged the new ones. Issue #1420
+gives it the business calendar (`IBusinessCalendar`, a constructor dependency) and resolves all three
+from the sale's business date, so every consumer agrees.
+Gaps and overlaps are otherwise unchanged: a configuration gap and an overlap make figures provisional for both types, no agreement is still a
 valid zero, and ending an agreement (issue #1254) works for either type with the same audit entry.
 
 **What the responses carry.** The agreements list returns `commissionType` and
@@ -16329,10 +16335,11 @@ used in this period; the displayed rate or amount is representative." The Transa
 and its CSV/XLSX export add `CommissionType` and `AmountPerTransaction` next to `CommissionRate`,
 which is empty for a per-transaction row. Machine Profitability's `CommissionPercent` (response and
 export) is now the machine's own rate only when **one percentage agreement charged every one of its
-sales** in the period, `0` when its site has no agreement at all (the valid zero, as before), and
-null otherwise - a per-transaction agreement, two agreements, or a sale no agreement covered - so a
-machine charged per transaction never shows a made-up percentage; `SiteCommission` stays the
-authoritative amount. Before this change it was the site's representative rate.
+sales** in the period, and null (an empty export cell, whatever the report's availability state)
+otherwise - a per-transaction agreement, two agreements, a sale no agreement covered, or a site with
+no agreement at all, whose `SiteCommission` is the valid zero amount but which has no rate - so no
+machine ever shows a made-up percentage; `SiteCommission` stays the authoritative amount. Before this
+change it was the site's representative rate, and 0 for a site with no agreement.
 
 **Migration.** `20261217013013_AddPerTransactionSiteCommission` adds `CommissionType` (`INTEGER NOT
 NULL DEFAULT 0`, so every existing agreement is `Percentage`) and a nullable
@@ -16352,7 +16359,11 @@ adds percentage agreements only and the report pages show a per-transaction row'
 sales, card and cash, the business-date switch, the existing 10% on $1,000 = $100, the Transactions
 report and export, bookkeeping and the reports dashboard, Machine Profitability and its export, the
 stored and listed agreement and the site products estimate),
-`EfMachineDashboardFactsStoreTests.Today_subtracts_a_per_transaction_commission_once_per_completed_sale`,
+`EfMachineDashboardFactsStoreTests` (a per-transaction commission once per completed sale, and an
+agreement that changes at Sydney midnight - percentage to per-transaction, amount change, rate change
+and back - charged alike by the dashboard, the Commission report and the Transactions report, plus the
+coverage status on an agreement's first Sydney morning), `PerTransactionSiteCommissionTests` also
+covering a site with no agreement (zero commission, no percentage, empty export cell),
 `SiteCommissionPerTransactionApiTests` (the real API pipeline: create, list, the no-type body, each
 refusal storing nothing, and ending one) and `AddPerTransactionSiteCommissionMigrationTests`.
 

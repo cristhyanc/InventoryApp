@@ -1,10 +1,16 @@
+using Inventory.Application.Commissions;
+using Inventory.Application.Nayax;
 using Inventory.Application.NayaxProcessingFees;
+using Inventory.Application.Reporting.Transactions;
 using Inventory.Application.Reporting.Shared;
 using Inventory.Domain.FinancialConfiguration;
 using Inventory.Domain.Machines;
 using Inventory.Infrastructure.Persistence;
 using Inventory.Infrastructure.Data;
 using Inventory.Infrastructure.Models;
+using Inventory.Infrastructure.Reporting.Persistence;
+using Inventory.Infrastructure.Sites;
+using Moq;
 using InventoryApi.Tests.Application.Time;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -172,7 +178,7 @@ public class EfMachineDashboardFactsStoreTests
         await db.SaveChangesAsync();
         var fees = new RecordingProcessingFees(TestFinancialUseCases.ProcessingFees(db, Time.Calendar));
 
-        var facts = await new EfMachineDashboardFactsStore(db, fees)
+        var facts = await new EfMachineDashboardFactsStore(db, fees, Time.Calendar)
             .GetFactsAsync(MachineId, SiteId, Time.Window, CancellationToken.None);
 
         Assert.Equal(11m, facts.PreviousComparableDayGrossRevenue);
@@ -272,7 +278,7 @@ public class EfMachineDashboardFactsStoreTests
         await db.SaveChangesAsync();
         var fees = new RecordingProcessingFees(TestFinancialUseCases.ProcessingFees(db, Time.Calendar));
 
-        var facts = await new EfMachineDashboardFactsStore(db, fees)
+        var facts = await new EfMachineDashboardFactsStore(db, fees, Time.Calendar)
             .GetFactsAsync(MachineId, SiteId, Time.Window, CancellationToken.None);
 
         Assert.Equal(20m, facts.PreviousDayGrossRevenue);
@@ -354,7 +360,7 @@ public class EfMachineDashboardFactsStoreTests
         await db.SaveChangesAsync();
         var fees = new RecordingProcessingFees(TestFinancialUseCases.ProcessingFees(db, Time.Calendar));
 
-        var facts = await new EfMachineDashboardFactsStore(db, fees)
+        var facts = await new EfMachineDashboardFactsStore(db, fees, Time.Calendar)
             .GetFactsAsync(MachineId, SiteId, Time.Window, CancellationToken.None);
 
         Assert.Equal(11m, facts.PreviousComparableMonthGrossRevenue);
@@ -479,8 +485,113 @@ public class EfMachineDashboardFactsStoreTests
         Assert.Equal(5.40m, facts.Today.ProfitInputs.NetSalesBeforeFees);
     }
 
+    public static TheoryData<string, CommissionType, decimal, CommissionType, decimal, decimal> MidnightAgreementChanges => new()
+    {
+        // The old agreement charged on the sale's UTC date (11 March) would be the wrong one in
+        // every case: the 01:00 sale belongs to Sydney's 12 March.
+        { "percentage to per-transaction", CommissionType.Percentage, 0.10m, CommissionType.PerTransaction, 0.30m, 0.30m },
+        { "per-transaction amount change", CommissionType.PerTransaction, 0.20m, CommissionType.PerTransaction, 0.30m, 0.30m },
+        { "percentage rate change", CommissionType.Percentage, 0.10m, CommissionType.Percentage, 0.20m, 1.20m },
+        { "per-transaction to percentage", CommissionType.PerTransaction, 0.30m, CommissionType.Percentage, 0.10m, 0.60m },
+    };
+
+    /// <summary>
+    /// Issue #1420 (and #1252): an agreement that changes at Sydney midnight is resolved by each
+    /// sale's business date on the machine dashboard too. The sale at 01:00 on Thursday 12 March in
+    /// Sydney is 14:00Z on Wednesday 11 March, so resolving from the stored instant's date charged it
+    /// under the agreement that ended on 11 March while the Commission and Transactions reports
+    /// charged the new one. All three are asked here for the same sale and must agree.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MidnightAgreementChanges))]
+    public async Task An_agreement_that_changes_at_Sydney_midnight_is_charged_alike_by_the_dashboard_and_the_reports(
+        string scenario, CommissionType oldType, decimal oldTerm, CommissionType newType, decimal newTerm, decimal expectedCommission)
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Db(connection))
+        {
+            seed.NayaxProcessingFeeRates.Add(new NayaxProcessingFeeRate
+            {
+                EffectiveFrom = new DateTime(2020, 1, 1),
+                FeeExGst = .20m
+            });
+            seed.SiteCommissionAgreements.AddRange(
+                Agreement(oldType, oldTerm, new DateTime(2025, 1, 1), new DateTime(2026, 3, 11)),
+                Agreement(newType, newTerm, new DateTime(2026, 3, 12), null));
+            seed.NayaxSales.Add(CardSale(1, TodayInSydney, settlementValue: 6m, costOfGoodsSold: 3m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Db(connection);
+        var facts = await Store(db).GetFactsAsync(MachineId, SiteId, Time.Window, CancellationToken.None);
+        var businessToday = new DateTime(2026, 3, 12);
+        var commission = Assert.Single((await CommissionReport(db)
+            .Handle(businessToday, businessToday, null, CancellationToken.None)).Rows);
+        var transaction = Assert.Single((await new GetTransactionSalesReport(
+                new EfTransactionSalesReportFactsProvider(db, Time.Calendar, Fleet()))
+            .Handle(new TransactionSalesFilterDto(From: businessToday, To: businessToday), CancellationToken.None)).Rows);
+
+        Assert.True(expectedCommission == commission.CommissionDue, $"{scenario}: Commission report {commission.CommissionDue}.");
+        Assert.True(expectedCommission == transaction.CommissionAmount, $"{scenario}: Transactions report {transaction.CommissionAmount}.");
+        Assert.False(facts.Today.ProfitInputs.ResolutionUnavailable, scenario);
+        Assert.True(
+            6m - 3m - expectedCommission == facts.Today.ProfitInputs.NetSalesBeforeFees,
+            $"{scenario}: dashboard net sales {facts.Today.ProfitInputs.NetSalesBeforeFees}.");
+        Assert.False(facts.StatusInputs.SiteCommissionCoverageAmbiguousOrMissing, scenario);
+    }
+
+    /// <summary>
+    /// The coverage the profitability status is judged on uses the business date too: a sale at
+    /// 01:00 Sydney on the first day of an agreement that starts that day is covered, although its
+    /// UTC date is the day before the agreement starts.
+    /// </summary>
+    [Fact]
+    public async Task An_agreement_starting_on_the_sales_Sydney_date_covers_it_although_its_UTC_date_is_earlier()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using var db = Db(connection);
+        db.NayaxProcessingFeeRates.Add(new NayaxProcessingFeeRate
+        {
+            EffectiveFrom = new DateTime(2020, 1, 1),
+            FeeExGst = .20m
+        });
+        db.SiteCommissionAgreements.Add(Agreement(CommissionType.PerTransaction, 0.30m, new DateTime(2026, 3, 12), null));
+        db.NayaxSales.Add(CardSale(1, TodayInSydney, settlementValue: 6m, costOfGoodsSold: 3m));
+        await db.SaveChangesAsync();
+
+        var facts = await Store(db).GetFactsAsync(MachineId, SiteId, Time.Window, CancellationToken.None);
+
+        Assert.False(facts.StatusInputs.SiteCommissionCoverageAmbiguousOrMissing);
+        Assert.False(facts.Today.ProfitInputs.ResolutionUnavailable);
+        Assert.Equal(2.70m, facts.Today.ProfitInputs.NetSalesBeforeFees);
+    }
+
+    private static SiteCommissionAgreement Agreement(CommissionType type, decimal term, DateTime from, DateTime? to) =>
+        type == CommissionType.PerTransaction
+            ? new SiteCommissionAgreement
+            {
+                SiteId = SiteId, EffectiveFrom = from, EffectiveTo = to,
+                CommissionType = CommissionType.PerTransaction, CommissionRate = null, Basis = null, AmountPerTransaction = term,
+            }
+            : new SiteCommissionAgreement
+            {
+                SiteId = SiteId, EffectiveFrom = from, EffectiveTo = to,
+                CommissionType = CommissionType.Percentage, CommissionRate = term, Basis = CommissionBasis.GrossSales,
+            };
+
+    private static GetSiteCommissionReport CommissionReport(AppDbContext db) =>
+        new(Fleet(), new EfSiteCommissionStore(db), new SiteNameResolver(), Time.Calendar);
+
+    private static INayaxLynxClient Fleet()
+    {
+        var nayax = new Mock<INayaxLynxClient>();
+        nayax.Setup(x => x.GetMachinesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<NayaxMachine> { new() { MachineID = MachineId, CustomerID = SiteId } });
+        return nayax.Object;
+    }
+
     private static EfMachineDashboardFactsStore Store(AppDbContext db) =>
-        new(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar));
+        new(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar), Time.Calendar);
 
     /// <summary>
     /// The production fee use case with every business-day period it was asked for recorded, so a

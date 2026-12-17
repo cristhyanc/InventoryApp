@@ -23,9 +23,9 @@ public sealed record SiteCommissionMachineReportRow(
 
     /// <summary>
     /// The rate, only when one percentage agreement charged every sale of this machine in the period
-    /// (issue #1420); 0 when the site has no agreement at all, which is a valid zero; and
-    /// <see langword="null"/> otherwise - a per-transaction agreement, two agreements, or a sale no
-    /// agreement covered - so no made-up percentage is ever shown. <see cref="CommissionDue"/> stays
+    /// (issue #1420), and <see langword="null"/> otherwise - a per-transaction agreement, two
+    /// agreements, a sale no agreement covered, or a site with no agreement at all (whose commission
+    /// is a valid zero amount, with no rate) - so no made-up percentage is ever shown. <see cref="CommissionDue"/> stays
     /// the authoritative figure.
     /// </summary>
     public decimal? SinglePercentageRate { get; init; }
