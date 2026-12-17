@@ -4640,7 +4640,8 @@ of the live Nayax fleet — so a business with no provider had no machines.
   other machine says, in the server's own words, what refers to it — "This machine cannot be deleted
   because its history refers to it (2 machine stock counts, 1 operating expense)" — and is
   deactivated instead. What counts as history is a machine stock count, a stock movement (a refill
-  included), a pick-list refill or an operating expense; **none of that history is ever deleted
+  included), a pick-list refill, an operating expense or customer feedback sent through its link
+  (issue #1425); **none of that history is ever deleted
   along with the machine**, which is exactly why a machine with any of them is refused. The one thing
   that does go with it is the machine's customer feedback link (below), so its sticker stops working.
   A machine from Nayax is never offered Delete.
@@ -4657,7 +4658,17 @@ of the live Nayax fleet — so a business with no provider had no machines.
   turned on for an inactive machine, and an inactive machine's link does not accept feedback. Every
   change sends the version of the link you were looking at, so if somebody else changed it first you
   are told to reload rather than overwriting their change. The customer page, the sticker printing
-  and the feedback inbox are later parts (#1425, #1412, #1415, #1413).
+  and the feedback inbox are later parts (#1412, #1415, #1413).
+- **Customer feedback API** (issue #1425). The only endpoints anyone can call without signing in:
+  `POST /api/public/feedback/lookup` (send the link's token, get back only the label customers see)
+  and `POST /api/public/feedback/submissions` (category, message, and optionally a star rating, the
+  selection code, a reply email address and, for a product suggestion, the product's name). A link
+  that is off, replaced, on an inactive machine or in a business that is not active simply answers
+  "This feedback link is not available." Sending is limited to 10 an hour per link, 30 an hour per
+  customer and 500 an hour overall. **No email is sent** to anybody; a reply email address is only
+  stored so the operator can reply by hand. Before the public form goes live, set the App Service's
+  trusted proxy address (`ForwardedHeaders__KnownProxies__0`) as described in docs/architecture.md
+  § Public customer feedback endpoints, so the per-customer limit counts each customer separately.
 - **A machine from Nayax is renamed, deactivated and deleted in Nayax, not here.** The list offers no
   Rename, Deactivate or Delete on a row marked "From Nayax", and the API refuses all three with `400`
   and the sentence "This machine comes from Nayax and cannot be renamed here. Nothing was saved." (or

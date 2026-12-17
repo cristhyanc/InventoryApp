@@ -125,6 +125,16 @@ public sealed class BusinessScopeMiddleware
         ISupportSessionAccessor supportSessionAccessor,
         MemberProfileRefreshRequestScheduler memberProfileRefreshScheduler)
     {
+        // The two anonymous customer feedback routes (issue #1425) resolve no business at all, signed
+        // in or not: a member of the public has none, and a signed-in member who opens a sticker's
+        // link is a member of the public there too. The scope stays denied, which is what the
+        // customer feedback write lease requires; the business is read off the link row instead.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<PublicFeedbackEndpointAttribute>() is not null)
+        {
+            await _next(context);
+            return;
+        }
+
         if (context.User.Identity is not { IsAuthenticated: true })
         {
             await _next(context);

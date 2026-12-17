@@ -1783,7 +1783,7 @@ Authentication answers "who is this?". Tenant ownership answers "whose data is t
 
 **The fourth reviewed write is the Super Admin's review of the shared price catalogue (issue #928), and it is the second one's rule for the other decider.** `AppDbContext.BeginPriceCatalogueReview()` opens a lease under which `BusinessOwnershipEnforcer` accepts **updates to `Status`, `MasterProductId`, `MatchSource` and `UpdatedAtUtc` of `ProductPriceTracking` rows and nothing else** — the same written-out column set the matching window uses, asserted as a *set* rather than a lower bound, so the ownership key, the product, the waiting key and the captured search text are all outside it. One entity type, one state (an update: this surface can no more create or withdraw a business's request to be priced than a matcher can), four columns, one save. It names no business, because a match and an undo of one are decided for a waiting *key* and the mappings that carry it may belong to any number of businesses; what bounds it is *what may be written*. Issue #1051's undo of a match a business made itself is that same window and not a fifth one: the same four columns of the same entity type, decided for a `(waiting key, master product)` pair. The method is `internal`, its only caller is `EfPriceCatalogueReviewStore`, a lease may be taken only while the scope is `Denied`, and never beside another lease. It is a **separate window** from the matching one rather than a second caller of it, deliberately: each lease in that context names the one adapter that may take it, so "who may write a mapping's match columns?" has two answers with two issues behind them instead of one answer that has quietly grown a caller. A **fifth** denied-scope write exception, a lease taken anywhere else, or a wider entity set in any of the four is a boundary change needing its own reviewed issue. See [Super Admin review of the supplier price catalogue](#super-admin-review-of-the-supplier-price-catalogue-issue-928).
 
-**The eight reviewed `IgnoreQueryFilters` paths in a request, each with its own issue (issues #544, #983, #924, #941, #982, #977, #928, #1101 and #1164).** Six are described here; the **seventh** is the Super Admin's record of a business's Nayax SQS sender, described with the surface it serves in [Nayax SQS sender identity](#nayax-sqs-sender-identity-issue-1101), and the **eighth** is the Super Admin's view of one business's monthly receipt-scan count, described in [Receipt scanning](#receipt-scanning-issue-975) — one business-pinned statement projecting one integer, read-only, with no write lease of any kind. The first is the Super Admin's business directory: it reports whether each business has stored Nayax credentials and the connection status stored beside them, `BusinessNayaxConnection` is tenant-owned, and the request carries a denied scope — so the central filter matches none of its rows and those facts are otherwise unreadable. `EfPlatformBusinessDirectoryStore` makes exactly one `IgnoreQueryFilters` statement, projecting `BusinessId` and `Status` alone (the second added by issue #983 under the repository owner's approval — see [The business's Nayax connection status](#the-businesss-nayax-connection-status-issue-983)), and the rest of the adapter is ordinary reads and writes of the structurally non-tenant-owned tables. It is a *narrowed* exception rather than a loosened rule: what it reads is the ownership key, which is not business data, and one stored status that says how usable a connection was at its last test — no credential column, and nothing a business trades, buys, sells, counts or costs — and the alternatives — an unscoped request context, a second read-only cross-business connection, or resolving each business into the request scope in turn — were each strictly worse. See [Super Admin businesses API](#super-admin-businesses-api-issue-544).
+**The reviewed `IgnoreQueryFilters` paths in a request, each with its own issue (issues #544, #983, #924, #941, #982, #977, #928, #1101, #1164 and #1425).** There are nine: the ninth, and the twelfth reviewed read overall, is the anonymous customer feedback link read of issue #1425 - one statement finding a `MachineFeedbackLinks` row by its token hash and projecting the link id, business id, machine id, public label and a usable flag, described in [Public customer feedback endpoints](#public-customer-feedback-endpoints-issue-1425). Of the first eight, six are described here; the **seventh** is the Super Admin's record of a business's Nayax SQS sender, described with the surface it serves in [Nayax SQS sender identity](#nayax-sqs-sender-identity-issue-1101), and the **eighth** is the Super Admin's view of one business's monthly receipt-scan count, described in [Receipt scanning](#receipt-scanning-issue-975) — one business-pinned statement projecting one integer, read-only, with no write lease of any kind. The first is the Super Admin's business directory: it reports whether each business has stored Nayax credentials and the connection status stored beside them, `BusinessNayaxConnection` is tenant-owned, and the request carries a denied scope — so the central filter matches none of its rows and those facts are otherwise unreadable. `EfPlatformBusinessDirectoryStore` makes exactly one `IgnoreQueryFilters` statement, projecting `BusinessId` and `Status` alone (the second added by issue #983 under the repository owner's approval — see [The business's Nayax connection status](#the-businesss-nayax-connection-status-issue-983)), and the rest of the adapter is ordinary reads and writes of the structurally non-tenant-owned tables. It is a *narrowed* exception rather than a loosened rule: what it reads is the ownership key, which is not business data, and one stored status that says how usable a connection was at its last test — no credential column, and nothing a business trades, buys, sells, counts or costs — and the alternatives — an unscoped request context, a second read-only cross-business connection, or resolving each business into the request scope in turn — were each strictly worse. See [Super Admin businesses API](#super-admin-businesses-api-issue-544).
 
 The second is the collector work list (issue #924): `EfPriceCatalogueWorkListStore` reads `ProductPriceTracking` across businesses, projecting the waiting key, the search name, the unit label and the master product id — **a product description, and nothing that says whose product it is**. It is the exception issue #923 left for #924 to review, and it is narrowed in the same four directions the first one is: one table, one projection, read-only, and reachable from exactly one endpoint, which no person can call at all. See [Collector work list](#collector-work-list-issue-924).
 
@@ -1827,7 +1827,7 @@ A role that nothing checks is a label. Issue #525 is where the capability table 
 
 **Controllers reference capabilities, never roles.** Which roles hold a capability is `RoleCapabilities`'s single answer, and it is the same answer `GET /api/me/access` reports, so the API and the frontend's rendering decisions cannot disagree. An architecture test fails the build if any controller attribute names a `BusinessRole` at all.
 
-**A business's *plan* is a separate requirement and not a sixth authorization class** (issue #967). `[RequirePlan(PlanFeature.X)]` is an MVC authorization filter rather than an `AuthorizeAttribute`, so it is evaluated *after* this middleware has finished: a capability refusal stays the bare `403` described here and a plan is only ever asked about for a caller the role already allowed. The five classes above are unchanged and a plan grants none of them — see [Plan enforcement on reports and Nayax operations](#plan-enforcement-on-reports-and-nayax-operations-issue-967).
+**A business's *plan* is a separate requirement and not a sixth authorization class** (issue #967). `[RequirePlan(PlanFeature.X)]` is an MVC authorization filter rather than an `AuthorizeAttribute`, so it is evaluated *after* this middleware has finished: a capability refusal stays the bare `403` described here and a plan is only ever asked about for a caller the role already allowed. The classes above are unchanged and a plan grants none of them — see [Plan enforcement on reports and Nayax operations](#plan-enforcement-on-reports-and-nayax-operations-issue-967).
 
 **The role comes from the request's memoised membership resolution.** The handler resolves it through `ICurrentBusinessProvider` — the same per-request scoped provider `BusinessScopeMiddleware` uses — so the capability decision and the business the request then acts in come from one membership lookup and cannot disagree, and a role change applies on the member's next request exactly as it already did. Resolving it in the handler rather than reading a `BusinessScope` the middleware published is deliberate: `UseAuthorization()` runs **before** `UseMiddleware<BusinessScopeMiddleware>()`, so a policy that waited for the published scope would be able to pass before any membership had been checked. This is the same reasoning the diagnostics bypass follows in re-evaluating its own policy instead of inferring one from pipeline position. The order is stated in `Program.cs` and pinned by `CapabilityAuthorizationApiTests`; the handler's independence from it is pinned by `BusinessCapabilityAuthorizationHandlerTests`.
 
@@ -1841,7 +1841,7 @@ A role that nothing checks is a label. Issue #525 is where the capability table 
 
 **What this slice applies.** `Dashboard.View` on `DashboardController` and `GET /api/business/current`; `PickList.View` on `PickListController`; `Inventory.Operate` on `ProductsController`, `CategoriesController`, `InventoryCountController`, `StockController`, `StockHistoryController`, `MachinesController` (Sync Restock included) and `SitesController`; `Purchasing.Operate` on `PurchasesController`, `SupplierOrdersController` and `SuppliersController`, with the supplier GST-default edit on `Suppliers.ManageGstDefaults`. Every role holds all of these except the GST-default edit, which an Operator does not — so for the single live business, whose every member is an Owner, nothing a member reaches changes.
 
-**Five endpoint classes, and nothing else.** `EndpointAuthorizationClassificationTests` (`backend/Inventory.IntegrationTests/Architecture/`) walks every action on every controller and recognises exactly five ways an endpoint may be authorized:
+**Six endpoint classes, and nothing else.** `EndpointAuthorizationClassificationTests` (`backend/Inventory.IntegrationTests/Architecture/`) walks every action on every controller and recognises exactly six ways an endpoint may be authorized:
 
 1. **A capability policy** — `[RequireCapability(...)]` on the action or its controller. This is what a business endpoint normally is.
 2. **The platform-admin surface** — `PlatformAdminPolicy` *and* `PlatformDiagnosticsEndpointAttribute` together (issue #336 for the read-only diagnostics API, #544 and #545 for the Super Admin businesses API, #550 for the support-session control endpoints, #982 for the manual plan grant: one class, one marker and one policy for all of them). Both halves are required, and such an endpoint declares no capability: `PlatformAdminPolicy` is satisfied by a configured Entra `(tid, oid)` pair that is deliberately not a membership row, so a capability there would be unsatisfiable for the only caller it exists for — and a diagnostics endpoint that declared one would be inviting a business role into a cross-business path. The test asserts both directions, and `CapabilityPolicyCompositionTests` asserts the policies themselves: `PlatformAdminPolicy` holds no capability requirement and no capability policy holds a platform-admin requirement.
@@ -1849,7 +1849,9 @@ A role that nothing checks is a label. Issue #525 is where the capability table 
 4. **`GET /api/me/access`** — one endpoint, named explicitly rather than marked, because a marker would be a mechanism somebody could reuse. A member must be able to ask what they may do whatever role they hold.
 5. **The price collector surface** — `PriceCollectorPolicy` *and* `PriceCollectorEndpointAttribute` together, on a route named in that test's own collector allowlist (issue #924, parent #817; today `GET api/price-collector/work`, issue #937's three result routes — `POST api/price-collector/results`, `POST api/price-collector/work-items/{workItemId}/outcome` and `POST api/price-collector/runs/{runId}/complete` — and issue #941's `POST api/price-collector/matches`). Both halves are required, on exactly the terms class 2 states, and such an endpoint declares **neither** a capability **nor** `[RequiredScope]`. This is the fifth class because it is the first caller that is not a person: an app-only Entra token, pinned to one tenant and one client application, carrying the `PriceCollector.Run` application role and no delegated scope at all. None of the four classes above can express that — each of them requires `[RequiredScope("access_as_user")]`, which a token with no `scp` can never satisfy, and the capability and platform-admin classes both answer a question about a *person* (which role do they hold; are they the configured administrator) that has no answer here. The endpoint additionally names its own authentication scheme, and that test asserts no other endpoint in the API names it. See [The price collector's app-only path](#the-price-collectors-app-only-path-issue-924), [Collector work list](#collector-work-list-issue-924) and [Collector product matching](#collector-product-matching-issue-941).
 
-The classes are asserted to be mutually exclusive, and that there are exactly five. **The fifth is the one deliberate addition to this list, and it arrived the way that test's remarks said a fifth would have to**: a reviewed boundary decision recorded here and in that test together, under the owner's design on issue #817, rather than a kind that quietly appeared. A sixth is the same decision again. The test also proves no public controller method escapes the rule by carrying no HTTP method attribute.
+6. **The public customer feedback surface** — `[AllowAnonymous]` *and* `PublicFeedbackEndpointAttribute` together, on a route named in that test's closed public allowlist (issue #1425, the repository owner's decision D1 of 14 December 2026; exactly `POST api/public/feedback/lookup` and `POST api/public/feedback/submissions`). It is the only anonymous surface in the API: the test fails for any other `[AllowAnonymous]` endpoint and for any other method on these two routes, and a marked endpoint declares no capability, policy, scope or other marker. See [Public customer feedback endpoints](#public-customer-feedback-endpoints-issue-1425).
+
+The classes are asserted to be mutually exclusive, and that there are exactly six. **The fifth and the sixth are the deliberate additions to this list, and each arrived the way that test's remarks said one would have to**: a reviewed boundary decision recorded here and in that test together - under the owner's design on issue #817 for the fifth, and the owner's decision D1 on issue #1425 for the sixth - rather than a kind that quietly appeared. A seventh is the same decision again. The test also proves no public controller method escapes the rule by carrying no HTTP method attribute.
 
 **There is no pending list.** Issue #525 left the twelve controllers it did not reach on a temporary `PendingClassification` list inside that test, as a named record of what was still open rather than an exemption. Issue #526 classified all twelve and **deleted the list**, so the rule above now holds for every action on every controller with no exception. There is nothing to add a controller to, and no such list may be reintroduced: a new endpoint fails the build until the same pull request decides what it requires.
 
@@ -16720,6 +16722,8 @@ current row with a new token, the same label, on/off state and `DisabledAtUtc`, 
 `CreatedAtUtc` set to the rotation instant, and the next revision - two statements in one
 transaction, so the one-current-link index never sees two current rows.
 
+**Machine deletion.** Since issue #1425 a machine that has received customer feedback is not deletable: `LocalMachineDeletionReferences` counts its `CustomerFeedback` rows and the refusal says to deactivate it instead, and the feedback rows' restricted foreign keys on the machine and the link are the database's own backstop.
+
 **Tests.** `EfMachineFeedbackLinkStoreTests` (the store against the relational schema, including the
 lifecycle instants at distinct clock readings), `MachineFeedbackLinkConcurrencyTests` (a SQLite file
 with one connection per caller: a revision made stale by another committed change, two changes from
@@ -16735,6 +16739,121 @@ can reach the log.
 **Migration.** `AddMachineFeedbackLinks` is additive: one table and its three indexes, no backfill
 (every machine starts with no link, which is "off"). Rolling it back drops the table, losing only the
 links, which stops every printed sticker working.
+
+#### Public customer feedback endpoints (issue #1425)
+
+Second child of [Parent] #1424. A member of the public who scans a machine's sticker can see which
+machine the link is for and send private feedback to its operator, without an account. This is the
+bounded exception the repository owner approved on 14 December 2026 (decision D1), and nothing else:
+**a sixth endpoint authorization class with two routes, a fourth (write-only) way to resolve a
+business, the twelfth reviewed `IgnoreQueryFilters` read and the seventh denied-scope write lease.**
+No operator inbox, Angular form, QR image, email or Nayax call is part of it; on 17 December 2026 the
+owner decided that no email is sent at all (new feedback reaches the operator through an admin page
+and a Dashboard alert, later issues), and that the optional reply email is kept so the operator can
+reply by hand.
+
+**The two routes.** Both `POST`, on `PublicFeedbackController` (`api/public/feedback`), carrying
+`[AllowAnonymous]` and `PublicFeedbackEndpointAttribute` (class 6 of
+[Capability authorization](#capability-authorization-issue-525)). The token is in the **JSON body**,
+never the path or query, so no request log records it; any unmapped JSON field is refused with `400`
+(`[JsonUnmappedMemberHandling(Disallow)]`), so a body that names a business or a machine never binds.
+
+- `POST api/public/feedback/lookup` `{ token }` answers `200 { publicLabel }` and nothing else: no
+  business name, machine name, id or site.
+- `POST api/public/feedback/submissions` `{ token, clientRequestId, category, message, rating?,
+  selectionCode?, replyEmail?, productName?, website? }` answers `202 { status: "received" }`.
+- Every unavailable case - an unknown, disabled or retired token, an inactive machine, a business
+  that is not `Active`, a blank or oversized token - is `404 { message: "This feedback link is not
+  available." }`, byte-identical on both routes. The lookup takes the same single statement for every
+  case except a blank or oversized token, which is answered without a read.
+
+**Business resolution and the scope.** `BusinessScopeMiddleware` resolves no business for a marked
+endpoint, signed in or not, so the request always carries a **denied** `BusinessScope` and every
+tenant query filter matches nothing. `PublicFeedback` (`Inventory.Application.Feedback.Public`) hashes
+the token (`MachineFeedbackLinkPolicy.HashToken`) and asks `IPublicFeedbackStore`.
+`EfPublicFeedbackStore` makes the **one reviewed `IgnoreQueryFilters` read**: the `MachineFeedbackLinks`
+row with that `TokenHash`, projected to link id, business id, machine id, public label and one usable
+flag (enabled, `RetiredAtUtc` null, the machine active, the business `Active`). Token hashes are unique
+per business, not globally; if more than one row matches, the lookup fails closed as unavailable. A
+submission makes that read inside one `BEGIN IMMEDIATE` transaction and inserts the feedback row
+through `AppDbContext.BeginCustomerFeedbackWrite(businessId)` with the business id the link row
+carried: **one entity type, inserts only, one business, one `SaveChanges`, denied scope only, never
+beside another lease**, enforced by `BusinessOwnershipEnforcer.EnforceCustomerFeedbackWrite`, which
+stamps the key itself and still runs relationship enforcement. The request never supplies a business,
+machine or link id, and nothing on this path reads a feedback row back.
+
+**Validation** (`Inventory.Domain.Feedback.CustomerFeedbackPolicy`; refusals are fixed sentences that
+repeat nothing the sender typed): category exactly one of `ProductSuggestion`, `Restock`,
+`MachineFault`, `PaymentIssue`, `General`; message trimmed, 1-1000 characters, stored as plain text;
+rating optional, whole number 1-5; selection code optional, trimmed, at most 20; reply email optional,
+one plain address with a dotted domain, at most 254; product name required (1-120) for
+`ProductSuggestion` and refused for every other category; `clientRequestId` a non-empty GUID. A blank
+optional field counts as not given. There are no payment fields.
+
+**Retries and the honeypot.** The unique index `(BusinessId, LinkId, ClientRequestId)` holds a retried
+request to one row: the second insert is refused by SQLite and answered with the same `202`. It is
+led by the business key like every other uniqueness rule on business-owned data; a link belongs to one
+business, so it means exactly "one row per link and request id", and it holds beyond 24 hours. A
+non-empty `website` field (hidden from people by the form) gets the same `202` and stores nothing.
+
+**Throttling** (`Inventory.Infrastructure.Feedback.InMemoryPublicFeedbackThrottle`, one singleton):
+per token hash 10, per client address 30 and per API instance 500 submissions per rolling hour;
+over any of them is `429` with `Retry-After` in seconds, and a refused attempt consumes nothing.
+Counters are **in memory**: a restart forgets them, and a second App Service instance would count
+separately, multiplying every limit - the API runs as one instance, and scaling out needs a shared
+store first. Lookups are not throttled (a token is 256 random bits and a lookup writes nothing).
+
+**The real client address.** `app.UseForwardedHeaders(TrustedForwardedHeaders.Create(configuration))`
+runs first in the pipeline. It processes `X-Forwarded-For` only (not the scheme or host), only its
+**rightmost** entry (`ForwardLimit = 1`, the entry the nearest proxy appended), and only when the
+connection's own peer is loopback or listed in `ForwardedHeaders:KnownProxies` (exact addresses) or
+`ForwardedHeaders:KnownNetworks` (CIDR ranges); an invalid entry fails startup. A header from any
+other peer is ignored, so a caller cannot choose its own throttle key, and a value a caller placed in
+front of the proxy's entry is never read. **Shipped state: both lists empty**, so on App Service the
+header is ignored and every customer shares the front end's address - the per-client limit is then
+stricter than intended, never spoofable.
+*Before releasing the public form, the owner sets it in Azure:* App Service → Configuration →
+Application settings, add `Logging__LogLevel__Microsoft.AspNetCore.HttpOverrides` = `Debug`, send one
+request, and read the "Unknown proxy" line in Log stream - it names the peer address the front end
+connects from. Set `ForwardedHeaders__KnownProxies__0` to that address (or
+`ForwardedHeaders__KnownNetworks__0` to a narrow range verified to contain only the front end, as
+Microsoft's [proxy guidance](https://learn.microsoft.com/aspnet/core/host-and-deploy/proxy-load-balancer)
+recommends, since App Service publishes no fixed proxy range), then remove the Debug setting.
+**Do not set `ASPNETCORE_FORWARDEDHEADERS_ENABLED`**: it trusts every peer.
+
+**Logging.** `LoggingPublicFeedbackAudit` writes one event per submission: outcome (`Stored`,
+`Replayed`, `Honeypot`, `Invalid`, `Unavailable`, `Throttled`), link id, business id, category,
+instant and correlation id. `PublicFeedbackAuditEntry` has no field for the token, message, product
+name, selection code, reply email or client address, and no request-body logging is enabled anywhere.
+CORS is the existing policy (the configured web origins only).
+
+**The table.** `CustomerFeedback` (`Inventory.Infrastructure.Models.CustomerFeedbackItem`),
+tenant-owned: `BusinessId`, `MachineId` (composite key on `Machines`, **restricted**), `LinkId` (on
+`MachineFeedbackLinks`, **restricted**), `ClientRequestId`, `Category`, `Message`, `Rating`,
+`SelectionCode`, `ProductName`, `ReplyEmail`, `ReceivedAtUtc`, `Status` (`New`; `Resolved` is for the
+operator inbox) and `ResolvedAtUtc`. No site is stored (decision D2). Indexes
+`(BusinessId, Status, ReceivedAtUtc)`, `(BusinessId, MachineId, ReceivedAtUtc)` and the unique retry
+index. Feedback is history: a machine that received any is deactivated, not deleted
+(`LocalMachineDeletionReferences.CustomerFeedback`), so its links stay too.
+
+**Retention (decision D6).** `ReplyEmail` is to be erased 90 days after `ResolvedAtUtc`; the rest is
+kept as the business's own record. The erasure job belongs with the operator inbox that sets
+`Resolved`; nothing can be resolved yet, so nothing is due yet.
+
+**Migration and rollback.** `AddCustomerFeedback` is additive: one table and its indexes, no backfill.
+Take a manual backup before the release. Rolling back the code is safe (older code ignores the
+table). Rolling back the schema drops the table; to erase customer data by hand instead, with the
+API stopped and a backup taken, run `DELETE FROM CustomerFeedback;` (or `... WHERE BusinessId = n`)
+against the database.
+
+**Tests.** `PublicFeedbackApiTests` (both routes over HTTP: the label-only lookup, the identical `404`
+for every unavailable case, every validation rule, unknown fields, tenant isolation, retries, the
+honeypot, a signed-in member writing into the link's business, the per-token and per-client `429`s,
+forwarded-header spoofing from an untrusted peer and the trusted proxy's rightmost entry, logs free of
+token, message, product, selection code and email, and machine deletion refused),
+`EfPublicFeedbackStoreTests` (the lease's bounds), `InMemoryPublicFeedbackThrottleTests`,
+`AddCustomerFeedbackMigrationTests`, `CustomerFeedbackPolicyTests`, `PublicFeedbackTests` and the class-6
+rules in `EndpointAuthorizationClassificationTests`.
 
 ### Expense machine references (issue #780)
 

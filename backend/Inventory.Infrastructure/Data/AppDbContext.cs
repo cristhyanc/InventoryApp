@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Inventory.Application.Suppliers;
 using Inventory.Application.Tenancy;
+using Inventory.Domain.Feedback;
 using Inventory.Domain.Imports;
 using Inventory.Domain.Machines;
 using Inventory.Domain.MachineStock;
@@ -125,7 +126,8 @@ public class AppDbContext : DbContext
 
         if (SupplierProvisioningBusinessId is not null
             || NayaxSqsSenderWriteBusinessId is not null
-            || LegalAcceptanceWriteBusinessId is not null)
+            || LegalAcceptanceWriteBusinessId is not null
+            || CustomerFeedbackWriteBusinessId is not null)
         {
             throw new InvalidOperationException(
                 "A supplier provisioning, Nayax SQS sender write or legal acceptance write"
@@ -216,7 +218,8 @@ public class AppDbContext : DbContext
             || SupplierProvisioningBusinessId is not null
             || PlanGrantWriteBusinessId is not null
             || NayaxSqsSenderWriteBusinessId is not null
-            || LegalAcceptanceWriteBusinessId is not null)
+            || LegalAcceptanceWriteBusinessId is not null
+            || CustomerFeedbackWriteBusinessId is not null)
         {
             throw new InvalidOperationException(
                 "A price catalogue matching, price catalogue review, supplier provisioning, plan "
@@ -311,7 +314,8 @@ public class AppDbContext : DbContext
             || SupplierProvisioningBusinessId is not null
             || PlanGrantWriteBusinessId is not null
             || NayaxSqsSenderWriteBusinessId is not null
-            || LegalAcceptanceWriteBusinessId is not null)
+            || LegalAcceptanceWriteBusinessId is not null
+            || CustomerFeedbackWriteBusinessId is not null)
         {
             throw new InvalidOperationException(
                 "A price catalogue review, price catalogue matching, supplier provisioning, plan "
@@ -408,7 +412,8 @@ public class AppDbContext : DbContext
             || PriceCatalogueReviewLeased
             || SupplierProvisioningBusinessId is not null
             || NayaxSqsSenderWriteBusinessId is not null
-            || LegalAcceptanceWriteBusinessId is not null)
+            || LegalAcceptanceWriteBusinessId is not null
+            || CustomerFeedbackWriteBusinessId is not null)
         {
             throw new InvalidOperationException(
                 "A plan grant write, price catalogue matching, price catalogue review, supplier "
@@ -507,7 +512,8 @@ public class AppDbContext : DbContext
             || PriceCatalogueMatchingLeased
             || PriceCatalogueReviewLeased
             || SupplierProvisioningBusinessId is not null
-            || LegalAcceptanceWriteBusinessId is not null)
+            || LegalAcceptanceWriteBusinessId is not null
+            || CustomerFeedbackWriteBusinessId is not null)
         {
             throw new InvalidOperationException(
                 "A Nayax SQS sender write, plan grant write, price catalogue matching, price "
@@ -601,6 +607,7 @@ public class AppDbContext : DbContext
         }
 
         if (LegalAcceptanceWriteBusinessId is not null
+            || CustomerFeedbackWriteBusinessId is not null
             || NayaxSqsSenderWriteBusinessId is not null
             || PlanGrantWriteBusinessId is not null
             || PriceCatalogueMatchingLeased
@@ -639,6 +646,101 @@ public class AppDbContext : DbContext
             }
 
             _context.LegalAcceptanceWriteBusinessId = null;
+            _context = null;
+        }
+    }
+
+    /// <summary>
+    /// The business a <see cref="BeginCustomerFeedbackWrite"/> lease is currently open for, and
+    /// <c>null</c> - which is every other moment of this context's life - when none is (issue #1425).
+    ///
+    /// <para>Read by <see cref="BusinessOwnershipEnforcer"/>, and only in the branch it takes for a
+    /// <em>denied</em> scope. Like the six leases above it is deliberately not read by
+    /// <see cref="CurrentBusinessId"/> or <see cref="TenantFilteringEnabled"/>: a lease grants a
+    /// write and never a read, so while one is open every tenant-owned query still matches
+    /// nothing.</para>
+    /// </summary>
+    internal int? CustomerFeedbackWriteBusinessId { get; private set; }
+
+    /// <summary>
+    /// Opens the customer feedback window: until the returned lease is disposed,
+    /// <see cref="BusinessOwnershipEnforcer"/> accepts <em>new <see cref="CustomerFeedbackItem"/>
+    /// rows of that one business, and nothing else</em>, on an otherwise denied scope (issue #1425,
+    /// the repository owner's decision D1 of 14 December 2026).
+    ///
+    /// <para><strong>Why a window exists at all.</strong> A customer who scans a machine's sticker is
+    /// a member of the public: the request is anonymous and carries a denied
+    /// <see cref="BusinessScope"/>, and the enforcer refuses every tenant-owned write. The feedback is
+    /// nevertheless a fact about one business's machine and is therefore tenant-owned. This is the
+    /// seventh narrow, reviewed exception rather than a relaxation of the rule: see
+    /// docs/architecture.md § Public customer feedback endpoints.</para>
+    ///
+    /// <para><strong>What keeps it narrow.</strong> It is <c>internal</c>, so only this assembly can
+    /// take one, and the only caller is <c>EfPublicFeedbackStore</c>, which takes it around one
+    /// <c>SaveChanges</c>; <strong>one entity type and one state</strong> - an insert, never an
+    /// update and never a delete; one business, whose id is the key the link row read in the same
+    /// write transaction carried, never a value a request supplied; a lease may be taken only while
+    /// this context's own scope is <see cref="BusinessScopeState.Denied"/>, so neither an ordinary
+    /// member's request nor a support session can open one; and only one lease may be open at a
+    /// time.</para>
+    /// </summary>
+    /// <param name="businessId">The business whose new feedback rows may be stamped.</param>
+    /// <returns>The lease. Disposing it closes the window; it is never left open across a request.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// This context has a resolved, support-session or unscoped scope, or a lease is already open.
+    /// </exception>
+    internal IDisposable BeginCustomerFeedbackWrite(int businessId)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(businessId, 0);
+
+        if (_businessScope.State != BusinessScopeState.Denied)
+        {
+            throw new InvalidOperationException(
+                "Customer feedback is only recorded by the anonymous feedback route, which resolves "
+                    + "no business of its own. A scope that already names a business must not record "
+                    + "customer feedback through this window.");
+        }
+
+        if (CustomerFeedbackWriteBusinessId is not null
+            || LegalAcceptanceWriteBusinessId is not null
+            || NayaxSqsSenderWriteBusinessId is not null
+            || PlanGrantWriteBusinessId is not null
+            || PriceCatalogueMatchingLeased
+            || PriceCatalogueReviewLeased
+            || SupplierProvisioningBusinessId is not null)
+        {
+            throw new InvalidOperationException(
+                "A customer feedback write, legal acceptance write, Nayax SQS sender write, plan "
+                    + "grant write, price catalogue matching, price catalogue review or supplier "
+                    + "provisioning" + LeaseAlreadyOpenSuffix);
+        }
+
+        CustomerFeedbackWriteBusinessId = businessId;
+        return new CustomerFeedbackWriteLease(this);
+    }
+
+    /// <summary>
+    /// Closes the window of <see cref="BeginCustomerFeedbackWrite"/>. A sealed class with one field,
+    /// for the reason <see cref="LegalAcceptanceWriteLease"/> is one: a struct would be copied by the
+    /// <c>using</c> statement.
+    /// </summary>
+    private sealed class CustomerFeedbackWriteLease : IDisposable
+    {
+        private AppDbContext? _context;
+
+        public CustomerFeedbackWriteLease(AppDbContext context)
+        {
+            _context = context;
+        }
+
+        public void Dispose()
+        {
+            if (_context is null)
+            {
+                return;
+            }
+
+            _context.CustomerFeedbackWriteBusinessId = null;
             _context = null;
         }
     }
@@ -692,6 +794,14 @@ public class AppDbContext : DbContext
     /// <see cref="MachineFeedbackLink"/>.
     /// </summary>
     public DbSet<MachineFeedbackLink> MachineFeedbackLinks => Set<MachineFeedbackLink>();
+
+    /// <summary>
+    /// Feedback members of the public sent about the business's machines through their feedback
+    /// links (issue #1425). Tenant-owned, and written only through
+    /// <see cref="BeginCustomerFeedbackWrite"/>'s narrow window; see
+    /// <see cref="CustomerFeedbackItem"/>.
+    /// </summary>
+    public DbSet<CustomerFeedbackItem> CustomerFeedback => Set<CustomerFeedbackItem>();
 
     /// <summary>
     /// What each fully successful provider sync or committed import actually accounted for (issue
@@ -1122,6 +1232,7 @@ public class AppDbContext : DbContext
         ConfigureProviderIdentityColumns(modelBuilder);
         ConfigureMachines(modelBuilder);
         ConfigureMachineFeedbackLinks(modelBuilder);
+        ConfigureCustomerFeedback(modelBuilder);
         ConfigureProviderDataCoverage(modelBuilder);
         ConfigureSaleProductAssociation(modelBuilder);
         ConfigureSqsSaleProvenance(modelBuilder);
@@ -3607,6 +3718,58 @@ public class AppDbContext : DbContext
                 ? DateTime.SpecifyKind(fromProvider.Value, DateTimeKind.Utc)
                 : fromProvider);
         link.Property(x => x.DisabledAtUtc).HasConversion(
+            toProvider => toProvider,
+            fromProvider => fromProvider.HasValue
+                ? DateTime.SpecifyKind(fromProvider.Value, DateTimeKind.Utc)
+                : fromProvider);
+    }
+
+    /// <summary>
+    /// Maps the customer feedback of issue #1425. The machine is the composite
+    /// <c>(BusinessId, MachineId)</c> key against <c>Machines</c> and the link its id against
+    /// <c>MachineFeedbackLinks</c>, both restricted: feedback is history, so a machine that received
+    /// any is deactivated rather than deleted, and its links stay with it. A retried submission is
+    /// held to one row by the unique <c>(BusinessId, LinkId, ClientRequestId)</c> index; the two
+    /// <c>(BusinessId, ...)</c> indexes serve the operator inbox and per-machine reads.
+    /// </summary>
+    private static void ConfigureCustomerFeedback(ModelBuilder modelBuilder)
+    {
+        var feedback = modelBuilder.Entity<CustomerFeedbackItem>();
+
+        feedback.ToTable("CustomerFeedback");
+        feedback.Property(x => x.Message).IsRequired().HasMaxLength(CustomerFeedbackPolicy.MaxMessageLength);
+        feedback.Property(x => x.SelectionCode).HasMaxLength(CustomerFeedbackPolicy.MaxSelectionCodeLength);
+        feedback.Property(x => x.ProductName).HasMaxLength(CustomerFeedbackPolicy.MaxProductNameLength);
+        feedback.Property(x => x.ReplyEmail).HasMaxLength(CustomerFeedbackPolicy.MaxReplyEmailLength);
+        feedback.Property(x => x.Category).IsRequired();
+        feedback.Property(x => x.Status).IsRequired();
+
+        feedback.HasIndex(x => new { x.BusinessId, x.Status, x.ReceivedAtUtc });
+        feedback.HasIndex(x => new { x.BusinessId, x.MachineId, x.ReceivedAtUtc });
+        // Led by the business key like every other uniqueness rule on business-owned data (the
+        // repository's rule, BusinessOwnershipCoverageTests); a link belongs to one business, so this is
+        // exactly "one row per link and request id".
+        feedback.HasIndex(x => new { x.BusinessId, x.LinkId, x.ClientRequestId }).IsUnique();
+
+        feedback
+            .HasOne<LocalMachine>()
+            .WithMany()
+            .HasForeignKey(x => new { x.BusinessId, x.MachineId })
+            .HasPrincipalKey(machine => new { machine.BusinessId, machine.Id })
+            .OnDelete(DeleteBehavior.Restrict);
+
+        feedback
+            .HasOne<MachineFeedbackLink>()
+            .WithMany()
+            .HasForeignKey(x => x.LinkId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // The SQLite provider does not round-trip DateTimeKind (see StockAdjustment.CreatedAt), so
+        // these instants are marked UTC on every read.
+        feedback.Property(x => x.ReceivedAtUtc).HasConversion(
+            toProvider => toProvider,
+            fromProvider => DateTime.SpecifyKind(fromProvider, DateTimeKind.Utc));
+        feedback.Property(x => x.ResolvedAtUtc).HasConversion(
             toProvider => toProvider,
             fromProvider => fromProvider.HasValue
                 ? DateTime.SpecifyKind(fromProvider.Value, DateTimeKind.Utc)
