@@ -8997,7 +8997,7 @@ Nayax fee data is effective-dated and has two sources:
 
 The sources must not overlap for the same day. Ex-GST, GST, and GST-inclusive amounts remain separate.
 
-Site commissions use effective-dated agreements and one of three bases: gross sales, card sales, or sales excluding GST. Missing coverage and overlaps remain visible quality/configuration failures. The absence of any agreement for a site is a valid zero-commission state.
+Site commissions use effective-dated agreements of one of two types (issue #1420): a **percentage** of sales on one of three bases - gross sales, card sales, or sales excluding GST - or a **fixed amount per transaction**, owed once for every completed sale the agreement covers, card and cash alike, except a completed sale worth $0.00. Missing coverage and overlaps remain visible quality/configuration failures. The absence of any agreement for a site is a valid zero-commission state. See [Per-transaction site commission agreements](#per-transaction-site-commission-agreements-issue-1420).
 
 ### Bookkeeping data-quality diagnostics and calculation help (issue #476)
 
@@ -16275,6 +16275,86 @@ code it guards.
 `CapabilityAuthorizationApiTests`,
 `EndpointAuthorizationClassificationTests`, `EndpointPlanRequirementTests` and
 `SupportSessionRequestApiTests` carry the new route in their matrices.
+
+### Per-transaction site commission agreements (issue #1420)
+
+A site may be paid a fixed amount for every sale instead of a share of its sales (the repository
+owner's request of 15 December 2026, for a new site paid $0.20 per transaction). An agreement now
+has a **commission type**, `Inventory.Domain.FinancialConfiguration.CommissionType`:
+`Percentage` (`0`, the only kind there was before) or `PerTransaction` (`1`).
+
+**The terms depend on the type.** A percentage agreement stores `CommissionRate` and `Basis` and a
+null `AmountPerTransaction`; a per-transaction agreement stores `AmountPerTransaction` and a null
+rate and basis. `SiteCommissionAgreementTermsPolicy` is the one rule a new agreement's terms are
+checked by, and `SaveSiteCommissionAgreement` applies it before opening its write transaction. A
+request that names no type is a percentage agreement and a missing basis still means gross sales,
+so the existing agreement form and any older client add exactly the agreement they always added. A
+per-transaction amount must be more than $0.00, at most $10.00 (a typo guard the owner confirmed)
+and have at most two decimal places; a per-transaction agreement may carry neither a rate nor a
+basis, and a percentage agreement may not carry an amount. Each refusal is a `400` carrying the
+policy's own sentence through `DomainExceptionHandler`. The rate's 0-1 range check stays on the
+controller's existing generic refusal. Enums are serialized as numbers, as `Frequency` and `Basis`
+already were. No GST is added to the amount: it is the amount owed as agreed.
+
+**`SiteCommissionCalculator` stays the one formula.** Every caller hands it a completed sale - the
+completed-sale rule (status 12 and not excluded by review) is applied before a sale reaches it, so
+refunded, cancelled, pending and excluded sales are never charged - and the agreement that covers
+that sale's date. For a per-transaction agreement `CommissionAmount` is the amount when
+`ChargesTransaction` holds (the sale is worth more than $0.00) and zero otherwise, so a period owes
+the number of charged sales times the amount; `EligibleSales` is the whole value of a charged sale,
+because there is no basis to measure. A percentage agreement is calculated exactly as before.
+Because every consumer already went through the calculator, the per-transaction answer reaches all
+of them unchanged in shape: `GetSiteCommissionReport`, `TransactionRowPolicy` (the Transactions
+report and its export), `EfMachineDashboardFactsStore` (machine dashboard profit), the site products
+estimate (`EfSiteFactsStore.ResolveCardCommissionAsync` feeding `SiteProductPricingPolicy`), and
+every money report that composes the commission report (bookkeeping, the GST aid and BAS summary
+through bookkeeping, machine profitability and the reports dashboard). The domain record, the
+entity and the transaction report's `EffectiveCommissionAgreement` carry the type and amount, and
+`SiteCommissionAgreement.ToDomain()` is the one entity-to-domain mapping those readers share.
+
+**Resolution, gaps and overlaps are unchanged.** The agreement is still resolved by each sale's
+business date (issue #1252), so a site that ends a 10% agreement on 31 December and starts $0.20
+per transaction on 1 January is charged 10% on 31 December sales and $0.20 per sale from 1 January.
+A configuration gap and an overlap make figures provisional for both types, no agreement is still a
+valid zero, and ending an agreement (issue #1254) works for either type with the same audit entry.
+
+**What the responses carry.** The agreements list returns `commissionType` and
+`amountPerTransaction` with every agreement. A Commission report site row returns the displayed
+agreement's `commissionType` and `amountPerTransaction` (its `commissionRate` and `basis` are null
+for a per-transaction agreement; a site with no agreement keeps gross sales at a 0 rate), and both
+the site row and each machine row return `chargedTransactionCount`, the number of sales a
+per-transaction agreement charged. The "multiple rates" data-quality note now compares the full
+terms - type, rate and amount - and reads "Multiple commission rates or amounts per transaction were
+used in this period; the displayed rate or amount is representative." The Transactions report row
+and its CSV/XLSX export add `CommissionType` and `AmountPerTransaction` next to `CommissionRate`,
+which is empty for a per-transaction row. Machine Profitability's `CommissionPercent` (response and
+export) is now the machine's own rate only when **one percentage agreement charged every one of its
+sales** in the period, `0` when its site has no agreement at all (the valid zero, as before), and
+null otherwise - a per-transaction agreement, two agreements, or a sale no agreement covered - so a
+machine charged per transaction never shows a made-up percentage; `SiteCommission` stays the
+authoritative amount. Before this change it was the site's representative rate.
+
+**Migration.** `20261217013013_AddPerTransactionSiteCommission` adds `CommissionType` (`INTEGER NOT
+NULL DEFAULT 0`, so every existing agreement is `Percentage`) and a nullable
+`AmountPerTransaction decimal(18,2)` to `SiteCommissionAgreements`, and makes `CommissionRate` and
+`Basis` nullable; SQLite rebuilds the table, and every existing row keeps its values. There is no
+other backfill and no configuration change. Take the manual production backup before releasing it.
+Commission stays calculated on read; nothing stored is recalculated.
+
+**Out of scope here:** several agreements for one site on one date (several payees) is issue
+#1421; the agreement form and report pages are issue #1422 - until then the existing Angular form
+adds percentage agreements only and the report pages show a per-transaction row's rate as empty.
+
+**What proves it.** `PerTransactionCommissionTests` (calculator and terms policy: 100 x $0.30 = $30,
+80 card + 20 cash, zero-value sale, percentage-to-per-transaction switch on a date, 50 at $0.20 then
+50 at $0.30 = $25, every refusal), `TransactionRowPolicyTests`, `PerTransactionSiteCommissionTests`
+(relational SQLite with the Sydney calendar: the Commission report, cancelled/refunded/pending
+sales, card and cash, the business-date switch, the existing 10% on $1,000 = $100, the Transactions
+report and export, bookkeeping and the reports dashboard, Machine Profitability and its export, the
+stored and listed agreement and the site products estimate),
+`EfMachineDashboardFactsStoreTests.Today_subtracts_a_per_transaction_commission_once_per_completed_sale`,
+`SiteCommissionPerTransactionApiTests` (the real API pipeline: create, list, the no-type body, each
+refusal storing nothing, and ending one) and `AddPerTransactionSiteCommissionMigrationTests`.
 
 ### Provider identity on the local row (issues #732, #759, #760 and #735)
 

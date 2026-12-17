@@ -56,7 +56,7 @@ public sealed class EfSiteFactsStore : ISiteFactsStore
         var agreementEntities = await _db.SiteCommissionAgreements.AsNoTracking()
             .Where(agreement => agreement.SiteId == siteId)
             .ToListAsync(cancellationToken);
-        var agreements = agreementEntities.Select(ToDomain).ToList();
+        var agreements = agreementEntities.Select(agreement => agreement.ToDomain()).ToList();
 
         CommissionAgreement? agreement;
         bool configurationUnavailable;
@@ -92,17 +92,4 @@ public sealed class EfSiteFactsStore : ISiteFactsStore
 
         return EffectiveFinancialConfiguration.ResolveNayaxFeeRate(rates, asOfDate)?.FeeExGst;
     }
-
-    private static CommissionAgreement ToDomain(Inventory.Infrastructure.Models.SiteCommissionAgreement agreement) =>
-        new(
-            agreement.Id,
-            agreement.SiteId,
-            agreement.EffectiveFrom,
-            agreement.EffectiveTo,
-            agreement.CommissionRate,
-            agreement.Frequency,
-            agreement.Basis,
-            agreement.PaymentDueDaysAfterPeriodEnd,
-            agreement.CreatedAt,
-            agreement.UpdatedAt);
 }

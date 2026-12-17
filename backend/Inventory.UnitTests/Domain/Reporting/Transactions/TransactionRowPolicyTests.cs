@@ -208,4 +208,64 @@ public class TransactionRowPolicyTests
         Assert.Equal(4.78m, result.DirectProfit);
         Assert.Equal(47.8m, result.DirectMarginPercent);
     }
+
+    [Fact]
+    public void A_per_transaction_agreement_charges_its_amount_on_a_completed_sale_and_has_no_rate_or_basis()
+    {
+        // Issue #1420: card and cash alike, and the commission is the amount, not a share of the sale.
+        var agreements = new[]
+        {
+            new EffectiveCommissionAgreement(91, new DateTime(2025, 1, 1), null, null, null,
+                Inventory.Domain.FinancialConfiguration.CommissionType.PerTransaction, 0.30m),
+        };
+        var rates = new[] { new EffectiveFeeRate(new DateTime(2025, 1, 1), 0.20m) };
+        var cash = new TransactionRowInputs(10m, TransactionPaymentType.Cash, TransactionSaleStatus.Completed,
+            SaleDate, 91, 4m, true);
+
+        var card = TransactionRowPolicy.Calculate(CompletedCard(siteId: 91), rates, agreements);
+        var cashResult = TransactionRowPolicy.Calculate(cash, rates, agreements);
+
+        Assert.Equal(0.30m, card.CommissionAmount);
+        Assert.Equal(0.30m, cashResult.CommissionAmount);
+        Assert.Null(card.CommissionRate);
+        Assert.Null(card.CommissionBasis);
+        Assert.Equal(Inventory.Domain.FinancialConfiguration.CommissionType.PerTransaction, card.CommissionType);
+        Assert.Equal(0.30m, card.AmountPerTransaction);
+        Assert.Equal(10m - 4m - 0.22m - 0.30m, card.DirectProfit);
+    }
+
+    [Fact]
+    public void A_per_transaction_agreement_charges_nothing_on_a_zero_value_or_refunded_sale()
+    {
+        var agreements = new[]
+        {
+            new EffectiveCommissionAgreement(91, new DateTime(2025, 1, 1), null, null, null,
+                Inventory.Domain.FinancialConfiguration.CommissionType.PerTransaction, 0.30m),
+        };
+        var free = new TransactionRowInputs(0m, TransactionPaymentType.Cash, TransactionSaleStatus.Completed,
+            SaleDate, 91, 0m, true);
+        var refunded = new TransactionRowInputs(10m, TransactionPaymentType.Card, TransactionSaleStatus.Refunded,
+            SaleDate, 91, 4m, true);
+
+        Assert.Equal(0m, TransactionRowPolicy.Calculate(free, [], agreements).CommissionAmount);
+        var refundedResult = TransactionRowPolicy.Calculate(refunded, [], agreements);
+        Assert.Equal(0m, refundedResult.CommissionAmount);
+        Assert.Null(refundedResult.CommissionType);
+    }
+
+    [Fact]
+    public void A_percentage_agreement_row_reports_its_type_and_no_amount_per_transaction()
+    {
+        var agreements = new[]
+        {
+            new EffectiveCommissionAgreement(91, new DateTime(2025, 1, 1), null, TransactionCommissionBasis.GrossSales, 0.10m),
+        };
+
+        var result = TransactionRowPolicy.Calculate(CompletedCard(siteId: 91), [], agreements);
+
+        Assert.Equal(1m, result.CommissionAmount);
+        Assert.Equal(0.10m, result.CommissionRate);
+        Assert.Equal(Inventory.Domain.FinancialConfiguration.CommissionType.Percentage, result.CommissionType);
+        Assert.Null(result.AmountPerTransaction);
+    }
 }

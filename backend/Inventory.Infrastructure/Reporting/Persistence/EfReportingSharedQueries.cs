@@ -244,7 +244,7 @@ internal static class EfReportingSharedQueries
 
         var relevantRows = report.Rows.Where(site => !machineId.HasValue || site.Machines.Any(machine => machine.MachineId == machineId.Value)).ToList();
         var machines = relevantRows.SelectMany(site => site.Machines.Select(machine =>
-            (machine.MachineId, new MachineCommission(site.CommissionRate, machine.CommissionDue, machine.IsComplete))))
+            (machine.MachineId, new MachineCommission(machine.SinglePercentageRate, machine.CommissionDue, machine.IsComplete))))
             .ToDictionary(x => x.MachineId, x => x.Item2);
         var selectedMachine = machineId.HasValue
             ? relevantRows.SelectMany(x => x.Machines).SingleOrDefault(x => x.MachineId == machineId.Value)
@@ -499,7 +499,9 @@ internal static class EfReportingSharedQueries
         public bool HasCost { get; set; }
     }
 
-    internal readonly record struct MachineCommission(decimal Percent, decimal Due, bool IsComplete = false);
+    // Percent is the machine's rate only when one percentage agreement charged every one of its sales
+    // (issue #1420), and null otherwise - including a machine the commission report has no row for.
+    internal readonly record struct MachineCommission(decimal? Percent, decimal Due, bool IsComplete = false);
 
     internal sealed record CommissionResolutionResult(
         IReadOnlyDictionary<long, MachineCommission> Machines,

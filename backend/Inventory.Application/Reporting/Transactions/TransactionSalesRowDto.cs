@@ -9,4 +9,8 @@ public record TransactionSalesRowDto(
     decimal? GrossProfit, decimal? GrossMarginPercent, decimal? DirectProfit, decimal? DirectMarginPercent,
     decimal? FeeExGst, decimal? FeeGst, decimal? FeeIncGst, string FeeSource,
     decimal? CommissionRate, string? CommissionBasis, decimal? CommissionAmount,
-    int? TransactionStatusId, string TransactionStatus, bool IsCompleted);
+    int? TransactionStatusId, string TransactionStatus, bool IsCompleted,
+    // The covering agreement's type ("Percentage" or "PerTransaction") and, for a per-transaction
+    // agreement, the amount it charges per transaction (issue #1420). Both null when no agreement
+    // covers the row; CommissionRate and CommissionBasis are null for a per-transaction agreement.
+    string? CommissionType = null, decimal? AmountPerTransaction = null);

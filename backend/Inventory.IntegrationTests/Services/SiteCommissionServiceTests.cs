@@ -89,7 +89,7 @@ public class SiteCommissionServiceTests
         Assert.False(row.HasConfigurationGap);
         Assert.False(row.HasOverlap);
         Assert.True(row.UsesMultipleRates);
-        Assert.Contains("Multiple commission rates were used in this period; the displayed rate is representative.", row.DataQuality);
+        Assert.Contains("Multiple commission rates or amounts per transaction were used in this period; the displayed rate or amount is representative.", row.DataQuality);
     }
 
     [Fact]

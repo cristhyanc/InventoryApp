@@ -378,7 +378,7 @@ public class ReportingRegressionTests
             new ReportingFilterDto(new DateTime(2025, 6, 1), new DateTime(2025, 7, 31)));
 
         Assert.Equal(2.20m, report.SiteCommission);
-        Assert.Contains(report.DataQuality.Notes!, x => x.Contains("Multiple commission rates were used"));
+        Assert.Contains(report.DataQuality.Notes!, x => x.Contains("Multiple commission rates or amounts per transaction were used"));
         Assert.DoesNotContain(report.DataQuality.Notes!, x => x.Contains("Commission configuration is incomplete"));
     }
 

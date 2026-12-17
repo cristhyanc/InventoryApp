@@ -7,13 +7,20 @@ public sealed record SaveSiteCommissionAgreementInput(
     long SiteId,
     DateTime EffectiveFrom,
     DateTime? EffectiveTo,
-    decimal CommissionRate,
+    decimal? CommissionRate,
     CommissionFrequency Frequency,
-    CommissionBasis Basis,
-    int? PaymentDueDaysAfterPeriodEnd);
+    CommissionBasis? Basis,
+    int? PaymentDueDaysAfterPeriodEnd,
+    // Issue #1420: no type is read as Percentage, so an input built before the type existed adds
+    // exactly the agreement it always added.
+    CommissionType? CommissionType = null,
+    decimal? AmountPerTransaction = null);
 
 /// <summary>
 /// Adds a site commission agreement, refusing one that overlaps an agreement the site already has.
+///
+/// <para>Its commission terms - a percentage rate and basis, or a fixed amount per transaction - are
+/// checked by <see cref="SiteCommissionAgreementTermsPolicy"/> first (issue #1420).</para>
 ///
 /// <para><strong>The overlap check and the insert are one operation</strong> (issue #1254). Both run
 /// inside the store's <c>BEGIN IMMEDIATE</c> transaction, so the write lock is held before the check
@@ -38,6 +45,11 @@ public sealed class SaveSiteCommissionAgreement
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        // The terms are decided before the transaction opens: a refusal here reads and writes nothing
+        // (issue #1420).
+        var terms = SiteCommissionAgreementTermsPolicy.Decide(
+            input.CommissionType, input.CommissionRate, input.Basis, input.AmountPerTransaction);
+
         var effectiveFrom = input.EffectiveFrom.Date;
         var effectiveTo = input.EffectiveTo?.Date;
 
@@ -55,12 +67,14 @@ public sealed class SaveSiteCommissionAgreement
                 input.SiteId,
                 effectiveFrom,
                 effectiveTo,
-                input.CommissionRate,
+                terms.CommissionRate,
                 input.Frequency,
-                input.Basis,
+                terms.Basis,
                 input.PaymentDueDaysAfterPeriodEnd,
                 default,
-                default),
+                default,
+                terms.CommissionType,
+                terms.AmountPerTransaction),
             cancellationToken).ConfigureAwait(false);
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

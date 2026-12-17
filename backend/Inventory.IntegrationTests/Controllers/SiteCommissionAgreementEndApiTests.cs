@@ -299,6 +299,14 @@ public sealed class SiteCommissionAgreementEndApiTests
                 .SingleAsync(agreement => agreement.SiteId == siteId)).Id;
         }
 
+        /// <summary>How many agreements one site holds, read past every tenant filter (issue #1420).</summary>
+        public async Task<int> AgreementCountAsync(long siteId)
+        {
+            await using var db = TestAppDbContext.Unrestricted(
+                new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            return await db.SiteCommissionAgreements.CountAsync(agreement => agreement.SiteId == siteId);
+        }
+
         /// <summary>The end date stored on one agreement, read past every tenant filter.</summary>
         public async Task<DateTime?> EndDateOfAsync(int agreementId)
         {

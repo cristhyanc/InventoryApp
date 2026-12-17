@@ -213,7 +213,8 @@ public sealed class GetTransactionSalesReport
             result.FeeExGst, result.FeeGst, result.FeeIncGst, result.FeeSource,
             result.CommissionRate, result.CommissionBasis?.ToString(), result.CommissionAmount,
             detail.TransactionStatusId, detail.TransactionStatusDescription,
-            detail.Status == NayaxTransactionStatus.Completed);
+            detail.Status == NayaxTransactionStatus.Completed,
+            result.CommissionType?.ToString(), result.AmountPerTransaction);
     }
 
     private static string DisplayMachineName(TransactionSalesReportFactsRow detail) =>

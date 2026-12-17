@@ -16,10 +16,48 @@ public class SiteCommissionAgreement : IBusinessOwned
     public long SiteId { get; set; }
     public DateTime EffectiveFrom { get; set; }
     public DateTime? EffectiveTo { get; set; }
-    public decimal CommissionRate { get; set; }
+
+    /// <summary>
+    /// How the agreement charges commission (issue #1420). Every agreement stored before the type
+    /// existed was migrated to <see cref="CommissionType.Percentage"/>, which is also the column's
+    /// default.
+    /// </summary>
+    public CommissionType CommissionType { get; set; } = CommissionType.Percentage;
+
+    /// <summary>The rate of a percentage agreement; <see langword="null"/> for a per-transaction one.</summary>
+    public decimal? CommissionRate { get; set; }
+
+    /// <summary>
+    /// The amount owed for every completed sale a per-transaction agreement covers;
+    /// <see langword="null"/> for a percentage one (issue #1420).
+    /// </summary>
+    public decimal? AmountPerTransaction { get; set; }
+
     public CommissionFrequency Frequency { get; set; } = CommissionFrequency.None;
-    public CommissionBasis Basis { get; set; } = CommissionBasis.GrossSales;
+
+    /// <summary>The basis of a percentage agreement; <see langword="null"/> for a per-transaction one.</summary>
+    public CommissionBasis? Basis { get; set; } = CommissionBasis.GrossSales;
     public int? PaymentDueDaysAfterPeriodEnd { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// The domain agreement this row stores (issue #1420 made it the one mapping, so every reader -
+    /// the commission store, the machine dashboard and the site facts - carries the type and the
+    /// amount per transaction alike).
+    /// </summary>
+    public CommissionAgreement ToDomain() =>
+        new(
+            Id,
+            SiteId,
+            EffectiveFrom,
+            EffectiveTo,
+            CommissionRate,
+            Frequency,
+            Basis,
+            PaymentDueDaysAfterPeriodEnd,
+            CreatedAt,
+            UpdatedAt,
+            CommissionType,
+            AmountPerTransaction);
 }

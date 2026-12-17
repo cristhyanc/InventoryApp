@@ -442,6 +442,43 @@ public class EfMachineDashboardFactsStoreTests
         Assert.Equal(3m, facts.Today.ProfitInputs.NetSalesBeforeFees);
     }
 
+    /// <summary>
+    /// Issue #1420: the machine dashboard's profit subtracts a per-transaction agreement's amount once
+    /// for every completed sale it counts, through the same calculator the Commission report uses.
+    /// </summary>
+    [Fact]
+    public async Task Today_subtracts_a_per_transaction_commission_once_per_completed_sale()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using var db = Db(connection);
+        db.NayaxProcessingFeeRates.Add(new NayaxProcessingFeeRate
+        {
+            EffectiveFrom = new DateTime(2020, 1, 1),
+            FeeExGst = .20m
+        });
+        db.SiteCommissionAgreements.Add(new SiteCommissionAgreement
+        {
+            SiteId = SiteId,
+            EffectiveFrom = new DateTime(2025, 1, 1),
+            CommissionType = CommissionType.PerTransaction,
+            CommissionRate = null,
+            Basis = null,
+            AmountPerTransaction = 0.30m,
+        });
+        db.NayaxSales.AddRange(
+            CardSale(1, TodayInSydney, settlementValue: 6m, costOfGoodsSold: 3m),
+            CardSale(2, TodayInSydney, settlementValue: 4m, costOfGoodsSold: 1m),
+            RefundedCardSale(3, TodayInSydney, settlementValue: 4m));
+        await db.SaveChangesAsync();
+
+        var facts = await Store(db).GetFactsAsync(MachineId, SiteId, Time.Window, CancellationToken.None);
+
+        // 10.00 gross - 4.00 cost - two completed sales at 0.30; the refunded sale is not charged.
+        Assert.False(facts.Today.ProfitInputs.ResolutionUnavailable);
+        Assert.Equal(10m, facts.Today.GrossRevenue);
+        Assert.Equal(5.40m, facts.Today.ProfitInputs.NetSalesBeforeFees);
+    }
+
     private static EfMachineDashboardFactsStore Store(AppDbContext db) =>
         new(db, TestFinancialUseCases.ProcessingFees(db, Time.Calendar));
 

@@ -3173,14 +3173,20 @@ namespace Inventory.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
-                    b.Property<int>("Basis")
+                    b.Property<decimal?>("AmountPerTransaction")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("Basis")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("BusinessId")
                         .HasColumnType("INTEGER");
 
-                    b.Property<decimal>("CommissionRate")
+                    b.Property<decimal?>("CommissionRate")
                         .HasColumnType("decimal(18,4)");
+
+                    b.Property<int>("CommissionType")
+                        .HasColumnType("INTEGER");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");

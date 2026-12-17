@@ -123,15 +123,22 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
             var salesByMachine = siteSales.GroupBy(sale => sale.MachineId);
             var machineRows = new List<SiteCommissionMachineReportRow>();
             var dataQuality = new List<string>();
-            var effectiveRates = new HashSet<decimal>();
+            // The distinct terms the period's sales were charged on (issue #1420): a type, a rate and
+            // an amount, so two amounts per transaction - or a percentage and a per-transaction
+            // agreement - are "multiple rates" exactly as two percentages always were.
+            var effectiveTerms = new HashSet<(CommissionType Type, decimal? Rate, decimal? Amount)>();
             var hasConfigurationGap = false;
             var hasOverlap = false;
             decimal gross = 0, card = 0, cash = 0, eligible = 0, due = 0;
+            var chargedTransactions = 0;
             foreach (var machineSales in salesByMachine)
             {
                 decimal machineGross = 0, machineCard = 0, machineCash = 0, machineEligible = 0, machineDue = 0;
+                var machineChargedTransactions = 0;
                 var machineHasConfigurationGap = false;
                 var machineHasOverlap = false;
+                var machineAgreements = new HashSet<CommissionAgreement>();
+                var machineHasUncoveredSale = false;
                 foreach (var sale in machineSales)
                 {
                     var paymentType = PaymentMethodClassifier.Classify(sale.PaymentMethod);
@@ -154,10 +161,12 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                         dataQuality.Add("Overlapping commission agreements cover one or more sales.");
                         hasOverlap = true;
                         machineHasOverlap = true;
+                        machineHasUncoveredSale = true;
                         continue;
                     }
                     if (agreement is null)
                     {
+                        machineHasUncoveredSale = true;
                         if (siteAgreements.Count > 0)
                         {
                             dataQuality.Add("Commission agreements exist but do not cover one or more sales.");
@@ -166,28 +175,36 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                         }
                         continue;
                     }
-                    effectiveRates.Add(agreement.CommissionRate);
-                    var saleEligible = SiteCommissionCalculator.EligibleSales(
-                        agreement.Basis, sale.SettlementValue, paymentType);
-                    machineEligible += saleEligible;
+                    machineAgreements.Add(agreement);
+                    effectiveTerms.Add((agreement.CommissionType, agreement.CommissionRate, agreement.AmountPerTransaction));
+                    machineEligible += SiteCommissionCalculator.EligibleSales(
+                        agreement, sale.SettlementValue, paymentType);
                     machineDue += SiteCommissionCalculator.CommissionAmount(
                         agreement, sale.SettlementValue, paymentType);
+                    if (SiteCommissionCalculator.ChargesTransaction(agreement, sale.SettlementValue))
+                        machineChargedTransactions++;
                 }
                 var machine = site.First(item => item.MachineID == machineSales.Key);
                 machineRows.Add(new(machine.MachineID, machine.MachineName ?? $"Machine {machine.MachineID}",
                     machineSales.Count(), machineGross, machineCard, machineCash, machineEligible, machineDue,
-                    !machineHasConfigurationGap && !machineHasOverlap, machineHasConfigurationGap, machineHasOverlap));
+                    !machineHasConfigurationGap && !machineHasOverlap, machineHasConfigurationGap, machineHasOverlap)
+                {
+                    ChargedTransactionCount = machineChargedTransactions,
+                    SinglePercentageRate = SinglePercentageRate(
+                        machineAgreements, machineHasUncoveredSale, siteAgreements.Count),
+                });
                 gross += machineGross;
                 card += machineCard;
                 cash += machineCash;
                 eligible += machineEligible;
                 due += machineDue;
+                chargedTransactions += machineChargedTransactions;
             }
 
             var current = siteAgreements.LastOrDefault(agreement => agreement.EffectiveFrom <= to)
                 ?? siteAgreements.LastOrDefault();
-            if (effectiveRates.Count > 1)
-                dataQuality.Add("Multiple commission rates were used in this period; the displayed rate is representative.");
+            if (effectiveTerms.Count > 1)
+                dataQuality.Add("Multiple commission rates or amounts per transaction were used in this period; the displayed rate or amount is representative.");
             var productRows = siteSales
                 .GroupBy(sale => string.IsNullOrWhiteSpace(sale.ProductName)
                     ? "Unmapped product"
@@ -196,18 +213,21 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                     group.Key, group.Count(), group.Sum(sale => sale.SettlementValue)))
                 .OrderByDescending(product => product.TotalSales)
                 .ToList();
+            // A site with no agreement keeps the shape it always had - gross sales at a 0 rate - and
+            // a per-transaction agreement shows its amount with no rate and no basis (issue #1420).
+            var currentIsPerTransaction = current?.CommissionType == CommissionType.PerTransaction;
             var row = new SiteCommissionReportRow(
                 site.Key,
                 _siteNameResolver.Resolve(site.ToList(), site.Key),
                 from,
                 to,
                 current?.Frequency ?? CommissionFrequency.None,
-                current?.Basis ?? CommissionBasis.GrossSales,
+                current is null ? CommissionBasis.GrossSales : current.Basis,
                 gross,
                 card,
                 cash,
                 eligible,
-                current?.CommissionRate ?? 0m,
+                current is null ? 0m : current.CommissionRate,
                 due,
                 machineRows,
                 productRows,
@@ -215,11 +235,30 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
             {
                 HasConfigurationGap = hasConfigurationGap,
                 HasOverlap = hasOverlap,
-                UsesMultipleRates = effectiveRates.Count > 1
+                UsesMultipleRates = effectiveTerms.Count > 1,
+                CommissionType = current?.CommissionType ?? CommissionType.Percentage,
+                AmountPerTransaction = currentIsPerTransaction ? current!.AmountPerTransaction : null,
+                ChargedTransactionCount = chargedTransactions,
             };
             rows.Add(row);
         }
 
         return new SiteCommissionReport(from, to, rows.OrderBy(row => row.SiteName).ToList());
+    }
+
+    /// <summary>
+    /// The machine's rate for Machine Profitability's <c>CommissionPercent</c> (issue #1420): the
+    /// rate only when one percentage agreement charged every one of its sales; 0 when its site has
+    /// no agreement at all (a valid zero, as before); otherwise <see langword="null"/>.
+    /// </summary>
+    private static decimal? SinglePercentageRate(
+        IReadOnlySet<CommissionAgreement> agreements, bool hasUncoveredSale, int siteAgreementCount)
+    {
+        if (siteAgreementCount == 0)
+            return 0m;
+        if (hasUncoveredSale || agreements.Count != 1)
+            return null;
+        var agreement = agreements.Single();
+        return agreement.CommissionType == CommissionType.Percentage ? agreement.CommissionRate : null;
     }
 }
