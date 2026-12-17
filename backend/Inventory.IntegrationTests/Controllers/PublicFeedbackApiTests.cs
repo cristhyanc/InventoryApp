@@ -6,8 +6,10 @@ using Inventory.Application.Time;
 using Inventory.Domain.Feedback;
 using Inventory.Domain.Machines;
 using Inventory.Domain.Tenancy;
+using Inventory.Infrastructure.Data;
 using Inventory.Infrastructure.Feedback;
 using Inventory.Infrastructure.Models;
+using Inventory.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -347,8 +349,8 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
 
     /// <summary>
     /// The limits count new rows, not requests: the same request id sent well past the per-link limit
-    /// is the original 202 every time, writes one row and spends one slot, so the link still has
-    /// room for exactly the rest of its new submissions.
+    /// is the original 202 every time, writes one row, spends one slot and reaches the store once, so
+    /// the link still has room for exactly the rest of its new submissions.
     /// </summary>
     [Fact]
     public async Task Repeating_one_request_id_past_the_per_link_limit_is_202_one_row_and_one_slot()
@@ -361,11 +363,67 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
             await AssertReceivedAsync(await client.PostAsync(SubmitRoute, Body(body)));
 
         Assert.Single(await _factory.FeedbackAsync());
+        Assert.Equal(1, _factory.StoreCalls);
 
         for (var i = 1; i < CustomerFeedbackPolicy.SubmissionsPerTokenPerHour; i++)
             await AssertReceivedAsync(await client.PostAsync(SubmitRoute, Body(Submission(token))));
 
         AssertThrottled(await client.PostAsync(SubmitRoute, Body(Submission(token))));
+        Assert.Equal(CustomerFeedbackPolicy.SubmissionsPerTokenPerHour, (await _factory.FeedbackAsync()).Count);
+    }
+
+    /// <summary>
+    /// Once a link's limit is spent, a flood of valid bodies with fresh request ids - what anyone
+    /// holding the printed token can send - is 429 every time and never reaches the store, which is
+    /// the only part of the route that takes the database write lock. Database work is bounded by the
+    /// limits, not by how many requests arrive; a genuine retry is still the original 202.
+    /// </summary>
+    [Fact]
+    public async Task Fresh_request_ids_after_the_limit_is_spent_cause_no_database_work()
+    {
+        var (_, token) = await _factory.SeedLinkAsync(_factory.TradingBusinessId, "Lobby");
+        var original = Submission(token, Guid.NewGuid());
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.1").PostAsync(SubmitRoute, Body(original)));
+        for (var i = 1; i < CustomerFeedbackPolicy.SubmissionsPerTokenPerHour; i++)
+            await AssertReceivedAsync(await _factory.Anonymous($"203.0.113.{i + 1}").PostAsync(SubmitRoute, Body(Submission(token))));
+        var callsWhenSpent = _factory.StoreCalls;
+        Assert.Equal(CustomerFeedbackPolicy.SubmissionsPerTokenPerHour, callsWhenSpent);
+
+        for (var i = 0; i < 60; i++)
+            AssertThrottled(await _factory.Anonymous($"198.51.100.{i + 1}").PostAsync(SubmitRoute, Body(Submission(token))));
+        await AssertReceivedAsync(await _factory.Anonymous("198.51.100.200").PostAsync(SubmitRoute, Body(original)));
+
+        Assert.Equal(callsWhenSpent, _factory.StoreCalls);
+        Assert.Equal(CustomerFeedbackPolicy.SubmissionsPerTokenPerHour, (await _factory.FeedbackAsync()).Count);
+    }
+
+    /// <summary>
+    /// After a restart the memory of accepted submissions is empty. With a free slot a retry of a
+    /// pre-restart submission is still the original 202: it reaches the store once, is recognised by
+    /// the unique index, gives its slot back and is answered from memory after that. While the limits
+    /// are spent it is 429 - the documented gap of keeping the database out of refused attempts.
+    /// </summary>
+    [Fact]
+    public async Task After_a_restart_a_retry_needs_a_free_slot_once_and_is_remembered_again()
+    {
+        var (_, token) = await _factory.SeedLinkAsync(_factory.TradingBusinessId, "Lobby");
+        var original = Submission(token, Guid.NewGuid());
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.1").PostAsync(SubmitRoute, Body(original)));
+
+        _factory.ForgetAcceptedSubmissions();
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.2").PostAsync(SubmitRoute, Body(original)));
+        await AssertReceivedAsync(await _factory.Anonymous("203.0.113.3").PostAsync(SubmitRoute, Body(original)));
+        Assert.Equal(2, _factory.StoreCalls);
+        Assert.Single(await _factory.FeedbackAsync());
+
+        // The recognised retry gave its slot back: the link still takes nine more new submissions.
+        for (var i = 1; i < CustomerFeedbackPolicy.SubmissionsPerTokenPerHour; i++)
+            await AssertReceivedAsync(await _factory.Anonymous($"203.0.113.{i + 10}").PostAsync(SubmitRoute, Body(Submission(token))));
+
+        _factory.ForgetAcceptedSubmissions();
+        var callsWhenSpent = _factory.StoreCalls;
+        AssertThrottled(await _factory.Anonymous("203.0.113.100").PostAsync(SubmitRoute, Body(original)));
+        Assert.Equal(callsWhenSpent, _factory.StoreCalls);
         Assert.Equal(CustomerFeedbackPolicy.SubmissionsPerTokenPerHour, (await _factory.FeedbackAsync()).Count);
     }
 
@@ -592,7 +650,19 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
 
         private readonly ResettableThrottle _throttle = new();
 
+        private readonly ResettableReplayMemory _replays = new();
+        private int _storeCalls;
+
         public int OtherBusinessId { get; private set; }
+
+        /// <summary>
+        /// How many times this test's requests reached the feedback store - the only part of the
+        /// submission route that opens a database transaction and takes the SQLite write lock.
+        /// </summary>
+        public int StoreCalls => Volatile.Read(ref _storeCalls);
+
+        /// <summary>What an API restart does to the memory of accepted submissions.</summary>
+        public void ForgetAcceptedSubmissions() => _replays.Reset();
 
         /// <summary>Replaces this test's throttle with one whose instance-wide ceiling is <paramref name="perInstance"/>.</summary>
         public void UseInstanceCeiling(int perInstance) => _throttle.Reset(perInstance);
@@ -670,6 +740,8 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
             await base.ResetAsync();
             OtherBusinessId = await SeedBusinessAsync("Other Vending", BusinessStatus.Active);
             _throttle.Reset();
+            _replays.Reset();
+            Interlocked.Exchange(ref _storeCalls, 0);
             ClearLog();
         }
 
@@ -682,6 +754,12 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
                 services.AddSingleton<IStartupFilter>(new PeerAddressStartupFilter());
                 services.RemoveAll<IPublicFeedbackThrottle>();
                 services.AddSingleton<IPublicFeedbackThrottle>(_throttle);
+                services.RemoveAll<IPublicFeedbackReplayMemory>();
+                services.AddSingleton<IPublicFeedbackReplayMemory>(_replays);
+                services.RemoveAll<IPublicFeedbackStore>();
+                services.AddScoped<IPublicFeedbackStore>(provider => new CountingStore(
+                    new EfPublicFeedbackStore(provider.GetRequiredService<AppDbContext>()),
+                    () => Interlocked.Increment(ref _storeCalls)));
             });
         }
 
@@ -705,6 +783,36 @@ public class PublicFeedbackApiTests : IClassFixture<PublicFeedbackApiTests.ApiFa
                     CustomerFeedbackPolicy.SubmissionsPerClientPerHour,
                     perInstance,
                     CustomerFeedbackPolicy.ThrottleWindow);
+        }
+
+        /// <summary>A real <see cref="InMemoryPublicFeedbackReplayMemory"/>, replaced by a new one per test or "restart".</summary>
+        private sealed class ResettableReplayMemory : IPublicFeedbackReplayMemory
+        {
+            private InMemoryPublicFeedbackReplayMemory _inner = New();
+
+            public void Reset() => _inner = New();
+
+            public PublicFeedbackAcceptedSubmission? Find(string tokenHash, Guid clientRequestId) =>
+                _inner.Find(tokenHash, clientRequestId);
+
+            public void Remember(string tokenHash, Guid clientRequestId, PublicFeedbackAcceptedSubmission submission) =>
+                _inner.Remember(tokenHash, clientRequestId, submission);
+
+            private static InMemoryPublicFeedbackReplayMemory New() => new(new SystemClockForTests());
+        }
+
+        /// <summary>The real store, counting each submission that reaches it.</summary>
+        private sealed class CountingStore(IPublicFeedbackStore inner, Action counted) : IPublicFeedbackStore
+        {
+            public Task<string?> FindPublicLabelAsync(string tokenHash, CancellationToken cancellationToken) =>
+                inner.FindPublicLabelAsync(tokenHash, cancellationToken);
+
+            public Task<PublicFeedbackStoreResult> SubmitAsync(
+                string tokenHash, PublicFeedbackRecord record, CancellationToken cancellationToken)
+            {
+                counted();
+                return inner.SubmitAsync(tokenHash, record, cancellationToken);
+            }
         }
 
         private sealed class SystemClockForTests : IClock

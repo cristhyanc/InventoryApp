@@ -9,8 +9,8 @@ namespace Inventory.UnitTests.Application.Feedback;
 /// <summary>
 /// The order of the anonymous submission use case (issue #1425): validate, then throttle, then the
 /// honeypot, then the store - and one audit event per outcome, carrying no content. The limits count
-/// new rows: a retry of a stored submission is accepted even when no slot is free, and gives back a
-/// slot it took.
+/// new rows: a refused attempt never reaches the store, a retry this process accepted is answered
+/// from its memory even with no slot free, and an allowed retry gives its slot back.
 /// </summary>
 public class PublicFeedbackTests
 {
@@ -18,11 +18,14 @@ public class PublicFeedbackTests
 
     private static readonly PublicFeedbackThrottleDecision Refused = new(false, TimeSpan.FromMinutes(7));
 
+    private static readonly string TokenHash = MachineFeedbackLinkPolicy.HashToken("a-token");
+
     private readonly FakeStore _store = new();
     private readonly FakeThrottle _throttle = new();
+    private readonly FakeReplayMemory _replays = new();
     private readonly FakeAudit _audit = new();
 
-    private PublicFeedback UseCase() => new(_store, _throttle, _audit, new FixedClock());
+    private PublicFeedback UseCase() => new(_store, _throttle, _replays, _audit, new FixedClock());
 
     private static PublicFeedbackSubmission Submission(
         string? token = "a-token", Guid? requestId = null, string? honeypot = null, string? message = "Hello") =>
@@ -50,7 +53,7 @@ public class PublicFeedbackTests
     }
 
     [Fact]
-    public async Task A_throttled_honeypot_hit_is_refused_and_never_reaches_the_store()
+    public async Task A_throttled_submission_reaches_neither_the_honeypot_nor_the_store()
     {
         _throttle.Decision = Refused;
 
@@ -58,77 +61,101 @@ public class PublicFeedbackTests
 
         Assert.Equal((PublicFeedbackSubmissionOutcome.Throttled, (TimeSpan?)TimeSpan.FromMinutes(7)), (result.Outcome, result.RetryAfter));
         Assert.Empty(_store.Submitted);
-        Assert.Empty(_throttle.Released);
         Assert.Equal(PublicFeedbackAuditOutcome.Throttled, Assert.Single(_audit.Entries).Outcome);
     }
 
     [Fact]
-    public async Task A_throttled_submission_asks_the_store_not_to_admit_a_new_row_and_is_refused_when_it_would_be_one()
+    public async Task A_throttled_new_request_id_is_refused_without_reaching_the_store()
     {
         _throttle.Decision = Refused;
-        _store.Result = new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.NotAdmitted, 4, 9);
 
         var result = await UseCase().SubmitAsync(Submission(), CancellationToken.None);
 
-        Assert.Equal((PublicFeedbackSubmissionOutcome.Throttled, (TimeSpan?)TimeSpan.FromMinutes(7)), (result.Outcome, result.RetryAfter));
-        Assert.False(Assert.Single(_store.Submitted).AdmitNew);
+        Assert.Equal(PublicFeedbackSubmissionOutcome.Throttled, result.Outcome);
+        Assert.Empty(_store.Submitted);
         Assert.Empty(_throttle.Released);
-        Assert.Equal(
-            new PublicFeedbackAuditEntry(4, 9, CustomerFeedbackCategory.General, PublicFeedbackAuditOutcome.Throttled, Now),
-            Assert.Single(_audit.Entries));
+        Assert.Empty(_replays.Remembered);
     }
 
     [Fact]
-    public async Task A_throttled_retry_of_a_stored_submission_is_accepted()
+    public async Task A_throttled_retry_this_process_accepted_is_the_original_answer_without_reaching_the_store()
     {
+        var requestId = Guid.NewGuid();
+        _replays.Remember(TokenHash, requestId, new PublicFeedbackAcceptedSubmission(4, 9));
         _throttle.Decision = Refused;
-        _store.Result = new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.AlreadyStored, 4, 9);
 
-        var result = await UseCase().SubmitAsync(Submission(), CancellationToken.None);
+        var result = await UseCase().SubmitAsync(Submission(requestId: requestId), CancellationToken.None);
 
         Assert.Equal(PublicFeedbackSubmissionOutcome.Accepted, result.Outcome);
-        Assert.False(Assert.Single(_store.Submitted).AdmitNew);
-        Assert.Empty(_throttle.Released);
+        Assert.Empty(_store.Submitted);
+        Assert.Equal(0, _throttle.Calls);
         Assert.Equal(
             new PublicFeedbackAuditEntry(4, 9, CustomerFeedbackCategory.General, PublicFeedbackAuditOutcome.Replayed, Now),
             Assert.Single(_audit.Entries));
     }
 
     [Fact]
-    public async Task A_throttled_attempt_with_an_unavailable_token_is_answered_as_throttled()
+    public async Task A_throttled_attempt_with_a_request_id_remembered_only_for_another_link_is_refused()
     {
+        var requestId = Guid.NewGuid();
+        _replays.Remember(MachineFeedbackLinkPolicy.HashToken("another-token"), requestId, new PublicFeedbackAcceptedSubmission(5, 9));
         _throttle.Decision = Refused;
-        _store.Result = new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.Unavailable, null, null);
 
-        var result = await UseCase().SubmitAsync(Submission(), CancellationToken.None);
+        var result = await UseCase().SubmitAsync(Submission(requestId: requestId), CancellationToken.None);
 
         Assert.Equal(PublicFeedbackSubmissionOutcome.Throttled, result.Outcome);
-        Assert.Equal(PublicFeedbackAuditOutcome.Throttled, Assert.Single(_audit.Entries).Outcome);
+        Assert.Empty(_store.Submitted);
     }
 
     [Fact]
-    public async Task An_allowed_retry_of_a_stored_submission_gives_its_slot_back()
+    public async Task A_remembered_retry_is_answered_before_the_throttle_and_takes_no_slot()
     {
-        _store.Result = new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.AlreadyStored, 4, 9);
+        var requestId = Guid.NewGuid();
+        _replays.Remember(TokenHash, requestId, new PublicFeedbackAcceptedSubmission(4, 9));
 
-        var result = await UseCase().SubmitAsync(Submission(), CancellationToken.None);
+        for (var i = 0; i < 3; i++)
+            Assert.Equal(
+                PublicFeedbackSubmissionOutcome.Accepted,
+                (await UseCase().SubmitAsync(Submission(requestId: requestId), CancellationToken.None)).Outcome);
 
-        Assert.Equal(PublicFeedbackSubmissionOutcome.Accepted, result.Outcome);
-        Assert.True(Assert.Single(_store.Submitted).AdmitNew);
-        var (token, client, decision) = Assert.Single(_throttle.Released);
-        Assert.Equal((MachineFeedbackLinkPolicy.HashToken("a-token"), "203.0.113.9", _throttle.Decision), (token, client, decision));
+        Assert.Equal(0, _throttle.Calls);
+        Assert.Empty(_store.Submitted);
     }
 
-    [Theory]
-    [InlineData(PublicFeedbackStoreOutcome.Stored)]
-    [InlineData(PublicFeedbackStoreOutcome.Unavailable)]
-    public async Task A_new_row_or_an_unavailable_token_keeps_its_slot(PublicFeedbackStoreOutcome stored)
+    [Fact]
+    public async Task An_allowed_retry_gives_its_slot_back_and_is_remembered()
     {
-        _store.Result = new PublicFeedbackStoreResult(stored, null, null);
+        var requestId = Guid.NewGuid();
+        _store.Result = new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.AlreadyStored, 4, 9);
+
+        var result = await UseCase().SubmitAsync(Submission(requestId: requestId), CancellationToken.None);
+
+        Assert.Equal(PublicFeedbackSubmissionOutcome.Accepted, result.Outcome);
+        Assert.Equal((TokenHash, "203.0.113.9", _throttle.Decision), Assert.Single(_throttle.Released));
+        Assert.Equal((TokenHash, requestId, new PublicFeedbackAcceptedSubmission(4, 9)), Assert.Single(_replays.Remembered));
+    }
+
+    [Fact]
+    public async Task A_stored_submission_keeps_its_slot_and_is_remembered()
+    {
+        var requestId = Guid.NewGuid();
+        _store.Result = new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.Stored, 4, 9);
+
+        await UseCase().SubmitAsync(Submission(requestId: requestId), CancellationToken.None);
+
+        Assert.Empty(_throttle.Released);
+        Assert.Equal((TokenHash, requestId, new PublicFeedbackAcceptedSubmission(4, 9)), Assert.Single(_replays.Remembered));
+    }
+
+    [Fact]
+    public async Task An_unavailable_token_keeps_its_slot_and_is_not_remembered()
+    {
+        _store.Result = new PublicFeedbackStoreResult(PublicFeedbackStoreOutcome.Unavailable, null, null);
 
         await UseCase().SubmitAsync(Submission(), CancellationToken.None);
 
         Assert.Empty(_throttle.Released);
+        Assert.Empty(_replays.Remembered);
     }
 
     [Fact]
@@ -138,7 +165,7 @@ public class PublicFeedbackTests
 
         Assert.Equal(PublicFeedbackSubmissionOutcome.Accepted, result.Outcome);
         Assert.Empty(_store.Submitted);
-        Assert.Empty(_throttle.Released);
+        Assert.Empty(_replays.Remembered);
         Assert.Equal(PublicFeedbackAuditOutcome.Honeypot, Assert.Single(_audit.Entries).Outcome);
     }
 
@@ -151,9 +178,8 @@ public class PublicFeedbackTests
         var result = await UseCase().SubmitAsync(Submission(requestId: requestId), CancellationToken.None);
 
         Assert.Equal(PublicFeedbackSubmissionOutcome.Accepted, result.Outcome);
-        var (hash, record, admitNew) = Assert.Single(_store.Submitted);
+        var (hash, record) = Assert.Single(_store.Submitted);
         Assert.Equal(MachineFeedbackLinkPolicy.HashToken("a-token"), hash);
-        Assert.True(admitNew);
         Assert.Equal((requestId, Now, "Hello"), (record.ClientRequestId, record.ReceivedAtUtc, record.Feedback.Message));
         Assert.Equal(MachineFeedbackLinkPolicy.HashToken("a-token"), _throttle.LastTokenKey);
         Assert.Equal(
@@ -209,7 +235,7 @@ public class PublicFeedbackTests
 
         public PublicFeedbackStoreResult Result { get; set; } = new(PublicFeedbackStoreOutcome.Stored, 1, 1);
 
-        public List<(string Hash, PublicFeedbackRecord Record, bool AdmitNew)> Submitted { get; } = [];
+        public List<(string Hash, PublicFeedbackRecord Record)> Submitted { get; } = [];
 
         public int Lookups { get; private set; }
 
@@ -223,9 +249,9 @@ public class PublicFeedbackTests
         }
 
         public Task<PublicFeedbackStoreResult> SubmitAsync(
-            string tokenHash, PublicFeedbackRecord record, bool admitNew, CancellationToken cancellationToken)
+            string tokenHash, PublicFeedbackRecord record, CancellationToken cancellationToken)
         {
-            Submitted.Add((tokenHash, record, admitNew));
+            Submitted.Add((tokenHash, record));
             return Task.FromResult(Result);
         }
     }
@@ -249,6 +275,17 @@ public class PublicFeedbackTests
 
         public void Release(string tokenHash, string clientAddressKey, PublicFeedbackThrottleDecision decision) =>
             Released.Add((tokenHash, clientAddressKey, decision));
+    }
+
+    private sealed class FakeReplayMemory : IPublicFeedbackReplayMemory
+    {
+        public List<(string Token, Guid RequestId, PublicFeedbackAcceptedSubmission Submission)> Remembered { get; } = [];
+
+        public PublicFeedbackAcceptedSubmission? Find(string tokenHash, Guid clientRequestId) =>
+            Remembered.LastOrDefault(entry => entry.Token == tokenHash && entry.RequestId == clientRequestId).Submission;
+
+        public void Remember(string tokenHash, Guid clientRequestId, PublicFeedbackAcceptedSubmission submission) =>
+            Remembered.Add((tokenHash, clientRequestId, submission));
     }
 
     private sealed class FakeAudit : IPublicFeedbackAudit
