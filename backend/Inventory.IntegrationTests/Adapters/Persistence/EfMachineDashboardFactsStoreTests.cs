@@ -570,13 +570,22 @@ public class EfMachineDashboardFactsStoreTests
         type == CommissionType.PerTransaction
             ? new SiteCommissionAgreement
             {
-                SiteId = SiteId, EffectiveFrom = from, EffectiveTo = to,
-                CommissionType = CommissionType.PerTransaction, CommissionRate = null, Basis = null, AmountPerTransaction = term,
+                SiteId = SiteId,
+                EffectiveFrom = from,
+                EffectiveTo = to,
+                CommissionType = CommissionType.PerTransaction,
+                CommissionRate = null,
+                Basis = null,
+                AmountPerTransaction = term,
             }
             : new SiteCommissionAgreement
             {
-                SiteId = SiteId, EffectiveFrom = from, EffectiveTo = to,
-                CommissionType = CommissionType.Percentage, CommissionRate = term, Basis = CommissionBasis.GrossSales,
+                SiteId = SiteId,
+                EffectiveFrom = from,
+                EffectiveTo = to,
+                CommissionType = CommissionType.Percentage,
+                CommissionRate = term,
+                Basis = CommissionBasis.GrossSales,
             };
 
     private static GetSiteCommissionReport CommissionReport(AppDbContext db) =>
