@@ -16362,7 +16362,14 @@ stored and listed agreement and the site products estimate),
 `EfMachineDashboardFactsStoreTests` (a per-transaction commission once per completed sale, and an
 agreement that changes at Sydney midnight - percentage to per-transaction, amount change, rate change
 and back - charged alike by the dashboard, the Commission report and the Transactions report, plus the
-coverage status on an agreement's first Sydney morning), `PerTransactionSiteCommissionTests` also
+coverage status on an agreement's first Sydney morning), `CommissionAgreementTimeZoneBoundaryTests`
+(two business zones, `Australia/Sydney` and `America/Los_Angeles`, on each one's two 2026
+daylight-saving transition days: an agreement changing at local midnight - percentage to
+per-transaction, back, and an amount change - charges the 23:30 sale the evening before, and the
+00:30 and post-transition 03:30 sales of the day, alike in the machine dashboard, the Commission report
+and the Transactions report, and an agreement starting at local midnight with none before it gives
+all three the same coverage answer; in Sydney the 00:30 sale is on the previous UTC date, in Los
+Angeles the 23:30 sale on the next), `PerTransactionSiteCommissionTests` also
 covering a site with no agreement (zero commission, no percentage, empty export cell),
 `SiteCommissionPerTransactionApiTests` (the real API pipeline: create, list, the no-type body, each
 refusal storing nothing, and ending one) and `AddPerTransactionSiteCommissionMigrationTests`.
