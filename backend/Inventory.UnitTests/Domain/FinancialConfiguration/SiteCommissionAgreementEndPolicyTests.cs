@@ -118,9 +118,9 @@ public class SiteCommissionAgreementEndPolicyTests
             2, 50, new DateTime(2026, 7, 1), null, 0.12m, CommissionFrequency.Monthly,
             CommissionBasis.GrossSales, 14, Start, Start);
 
-        var resolved = EffectiveFinancialConfiguration.ResolveAgreement(
-            [ended, replacement], 50, new DateTime(year, month, day));
+        var resolved = EffectiveFinancialConfiguration.ResolveCoverage(
+            [ended, replacement], 50, new DateTime(year, month, day)).Agreements.Single();
 
-        Assert.Equal((decimal)expectedRate, resolved!.CommissionRate);
+        Assert.Equal((decimal)expectedRate, resolved.CommissionRate);
     }
 }

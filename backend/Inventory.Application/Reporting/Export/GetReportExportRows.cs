@@ -101,7 +101,7 @@ public sealed class GetReportExportRows
                 "GrossProfit", "GrossMarginPercent", "DirectProfit",
                 "DirectMarginPercent", "FeeExGst", "FeeGST", "FeeIncGST", "FeeSource",
                 "CommissionRate", "CommissionType", "AmountPerTransaction", "CommissionBasis",
-                "CommissionAmount", "TransactionStatusId",
+                "CommissionAmount", "MultipleCommissionAgreements", "TransactionStatusId",
                 "TransactionStatus", "IsCompleted", SalesDataAvailabilityHeader, SalesDataAsOfUtcHeader
             }
         };
@@ -122,7 +122,8 @@ public sealed class GetReportExportRows
             Number(x.DirectProfit), Number(x.DirectMarginPercent), Number(x.FeeExGst), Number(x.FeeGst),
             Number(x.FeeIncGst), x.FeeSource, Number(x.CommissionRate),
             x.CommissionType ?? string.Empty, Number(x.AmountPerTransaction), x.CommissionBasis ?? string.Empty,
-            Number(x.CommissionAmount), Number(x.TransactionStatusId), x.TransactionStatus, x.IsCompleted.ToString(),
+            Number(x.CommissionAmount), x.HasMultipleCommissionAgreements.ToString(),
+            Number(x.TransactionStatusId), x.TransactionStatus, x.IsCompleted.ToString(),
             AvailabilityExportCells.State(availability), AvailabilityExportCells.AsOfUtc(availability)
         }));
         // With no transaction at all there is no data row to carry those columns, and a download of

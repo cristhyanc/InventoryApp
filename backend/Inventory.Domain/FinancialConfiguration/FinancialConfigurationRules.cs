@@ -69,6 +69,12 @@ public enum CommissionType
 /// <see cref="AmountPerTransaction"/> and neither a rate nor a basis.
 /// <see cref="SiteCommissionAgreementTermsPolicy"/> is the rule a new agreement is checked against,
 /// and <see cref="SiteCommissionCalculator"/> the one formula either kind is charged by.</para>
+///
+/// <para><paramref name="PaidTo"/> is the party it is paid to (issue #1421), normalised by
+/// <see cref="SiteCommissionParty"/>: the empty string is the site itself. A site may hold several
+/// agreements covering one date as long as they are paid to different parties, which is why
+/// <see cref="EffectiveFinancialConfiguration.ResolveCoverage"/> answers with every covering
+/// agreement rather than one.</para>
 /// </summary>
 public sealed record CommissionAgreement(
     int Id,
@@ -82,29 +88,103 @@ public sealed record CommissionAgreement(
     DateTime CreatedAt,
     DateTime UpdatedAt,
     CommissionType CommissionType = CommissionType.Percentage,
-    decimal? AmountPerTransaction = null);
+    decimal? AmountPerTransaction = null,
+    string PaidTo = "");
+
+/// <summary>
+/// What a site's commission configuration says about one business date (issue #1421).
+///
+/// <para><see cref="Agreements"/> holds every agreement that covers the date - at most one per party
+/// - ordered with the site's own agreement first and the named parties after it by name, so the
+/// representative terms a row displays are chosen the same way every time. Commission due for a sale
+/// is the sum of what each of them charges.</para>
+///
+/// <para>The two flags are configuration problems rather than amounts, and they are judged per party:
+/// <see cref="HasOverlap"/> when two agreements of one party cover the date (those two charge
+/// nothing, as an ambiguous agreement always has), and <see cref="HasConfigurationGap"/> when a party
+/// that should be covered is not. Either makes the affected report provisional rather than letting it
+/// silently pick one agreement.</para>
+/// </summary>
+public readonly record struct SiteCommissionCoverage(
+    IReadOnlyList<CommissionAgreement> Agreements,
+    bool HasConfigurationGap,
+    bool HasOverlap)
+{
+    /// <summary>A site with no agreement at all: a valid zero, with nothing to explain.</summary>
+    public static SiteCommissionCoverage None { get; } = new([], false, false);
+
+    /// <summary>
+    /// Whether anything about this date's coverage is unresolved, which is what makes a figure
+    /// derived from it provisional.
+    /// </summary>
+    public bool IsIncomplete => HasConfigurationGap || HasOverlap;
+}
 
 public readonly record struct EffectiveNayaxFeeRate(DateTime EffectiveFrom, decimal FeeExGst);
 
 public static class EffectiveFinancialConfiguration
 {
-    public static CommissionAgreement? ResolveAgreement(
+    /// <summary>
+    /// Every agreement of <paramref name="siteId"/> that covers <paramref name="effectiveAt"/>, with
+    /// the configuration problems of that date (issue #1421). Both boundary dates are inclusive, and
+    /// the date alone decides - a sale's business date, never the raw instant its caller holds.
+    ///
+    /// <para><strong>Agreements are grouped by party</strong>
+    /// (<see cref="SiteCommissionParty.Key"/>). A party with exactly one covering agreement
+    /// contributes it. A party with two is an overlap: neither is charged, because picking one
+    /// silently is what this rule exists to prevent. A party with none is judged by its own gap
+    /// rule.</para>
+    ///
+    /// <para><strong>The gap rule differs by party, deliberately.</strong> For the site itself an
+    /// agreement that exists and does not cover the date is a gap, exactly as it was before this
+    /// issue, so every report of a site paid only its own commission reads as it always did. For a
+    /// named party only an uncovered date <em>between</em> two of its agreements is a gap: a party
+    /// that starts in March was owed nothing in January, and a party whose agreement has ended is
+    /// owed nothing after it - neither is a configuration mistake, and neither may make another
+    /// party's figures provisional.</para>
+    /// </summary>
+    public static SiteCommissionCoverage ResolveCoverage(
         IEnumerable<CommissionAgreement> agreements,
         long siteId,
         DateTime effectiveAt)
     {
-        var matches = agreements.Where(x =>
-            x.SiteId == siteId &&
-            x.EffectiveFrom.Date <= effectiveAt.Date &&
-            (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= effectiveAt.Date)).ToList();
+        ArgumentNullException.ThrowIfNull(agreements);
 
-        return matches.Count switch
+        var date = effectiveAt.Date;
+        var covering = new List<CommissionAgreement>();
+        var hasGap = false;
+        var hasOverlap = false;
+
+        foreach (var party in agreements
+            .Where(agreement => agreement.SiteId == siteId)
+            .GroupBy(agreement => SiteCommissionParty.Key(agreement.PaidTo))
+            .OrderBy(party => party.Key.Length == 0 ? 0 : 1)
+            .ThenBy(party => party.Key, StringComparer.Ordinal))
         {
-            0 => null,
-            1 => matches[0],
-            _ => throw new InvalidOperationException(
-                $"Multiple site commission agreements cover site {siteId} on {effectiveAt:yyyy-MM-dd}.")
-        };
+            var matches = party
+                .Where(agreement => agreement.EffectiveFrom.Date <= date &&
+                    (!agreement.EffectiveTo.HasValue || agreement.EffectiveTo.Value.Date >= date))
+                .OrderBy(agreement => agreement.EffectiveFrom)
+                .ToList();
+
+            if (matches.Count > 1)
+            {
+                hasOverlap = true;
+                continue;
+            }
+
+            if (matches.Count == 1)
+            {
+                covering.Add(matches[0]);
+                continue;
+            }
+
+            hasGap |= party.Key.Length == 0 ||
+                (party.Any(agreement => agreement.EffectiveTo.HasValue && agreement.EffectiveTo.Value.Date < date) &&
+                 party.Any(agreement => agreement.EffectiveFrom.Date > date));
+        }
+
+        return new SiteCommissionCoverage(covering, hasGap, hasOverlap);
     }
 
     public static EffectiveNayaxFeeRate? ResolveNayaxFeeRate(
@@ -127,7 +207,7 @@ public static class EffectiveFinancialConfiguration
 /// <item><see cref="CommissionType.Percentage"/>: the sale's eligible amount under the agreement's
 /// basis, times its rate - unchanged from before issue #1420.</item>
 /// <item><see cref="CommissionType.PerTransaction"/>: the agreement's amount per transaction when the
-/// sale is charged (<see cref="ChargesTransaction"/>), and nothing otherwise, so a period's
+/// sale is charged (<see cref="ChargesTransaction(CommissionAgreement, decimal)"/>), and nothing otherwise, so a period's
 /// commission is the number of charged sales times that amount.</item>
 /// </list>
 /// </summary>
@@ -172,6 +252,29 @@ public static class SiteCommissionCalculator
         if (agreement.CommissionType != CommissionType.PerTransaction)
             return EligibleSales(agreement.Basis ?? CommissionBasis.GrossSales, sale, paymentType) * (agreement.CommissionRate ?? 0m);
         return ChargesTransaction(agreement, sale) ? agreement.AmountPerTransaction ?? 0m : 0m;
+    }
+
+    /// <summary>
+    /// <strong>Commission due for one completed sale</strong> (issue #1421): the sum of what every
+    /// agreement covering it charges, which is one amount for a site paid only its own commission and
+    /// the total of the parties for a site that owes several. An empty set is a valid zero.
+    /// </summary>
+    public static decimal CommissionAmount(
+        IEnumerable<CommissionAgreement> agreements, decimal sale, NayaxPaymentType paymentType)
+    {
+        ArgumentNullException.ThrowIfNull(agreements);
+        return agreements.Sum(agreement => CommissionAmount(agreement, sale, paymentType));
+    }
+
+    /// <summary>
+    /// Whether this completed sale is charged a per-transaction amount by any covering agreement
+    /// (issue #1421). It answers once for the sale, however many agreements charge it: a sale is one
+    /// transaction whatever a site owes for it.
+    /// </summary>
+    public static bool ChargesTransaction(IEnumerable<CommissionAgreement> agreements, decimal sale)
+    {
+        ArgumentNullException.ThrowIfNull(agreements);
+        return agreements.Any(agreement => ChargesTransaction(agreement, sale));
     }
 }
 

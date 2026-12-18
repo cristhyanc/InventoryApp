@@ -14,7 +14,10 @@ namespace InventoryApi.Adapters.Commissions;
 /// this adapter adds that id and formats; it decides nothing about what is audited.</para>
 ///
 /// <para><strong>What is deliberately absent.</strong> No site name, no commission rate and no money
-/// figure - the site id names the site within the business the event already names, and the trail
+/// figure. The party the agreement is paid to <em>is</em> recorded (issue #1421), because a site may
+/// hold one agreement per party and the trail has to say which of them stopped; it is the business's
+/// own configuration text - "Site" for the site itself - and never a person's details. The site id
+/// names the site within the business the event already names, and the trail
 /// exists to record the decision rather than to become a second copy of the business's financial
 /// configuration. The acting member's Entra <c>(tid, oid)</c> pair, the business, the agreement and
 /// both end dates <em>are</em> recorded, because commission is calculated on read: an end date
@@ -49,7 +52,7 @@ public sealed class LoggingSiteCommissionAgreementAudit : ISiteCommissionAgreeme
 
         _logger.LogInformation(
             "Site commission agreement ended. Actor {ActorDirectoryTenantId}/{ActorObjectId}; "
-                + "business {BusinessId}; agreement {AgreementId}; site {SiteId}; "
+                + "business {BusinessId}; agreement {AgreementId}; site {SiteId}; paid to {PaidTo}; "
                 + "end date {PreviousEndDate} -> {NewEndDate}; occurred {OccurredAtUtc:O}; "
                 + "correlation {CorrelationId}.",
             entry.ActorDirectoryTenantId,
@@ -57,6 +60,7 @@ public sealed class LoggingSiteCommissionAgreementAudit : ISiteCommissionAgreeme
             entry.BusinessId,
             entry.AgreementId,
             entry.SiteId,
+            entry.PaidTo,
             entry.PreviousEndDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "none",
             entry.NewEndDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             entry.OccurredAtUtc,

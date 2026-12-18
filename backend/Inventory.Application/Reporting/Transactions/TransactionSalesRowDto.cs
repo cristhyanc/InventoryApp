@@ -13,4 +13,9 @@ public record TransactionSalesRowDto(
     // The covering agreement's type ("Percentage" or "PerTransaction") and, for a per-transaction
     // agreement, the amount it charges per transaction (issue #1420). Both null when no agreement
     // covers the row; CommissionRate and CommissionBasis are null for a per-transaction agreement.
-    string? CommissionType = null, decimal? AmountPerTransaction = null);
+    string? CommissionType = null, decimal? AmountPerTransaction = null,
+    // Whether more than one agreement covers this sale, because the site is paid several parties
+    // (issue #1421). CommissionAmount is then the total of them and CommissionRate, CommissionBasis,
+    // CommissionType and AmountPerTransaction are all null, because one of each could only describe
+    // one party. A row covered by one agreement is unchanged.
+    bool HasMultipleCommissionAgreements = false);

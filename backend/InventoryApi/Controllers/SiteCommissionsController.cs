@@ -1,5 +1,6 @@
 using Inventory.Application.Access;
 using Inventory.Application.Commissions;
+using Inventory.Application.Reporting.Export;
 using Inventory.Domain.FinancialConfiguration;
 using Inventory.Domain.Subscriptions;
 using InventoryApi.Auth;
@@ -49,17 +50,23 @@ public sealed class SiteCommissionsController : ControllerBase
     private readonly GetSiteCommissionAgreements _getAgreements;
     private readonly SaveSiteCommissionAgreement _saveAgreement;
     private readonly EndSiteCommissionAgreement _endAgreement;
+    private readonly GetSiteCommissionExportRows _getExportRows;
+    private readonly IReportExportFileWriter _exportFileWriter;
 
     public SiteCommissionsController(
         IGetSiteCommissionReport getReport,
         GetSiteCommissionAgreements getAgreements,
         SaveSiteCommissionAgreement saveAgreement,
-        EndSiteCommissionAgreement endAgreement)
+        EndSiteCommissionAgreement endAgreement,
+        GetSiteCommissionExportRows getExportRows,
+        IReportExportFileWriter exportFileWriter)
     {
         _getReport = getReport;
         _getAgreements = getAgreements;
         _saveAgreement = saveAgreement;
         _endAgreement = endAgreement;
+        _getExportRows = getExportRows;
+        _exportFileWriter = exportFileWriter;
     }
 
     [HttpGet]
@@ -108,7 +115,16 @@ public sealed class SiteCommissionsController : ControllerBase
                 UsesMultipleRates = row.UsesMultipleRates,
                 CommissionType = row.CommissionType,
                 AmountPerTransaction = row.AmountPerTransaction,
-                ChargedTransactionCount = row.ChargedTransactionCount
+                ChargedTransactionCount = row.ChargedTransactionCount,
+                Parties = row.Parties.Select(party => new SiteCommissionPartyDto(
+                    party.PaidTo,
+                    party.CommissionType,
+                    party.CommissionRate,
+                    party.Basis,
+                    party.AmountPerTransaction,
+                    party.EligibleSales,
+                    party.ChargedTransactionCount,
+                    party.CommissionDue)).ToList()
             }).ToList())
         {
             // An unusable provider is this business's state, not a failed call (issue #731): the
@@ -124,6 +140,36 @@ public sealed class SiteCommissionsController : ControllerBase
         };
     }
 
+    /// <summary>
+    /// The same report as a CSV or XLSX file (issue #1421), with one line per site and one per site
+    /// and party.
+    ///
+    /// <para>It is on this controller rather than beside the other report exports because it is the
+    /// same figures in another container: a file must need exactly the capability and the plan the
+    /// report needs, and this report is <c>SiteCommissions.Manage</c> rather than
+    /// <c>Reports.View</c>. The rows come from the report use case itself, so the file can never
+    /// disagree with the screen.</para>
+    /// </summary>
+    [HttpGet("export")]
+    public async Task<IActionResult> Export(
+        [FromQuery] DateTime from,
+        [FromQuery] DateTime to,
+        [FromQuery] long? siteId,
+        [FromQuery] string format = "csv",
+        CancellationToken ct = default)
+    {
+        if (!string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(format, "xlsx", StringComparison.OrdinalIgnoreCase))
+            return BadRequest("format must be csv or xlsx.");
+
+        var table = await _getExportRows.Handle(from, to, siteId, ct);
+        var isXlsx = string.Equals(format, "xlsx", StringComparison.OrdinalIgnoreCase);
+        return File(
+            isXlsx ? _exportFileWriter.WriteXlsx(table) : _exportFileWriter.WriteCsv(table),
+            isXlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv",
+            isXlsx ? "site-commissions.xlsx" : "site-commissions.csv");
+    }
+
     [HttpGet("agreements")]
     public Task<IReadOnlyList<CommissionAgreement>> Agreements([FromQuery] long? siteId, CancellationToken ct) =>
         _getAgreements.Handle(siteId, ct);
@@ -133,6 +179,12 @@ public sealed class SiteCommissionsController : ControllerBase
     /// before issue #1420; a per-transaction one carries an amount per transaction and no rate or
     /// basis, and every refusal of those terms is a <c>400</c> carrying
     /// <c>SiteCommissionAgreementTermsPolicy</c>'s own sentence, through <c>DomainExceptionHandler</c>.
+    ///
+    /// <para>A body with no <c>paidTo</c> adds the site's own agreement, as every body did before
+    /// issue #1421. An agreement is refused with <c>409</c> only when it overlaps an agreement of the
+    /// same site <em>and the same party</em>, so a site may be paid $0.10 per transaction to JNV
+    /// Vending and $0.20 to itself over the same dates; a Paid to longer than 100 characters is a
+    /// <c>400</c> carrying the free-text length sentence of issue #1286.</para>
     /// </summary>
     [HttpPost("agreements")]
     public async Task<ActionResult<CommissionAgreement>> SaveAgreement(SiteCommissionAgreementDto dto, CancellationToken ct)
@@ -149,7 +201,8 @@ public sealed class SiteCommissionsController : ControllerBase
                 dto.Basis,
                 dto.PaymentDueDaysAfterPeriodEnd,
                 dto.CommissionType,
-                dto.AmountPerTransaction),
+                dto.AmountPerTransaction,
+                dto.PaidTo),
             ct);
         return CreatedAtAction(nameof(Agreements), new { siteId = agreement.SiteId }, agreement);
     }

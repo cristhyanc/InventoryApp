@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Inventory.Application.Suppliers;
 using Inventory.Application.Tenancy;
 using Inventory.Domain.Feedback;
+using Inventory.Domain.FinancialConfiguration;
 using Inventory.Domain.Imports;
 using Inventory.Domain.Machines;
 using Inventory.Domain.MachineStock;
@@ -1905,9 +1906,20 @@ public class AppDbContext : DbContext
         // A per-transaction agreement's amount (issue #1420): whole cents, at most $10.00, checked by
         // SiteCommissionAgreementTermsPolicy before it is stored.
         modelBuilder.Entity<SiteCommissionAgreement>().Property(x => x.AmountPerTransaction).HasColumnType("decimal(18,2)");
+        // The party an agreement is paid to (issue #1421), normalised by SiteCommissionParty before
+        // it is stored: the empty string is the site itself, never NULL, so the key below holds for
+        // the site's own agreements exactly as it holds for a named party's.
+        modelBuilder.Entity<SiteCommissionAgreement>().Property(x => x.PaidTo)
+            .IsRequired()
+            .HasMaxLength(SiteCommissionParty.MaxPaidToLength)
+            .HasDefaultValue(string.Empty);
         // SiteId is a remote Nayax identifier, so the agreement key must be scoped by business
-        // as well: the same site id from two operator accounts is two different sites.
-        modelBuilder.Entity<SiteCommissionAgreement>().HasIndex(x => new { x.BusinessId, x.SiteId, x.EffectiveFrom }).IsUnique();
+        // as well: the same site id from two operator accounts is two different sites. Since issue
+        // #1421 the party is part of that key too: a site may start one agreement for itself and one
+        // for JNV Vending on the same date, and only two agreements for the *same* party on one
+        // start date are the duplicate this index refuses.
+        modelBuilder.Entity<SiteCommissionAgreement>()
+            .HasIndex(x => new { x.BusinessId, x.SiteId, x.PaidTo, x.EffectiveFrom }).IsUnique();
         modelBuilder.Entity<CommissionPayment>().Property(x => x.Amount).HasColumnType("decimal(18,2)");
         modelBuilder.Entity<CommissionPayment>().HasIndex(x => new { x.SiteId, x.PeriodStart, x.PeriodEnd });
 

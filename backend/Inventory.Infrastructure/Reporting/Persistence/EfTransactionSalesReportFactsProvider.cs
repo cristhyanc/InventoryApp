@@ -76,7 +76,7 @@ public sealed class EfTransactionSalesReportFactsProvider : ITransactionSalesRep
         var agreementRows = await _db.SiteCommissionAgreements.AsNoTracking()
             .Select(x => new EffectiveCommissionAgreement(
                 x.SiteId, x.EffectiveFrom, x.EffectiveTo, x.Basis, x.CommissionRate,
-                x.CommissionType, x.AmountPerTransaction))
+                x.CommissionType, x.AmountPerTransaction, x.PaidTo))
             .ToListAsync(cancellationToken);
 
         var siteMappingUnavailable = _nayaxLynxClient is null;

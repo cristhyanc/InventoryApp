@@ -47,8 +47,17 @@ public interface ISiteCommissionStore
         long? siteId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether the site already holds an agreement <strong>paid to the same party</strong> whose
+    /// dates overlap the given range (issue #1421). Parties are compared as
+    /// <c>SiteCommissionParty</c> compares them - trimmed, case-insensitively, with blank and every
+    /// spelling of "Site" as the one site party - so a site may owe JNV Vending and itself at the
+    /// same time while two agreements for one party still cannot overlap. It runs inside the write
+    /// transaction above, so the check and the insert are one operation (issue #1254).
+    /// </summary>
     Task<bool> HasOverlappingAgreementAsync(
         long siteId,
+        string paidTo,
         DateTime effectiveFrom,
         DateTime? effectiveTo,
         CancellationToken cancellationToken);

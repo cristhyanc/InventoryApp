@@ -28,6 +28,13 @@ namespace Inventory.Application.Commissions;
 /// </param>
 /// <param name="AgreementId">The agreement that was ended.</param>
 /// <param name="SiteId">The site that agreement covers.</param>
+/// <param name="PaidTo">
+/// The party that agreement is paid to, as it is shown - "Site" for the site itself (issue #1421).
+/// A site may hold several agreements at once, one per party, so the trail has to say <em>which</em>
+/// of them stopped: the agreement id alone names a row, and the party is what a person reading the
+/// trail recognises. It is the only name this event carries, and it is the business's own
+/// configuration rather than anybody's personal data.
+/// </param>
 /// <param name="PreviousEndDate">
 /// The end date the agreement carried before, or <see langword="null"/> when it was open-ended.
 /// </param>
@@ -42,6 +49,7 @@ public sealed record SiteCommissionAgreementEndedAuditEntry(
     int BusinessId,
     int AgreementId,
     long SiteId,
+    string PaidTo,
     DateTime? PreviousEndDate,
     DateTime NewEndDate,
     DateTime OccurredAtUtc);
