@@ -1882,7 +1882,7 @@ Issue #526 is #502's second and last enforcement slice. The twelve controllers #
 | Products → Import products (`/products/import`, issue #888) | the catalogue import, which is `POST api/catalogue-review` and `POST api/catalogue-review/apply` since issue #739 | `Imports.Run` | ✘ | ✔ | ✔ |
 | Dashboard → Needs attention, "Nayax products are selling but aren't in your products" (issue #1352) | `GET api/catalogue-review/attention` | `Imports.Run` | ✘ | ✔ | ✔ |
 | Dashboard → Needs attention, "Import your Nayax sales history" (issue #1354) | `GET api/imports/sales-history-reminder`, `POST api/imports/sales-history-reminder/dismiss` | `Imports.Run` | ✘ | ✔ | ✔ |
-| Reports → Site Commissions, Admin → Site Commission Agreements | `api/site-commissions` (report, agreements, and `POST api/site-commissions/agreements/{agreementId}/end` since issue #1254) | `SiteCommissions.Manage` | ✘ | ✔ | ✔ |
+| Reports → Site Commissions, Admin → Site Commission Agreements | `api/site-commissions` (report, agreements, `POST api/site-commissions/agreements/{agreementId}/end` since issue #1254, and `GET api/site-commissions/export` since issue #1421) | `SiteCommissions.Manage` | ✘ | ✔ | ✔ |
 | Admin → Integrations (called Nayax Settings until issue #729) | `api/settings/nayax-processing-fee-rates` (read and save) | `Integration.Manage` | ✘ | ✘ | ✔ |
 | Business Settings (the page is issue #549) | `GET`/`PUT api/business/settings` (issue #548) | `Business.Manage` | ✘ | ✘ | ✔ |
 | *(no page — see below)* | `GET api/data-quality/nayax-catalog-reconciliation` | `Integration.Manage` | ✘ | ✘ | ✔ |
@@ -5161,7 +5161,7 @@ The allowed dependency direction is the same one enforced everywhere else in thi
 
 **A refused pick names the row, not just the product.** The replay's message names the product through `Inventory.Domain.Products.ProductLabel`, which is half of "which row do I fix?" when a pick is a matrix of products against machines. So both refill adapters re-raise the refusal through the shared `Inventory.Infrastructure.Persistence.PickListRefillCostRefusal`, which composes `Inventory.Domain.Stock.PickListRefillPolicy.CostHistoryRefusalMessage` - "Nothing in this pick was recorded. *&lt;the replay's sentence&gt;* That row was being picked for machine Front Lobby (7)." - with the machine named by `Inventory.Domain.Machines.MachineLabel`, beside `ProductLabel` and with the same id-always rule. The multi-machine batch names *that allocation's own* machine rather than the batch's first, and a single-machine refill that names no machine at all (which that contract allows) names the product alone. The machine's name is read only on the failure path: every other picker waits on the refill's write lock, so a pick that is about to succeed must not pay for a message it will not use. What proves this slice: `DomainExceptionHandlerTests` (the mapping, the warning, and the base `InvalidOperationException` still unclaimed beside it) and `CostDataQualityRefusalApiTests` (all four endpoints through the real pipeline over a seeded uncosted restock, both refills naming product and machine, and the healthy product in the same batch left with its stock, its movement absent and no refill row recorded).
 
-**The handler must never claim a framework-wide base type such as `ArgumentException` or `InvalidOperationException`, and it must never claim a provider-specific infrastructure exception.** Because `UseExceptionHandler()` is registered ahead of the rest of the request pipeline, a type-based rule here applies to the whole application, not only to the controllers that were migrated. `ArgumentException` and `InvalidOperationException` are thrown throughout the BCL, EF Core, and this application's own infrastructure — `BusinessScope.Resolve`'s tenant-scope double-resolve guard, `BusinessId.From`, `EffectiveFinancialConfiguration.ResolveAgreement`, `GetReportExportRows` — with messages written for a developer, not an API client. (`InventoryCostDataQualityException` is a subclass of `InvalidOperationException` that *is* claimed, by its own sealed type and because its message is written for the operator; claiming the base type would publish every one of the others.) Claiming them would turn unrelated internal failures into public `400` responses that echo an internal message and are never logged, and would silently downgrade a tenant-isolation bug from a loud `500` to a quiet `400`. They therefore fall through to `GlobalExceptionHandler` as logged, generic `500`s, and `DomainExceptionHandlerTests` locks that in for `ArgumentException`, `ArgumentNullException`, `ArgumentOutOfRangeException`, `InvalidOperationException`, and an `InvalidOperationException` subclass. A provider SDK exception (an Azure `RequestFailedException` `AzureBlobContainer` did not recognize, an EF Core `DbUpdateException`) that reaches this far is exactly the same case: it is neither claimed here nor given a caller-safe message anywhere, so it reaches `GlobalExceptionHandler` as a logged, generic `500` with no SDK type name, error code, or connection detail in the response body - the policy that keeps infrastructure-specific exceptions from ever escaping into the API's public contract.
+**The handler must never claim a framework-wide base type such as `ArgumentException` or `InvalidOperationException`, and it must never claim a provider-specific infrastructure exception.** Because `UseExceptionHandler()` is registered ahead of the rest of the request pipeline, a type-based rule here applies to the whole application, not only to the controllers that were migrated. `ArgumentException` and `InvalidOperationException` are thrown throughout the BCL, EF Core, and this application's own infrastructure — `BusinessScope.Resolve`'s tenant-scope double-resolve guard, `BusinessId.From`, `GetReportExportRows` — with messages written for a developer, not an API client. (`InventoryCostDataQualityException` is a subclass of `InvalidOperationException` that *is* claimed, by its own sealed type and because its message is written for the operator; claiming the base type would publish every one of the others.) Claiming them would turn unrelated internal failures into public `400` responses that echo an internal message and are never logged, and would silently downgrade a tenant-isolation bug from a loud `500` to a quiet `400`. They therefore fall through to `GlobalExceptionHandler` as logged, generic `500`s, and `DomainExceptionHandlerTests` locks that in for `ArgumentException`, `ArgumentNullException`, `ArgumentOutOfRangeException`, `InvalidOperationException`, and an `InvalidOperationException` subclass. A provider SDK exception (an Azure `RequestFailedException` `AzureBlobContainer` did not recognize, an EF Core `DbUpdateException`) that reaches this far is exactly the same case: it is neither claimed here nor given a caller-safe message anywhere, so it reaches `GlobalExceptionHandler` as a logged, generic `500` with no SDK type name, error code, or connection detail in the response body - the policy that keeps infrastructure-specific exceptions from ever escaping into the API's public contract.
 
 The consequence for a throw site is explicit: **a check whose message is meant for the caller must throw `DomainValidationException` or `DomainConflictException` itself.** Migrating a controller to the centralized mapping therefore means converting the deliberate validation throws in the service behind it, not widening the handler. Anything else stays an ordinary framework exception and stays a generic `500`.
 
@@ -16351,7 +16351,7 @@ other backfill and no configuration change. Take the manual production backup be
 Commission stays calculated on read; nothing stored is recalculated.
 
 **Out of scope here:** several agreements for one site on one date (several payees) is issue
-#1421; the agreement form and report pages are issue #1422 - until then the existing Angular form
+#1421, done in the section below; the agreement form and report pages are issue #1422 - until then the existing Angular form
 adds percentage agreements only and the report pages show a per-transaction row's rate as empty.
 
 **What proves it.** `PerTransactionCommissionTests` (calculator and terms policy: 100 x $0.30 = $30,
@@ -16375,6 +16375,123 @@ Angeles the 23:30 sale on the next), `PerTransactionSiteCommissionTests` also
 covering a site with no agreement (zero commission, no percentage, empty export cell),
 `SiteCommissionPerTransactionApiTests` (the real API pipeline: create, list, the no-type body, each
 refusal storing nothing, and ending one) and `AddPerTransactionSiteCommissionMigrationTests`.
+
+### Several commission agreements per site, each paid to a named party (issue #1421)
+
+A site can owe commission to more than one party at the same time (the repository owner's request of
+15 December 2026: a site paid $0.20 per transaction while JNV Vending is paid $0.10 per transaction
+for the same machines, both subtracted as site commission). Before this, `SaveSiteCommissionAgreement`
+refused any agreement overlapping another for the site and `EffectiveFinancialConfiguration` treated
+two agreements covering one date as an error, so a site could only ever owe one commission to one
+party.
+
+**The party is a field on the agreement, and blank is the site itself.** Each agreement carries
+`PaidTo`, and `Inventory.Domain.FinancialConfiguration.SiteCommissionParty` is the one rule about it:
+nothing at all, whitespace and every spelling of "Site" normalise to the empty string - the **site
+party** - so a site cannot become two parties by being typed "Site" once and left blank the next
+time; a named party is stored trimmed and otherwise exactly as entered, because the capitalisation a
+person chose is theirs; two parties are compared on their trimmed text, case-insensitively, so "JNV
+Vending" and " jnv vending " are one party; and the length limit is 100 characters measured trimmed,
+through `FieldLengthLimit` (issue #1286), refused with that rule's own sentence as a `400`. The
+display name is "Site" for the site party and the stored text for a named one.
+
+**Resolution answers with every covering agreement.** `EffectiveFinancialConfiguration.ResolveCoverage`
+replaced `ResolveAgreement`: for a site and a business date it groups the site's agreements by party
+and returns `SiteCommissionCoverage` - the covering agreements (at most one per party, the site's own
+first and the named parties after it by name), a configuration-gap flag and an overlap flag. Both
+boundary dates stay inclusive and the date is still the sale's **business** date (issue #1252).
+**Commission due for a sale is the sum of what each covering agreement charges**, through the
+`SiteCommissionCalculator.CommissionAmount` overload that takes the set;
+`SiteCommissionCalculator` stays the one formula for both commission types.
+
+**Two agreements for one party are still an overlap, and a gap is judged per party.** A party with
+two covering agreements charges nothing and sets the overlap flag, exactly as an ambiguous agreement
+always has - while another party's agreement still resolves, so one party's mistake does not delete
+the commission that is certain. For the **site party** an agreement that exists and does not cover the
+date is a configuration gap, unchanged from before this issue, so every report of a site paid only its
+own commission reads exactly as it did. For a **named party** only an uncovered date *between* two of
+its agreements is a gap: JNV starting in March leaves January and February a valid zero, and a party
+whose agreement has ended is owed nothing afterwards. A site with no agreement at all is still a valid
+zero. Either flag still makes the affected figures provisional rather than silently choosing an
+agreement.
+
+**Nothing multiplies a sale.** `GetSiteCommissionReport` counts each sale's transaction, gross, card
+and cash figures once for its machine and its site however many agreements apply, counts a sale as one
+charged transaction when *any* covering agreement charges a per-transaction amount, and measures
+commissionable sales once per sale from the first covering agreement - each party's own eligible sales
+are reported on its own row instead, because summing them would report twice the sales a site made.
+Only commission is summed. The worked case: 1,000 completed sales worth $4,000 with JNV at $0.10 and
+the site at $0.20 report 1,000 transactions, $4,000 gross, $100 to JNV, $200 to the site and $300 in
+total - never 2,000 transactions or $8,000.
+
+**Every consumer sums the coverage**: `GetSiteCommissionReport`, `TransactionRowPolicy` (the
+Transactions report and its export), `EfMachineDashboardFactsStore` (machine dashboard profit and its
+coverage status), `EfSiteFactsStore.ResolveCardCommissionAsync` (the site product estimate) and every
+money report that composes the commission report (bookkeeping, the GST aid and BAS summary through
+bookkeeping, machine profitability and the reports dashboard).
+
+**What the responses carry.** Every agreement in the agreements list returns `paidTo`, the empty
+string being the site itself. A Commission report site row gains `parties`: per party the Paid to as
+it is shown, the commission type, the rate or the amount per transaction, the basis, the eligible
+sales, the charged transactions and the commission due - and the site's `commissionDue` is the sum of
+those rows. The site row's own rate, basis, type and amount describe one **representative** agreement,
+preferring the site's own, so a site that has always been paid a percentage shows what it always
+showed; two parties are two sets of terms, so the existing "multiple rates or amounts" note applies to
+them as it applies to a rate that changed mid-period. A Transactions report row covered by more than
+one agreement carries the **total** commission, `null` for `commissionRate`, `commissionBasis`,
+`commissionType` and `amountPerTransaction`, and `hasMultipleCommissionAgreements: true`; its export
+gains the `MultipleCommissionAgreements` column. A row covered by one agreement is unchanged.
+
+**The Commission report has its own CSV/XLSX export**, `GET api/site-commissions/export?format=csv|xlsx`
+(`GetSiteCommissionExportRows`). It is on `SiteCommissionsController` rather than beside the other
+report exports because a file is the same figures in another container and must need exactly the
+capability and plan the report needs - `SiteCommissions.Manage` and `PlanFeature.SiteCommissions`,
+not `Reports.View` - and its rows come from the report use case itself, so the file cannot disagree
+with the screen. It writes one `Site total` line per site, carrying the figures the site row always
+had, and one `Party` line per site and party carrying that party's terms, eligible sales, charged
+transactions and commission due; a party line deliberately carries no transaction, gross, card or cash
+figure, because those are the site's sales and are counted once. An unavailable report (issue #731) is
+one `Unavailable` line carrying the reason, never an empty file that reads as a site owing nothing.
+
+**Ending an agreement ends only that agreement**, and `SiteCommissionAgreementEndedAuditEntry` carries
+its Paid to, so the trail says which party stopped being paid; the log event names it too. It is the
+one name that event carries, and it is the business's own configuration text rather than anybody's
+personal data.
+
+**Migration.** `20261218090000_AddSiteCommissionAgreementPaidTo` adds `PaidTo` to
+`SiteCommissionAgreements` as `TEXT NOT NULL DEFAULT ''` with a 100-character limit, so every existing
+agreement becomes the site's own with nothing else changed, and replaces the unique index
+`(BusinessId, SiteId, EffectiveFrom)` with `(BusinessId, SiteId, PaidTo, EffectiveFrom)` - a site may
+start one agreement for itself and one for JNV Vending on the same date, and only two agreements for
+the *same* party on one start date are the duplicate the index refuses. The column is `NOT NULL` with
+an empty default precisely so that key keeps working: a nullable column would make SQLite treat every
+site-party row as distinct and stop refusing that duplicate. There is no backfill and no configuration
+change. Take the manual production backup before releasing it. Commission stays calculated on read;
+nothing stored is recalculated.
+
+**The overlap check reads inside the transaction and compares parties in the domain.**
+`EfSiteCommissionStore.HasOverlappingAgreementAsync` selects the site's date-overlapping agreements
+inside the use case's `BEGIN IMMEDIATE` transaction (issue #1254) and then asks
+`SiteCommissionParty.IsSameParty`, rather than asking SQLite to fold case: `upper()` folds ASCII only,
+and a financial rule must not depend on that. The check and the insert are still one operation, and
+the refusal is the existing `409` sentence with the party named.
+
+**Out of scope here:** every frontend change (issue #1422), a payee or contact table and payee
+details, recording payments or balances per party (issue #1251), editing or deleting an agreement or
+changing an existing agreement's Paid to, and splitting commission between bookkeeping expense
+categories.
+
+**What proves it.** `SiteCommissionPartyTests` and `MultiPartyCommissionResolutionTests` (the party
+rule, per-party resolution, same-party overlap, each per-party gap case, and the issue's $2.10 and $50
+arithmetic), `MultiPartySiteCommissionTests` (relational SQLite with the Sydney calendar: 1,000 sales
+counted once with $300 of commission, the 7-sale $2.10 split, 100 x ($0.10 + $0.20) = $30, 10% + $0.10
+= $50, $20 after a party's agreement ended, a named party starting later, a per-party gap, a
+same-party overlap, the Transactions row with one and with two agreements and its export column,
+bookkeeping, the reports dashboard, the machine dashboard, the site products estimate, and the export's
+site and party lines), `SiteCommissionPaidToApiTests` (the real API pipeline: two parties accepted, the
+same party refused with the party named, every spelling of the site party, trimming, the 100-character
+limit, and ending one party's agreement), `FinancialAdapterTenancyTests` (a different party is not an
+overlap) and `AddSiteCommissionAgreementPaidToMigrationTests`.
 
 ### Provider identity on the local row (issues #732, #759, #760 and #735)
 
