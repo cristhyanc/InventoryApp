@@ -246,6 +246,17 @@ public static class SiteCommissionCalculator
         return agreement.CommissionType == CommissionType.PerTransaction && sale > 0m;
     }
 
+    /// <summary>
+    /// Whether this completed sale is charged a per-transaction amount by any covering agreement
+    /// (issue #1421). It answers once for the sale, however many agreements charge it: a sale is one
+    /// transaction whatever a site owes for it.
+    /// </summary>
+    public static bool ChargesTransaction(IEnumerable<CommissionAgreement> agreements, decimal sale)
+    {
+        ArgumentNullException.ThrowIfNull(agreements);
+        return agreements.Any(agreement => ChargesTransaction(agreement, sale));
+    }
+
     public static decimal CommissionAmount(CommissionAgreement agreement, decimal sale, NayaxPaymentType paymentType)
     {
         ArgumentNullException.ThrowIfNull(agreement);
@@ -264,17 +275,6 @@ public static class SiteCommissionCalculator
     {
         ArgumentNullException.ThrowIfNull(agreements);
         return agreements.Sum(agreement => CommissionAmount(agreement, sale, paymentType));
-    }
-
-    /// <summary>
-    /// Whether this completed sale is charged a per-transaction amount by any covering agreement
-    /// (issue #1421). It answers once for the sale, however many agreements charge it: a sale is one
-    /// transaction whatever a site owes for it.
-    /// </summary>
-    public static bool ChargesTransaction(IEnumerable<CommissionAgreement> agreements, decimal sale)
-    {
-        ArgumentNullException.ThrowIfNull(agreements);
-        return agreements.Any(agreement => ChargesTransaction(agreement, sale));
     }
 }
 
