@@ -125,8 +125,12 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
             var dataQuality = new List<string>();
             // The distinct terms the period's sales were charged on (issue #1420): a type, a rate and
             // an amount, so two amounts per transaction - or a percentage and a per-transaction
-            // agreement - are "multiple rates" exactly as two percentages always were.
+            // agreement - are "multiple rates" exactly as two percentages always were. Since issue
+            // #1421 two parties' terms count here too: the displayed rate can only be one of them.
             var effectiveTerms = new HashSet<(CommissionType Type, decimal? Rate, decimal? Amount)>();
+            // What each party is owed (issue #1421), keyed by SiteCommissionParty.Key so one party
+            // typed two ways stays one party. The site total is the sum of these.
+            var parties = new Dictionary<string, SiteCommissionPartyAccumulator>(StringComparer.Ordinal);
             var hasConfigurationGap = false;
             var hasOverlap = false;
             decimal gross = 0, card = 0, cash = 0, eligible = 0, due = 0;
@@ -146,42 +150,49 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                     if (paymentType == NayaxPaymentType.Card) machineCard += sale.SettlementValue;
                     if (paymentType == NayaxPaymentType.Cash) machineCash += sale.SettlementValue;
 
-                    CommissionAgreement? agreement;
-                    try
-                    {
-                        // Resolved by the sale's own business date (issue #1252): an agreement that
-                        // starts at business-day midnight covers the 00:01 sale and not the 23:59
-                        // one, which comparing the stored UTC instant's date could not express.
-                        agreement = EffectiveFinancialConfiguration.ResolveAgreement(
-                            siteAgreements, site.Key,
-                            _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime));
-                    }
-                    catch (InvalidOperationException)
+                    // Every agreement covering the sale's own business date (issues #1252 and
+                    // #1421): one per party, so an agreement that starts at business-day midnight
+                    // covers the 00:01 sale and not the 23:59 one, and a site paid both JNV Vending
+                    // and itself is charged both. The sale itself is counted exactly once above,
+                    // whatever number of agreements apply.
+                    var coverage = EffectiveFinancialConfiguration.ResolveCoverage(
+                        siteAgreements, site.Key,
+                        _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime));
+
+                    if (coverage.HasOverlap)
                     {
                         dataQuality.Add("Overlapping commission agreements cover one or more sales.");
                         hasOverlap = true;
                         machineHasOverlap = true;
-                        machineHasUncoveredSale = true;
-                        continue;
                     }
-                    if (agreement is null)
+                    if (coverage.HasConfigurationGap)
                     {
-                        machineHasUncoveredSale = true;
-                        if (siteAgreements.Count > 0)
-                        {
-                            dataQuality.Add("Commission agreements exist but do not cover one or more sales.");
-                            hasConfigurationGap = true;
-                            machineHasConfigurationGap = true;
-                        }
-                        continue;
+                        dataQuality.Add("Commission agreements exist but do not cover one or more sales.");
+                        hasConfigurationGap = true;
+                        machineHasConfigurationGap = true;
                     }
-                    machineAgreements.Add(agreement);
-                    effectiveTerms.Add((agreement.CommissionType, agreement.CommissionRate, agreement.AmountPerTransaction));
-                    machineEligible += SiteCommissionCalculator.EligibleSales(
-                        agreement, sale.SettlementValue, paymentType);
-                    machineDue += SiteCommissionCalculator.CommissionAmount(
-                        agreement, sale.SettlementValue, paymentType);
-                    if (SiteCommissionCalculator.ChargesTransaction(agreement, sale.SettlementValue))
+                    machineHasUncoveredSale |= coverage.IsIncomplete;
+
+                    foreach (var agreement in coverage.Agreements)
+                    {
+                        machineAgreements.Add(agreement);
+                        effectiveTerms.Add((agreement.CommissionType, agreement.CommissionRate, agreement.AmountPerTransaction));
+                        var partyKey = SiteCommissionParty.Key(agreement.PaidTo);
+                        if (!parties.TryGetValue(partyKey, out var party))
+                            parties[partyKey] = party = new SiteCommissionPartyAccumulator(agreement.PaidTo);
+                        party.Add(agreement, sale.SettlementValue, paymentType);
+                        machineDue += SiteCommissionCalculator.CommissionAmount(
+                            agreement, sale.SettlementValue, paymentType);
+                    }
+
+                    // Commissionable sales stay one figure per sale: the first covering agreement's
+                    // (the site's own when it has one) measures it, and each party's own eligible
+                    // sales are reported in its own breakdown row. Summing them here would report
+                    // twice the sales a site made.
+                    if (coverage.Agreements.Count > 0)
+                        machineEligible += SiteCommissionCalculator.EligibleSales(
+                            coverage.Agreements[0], sale.SettlementValue, paymentType);
+                    if (SiteCommissionCalculator.ChargesTransaction(coverage.Agreements, sale.SettlementValue))
                         machineChargedTransactions++;
                 }
                 var machine = site.First(item => item.MachineID == machineSales.Key);
@@ -200,8 +211,16 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                 chargedTransactions += machineChargedTransactions;
             }
 
-            var current = siteAgreements.LastOrDefault(agreement => agreement.EffectiveFrom <= to)
-                ?? siteAgreements.LastOrDefault();
+            // The terms the site row displays. The site's own agreements are preferred over a named
+            // party's (issue #1421), so a site that has always been paid a percentage shows exactly
+            // what it showed before, and a site paid only a named party shows that party's terms;
+            // the authoritative figure stays the commission due, and the per-party rows below say
+            // which party each amount belongs to.
+            var representative = siteAgreements.Where(agreement => SiteCommissionParty.IsSite(agreement.PaidTo)).ToList();
+            if (representative.Count == 0)
+                representative = siteAgreements;
+            var current = representative.LastOrDefault(agreement => agreement.EffectiveFrom <= to)
+                ?? representative.LastOrDefault();
             if (effectiveTerms.Count > 1)
                 dataQuality.Add("Multiple commission rates or amounts per transaction were used in this period; the displayed rate or amount is representative.");
             var productRows = siteSales
@@ -238,6 +257,11 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                 CommissionType = current?.CommissionType ?? CommissionType.Percentage,
                 AmountPerTransaction = currentIsPerTransaction ? current!.AmountPerTransaction : null,
                 ChargedTransactionCount = chargedTransactions,
+                Parties = parties.Values
+                    .OrderBy(party => party.IsSite ? 0 : 1)
+                    .ThenBy(party => party.PaidTo, StringComparer.OrdinalIgnoreCase)
+                    .Select(party => party.ToRow())
+                    .ToList(),
             };
             rows.Add(row);
         }
@@ -258,5 +282,53 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
             return null;
         var agreement = agreements.Single();
         return agreement.CommissionType == CommissionType.Percentage ? agreement.CommissionRate : null;
+    }
+
+    /// <summary>
+    /// One party's running total while a site's sales are walked (issue #1421). It carries the terms
+    /// it was charged on only while they are one set of terms: a party whose own agreement changed
+    /// mid-period has no single rate or amount to report, and reports none rather than one of the
+    /// two.
+    /// </summary>
+    private sealed class SiteCommissionPartyAccumulator
+    {
+        private readonly HashSet<(CommissionType Type, decimal? Rate, CommissionBasis? Basis, decimal? Amount)> _terms = [];
+
+        public SiteCommissionPartyAccumulator(string paidTo) => PaidTo = SiteCommissionParty.DisplayName(paidTo);
+
+        /// <summary>The party's name as it is shown - "Site" for the site itself.</summary>
+        public string PaidTo { get; }
+
+        public bool IsSite => string.Equals(PaidTo, SiteCommissionParty.SiteDisplayName, StringComparison.Ordinal);
+
+        private decimal EligibleSales { get; set; }
+
+        private int ChargedTransactionCount { get; set; }
+
+        private decimal CommissionDue { get; set; }
+
+        public void Add(CommissionAgreement agreement, decimal sale, NayaxPaymentType paymentType)
+        {
+            _terms.Add((agreement.CommissionType, agreement.CommissionRate, agreement.Basis, agreement.AmountPerTransaction));
+            EligibleSales += SiteCommissionCalculator.EligibleSales(agreement, sale, paymentType);
+            CommissionDue += SiteCommissionCalculator.CommissionAmount(agreement, sale, paymentType);
+            if (SiteCommissionCalculator.ChargesTransaction(agreement, sale))
+                ChargedTransactionCount++;
+        }
+
+        public SiteCommissionPartyReportRow ToRow()
+        {
+            var isOneSetOfTerms = _terms.Count == 1;
+            var terms = _terms.FirstOrDefault();
+            return new SiteCommissionPartyReportRow(
+                PaidTo,
+                isOneSetOfTerms ? terms.Type : null,
+                isOneSetOfTerms ? terms.Rate : null,
+                isOneSetOfTerms ? terms.Basis : null,
+                isOneSetOfTerms ? terms.Amount : null,
+                EligibleSales,
+                ChargedTransactionCount,
+                CommissionDue);
+        }
     }
 }

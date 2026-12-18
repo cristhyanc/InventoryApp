@@ -58,28 +58,23 @@ public sealed class EfSiteFactsStore : ISiteFactsStore
             .ToListAsync(cancellationToken);
         var agreements = agreementEntities.Select(agreement => agreement.ToDomain()).ToList();
 
-        CommissionAgreement? agreement;
-        bool configurationUnavailable;
-        try
-        {
-            agreement = EffectiveFinancialConfiguration.ResolveAgreement(agreements, siteId, asOfDate);
-            configurationUnavailable = agreement is null && agreements.Count > 0;
-        }
-        catch (InvalidOperationException)
-        {
-            agreement = null;
-            configurationUnavailable = true;
-        }
+        // Every agreement covering the date, one per party (issue #1421): the estimate subtracts the
+        // sum of what they charge, exactly as the commission report totals it, and an overlap or a
+        // gap still leaves the configuration unavailable rather than silently picking one.
+        var coverage = EffectiveFinancialConfiguration.ResolveCoverage(agreements, siteId, asOfDate);
 
-        if (configurationUnavailable || agreement is null)
-            return new SiteCardCommissionResolution(configurationUnavailable, new Dictionary<decimal, decimal>());
+        if (coverage.IsIncomplete)
+            return new SiteCardCommissionResolution(true, new Dictionary<decimal, decimal>());
 
-        var resolvedAgreement = agreement;
+        if (coverage.Agreements.Count == 0)
+            return new SiteCardCommissionResolution(false, new Dictionary<decimal, decimal>());
+
+        var covering = coverage.Agreements;
         return new SiteCardCommissionResolution(
             false,
             candidateRetailPrices.ToDictionary(
                 price => price,
-                price => SiteCommissionCalculator.CommissionAmount(resolvedAgreement, price, NayaxPaymentType.Card)));
+                price => SiteCommissionCalculator.CommissionAmount(covering, price, NayaxPaymentType.Card)));
     }
 
     public async Task<decimal?> ResolveEffectiveFeeExGstAsync(DateTime asOfDate, CancellationToken cancellationToken)

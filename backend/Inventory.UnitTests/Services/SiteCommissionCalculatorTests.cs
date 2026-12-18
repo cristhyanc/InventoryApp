@@ -43,12 +43,18 @@ public class SiteCommissionCalculatorTests
             Agreement(CommissionBasis.GrossSales, .12m, new DateTime(2026, 7, 1))
         };
 
-        Assert.Equal(.10m, EffectiveFinancialConfiguration.ResolveAgreement(
-            agreements, 1, new DateTime(2026, 6, 30))!.CommissionRate);
-        Assert.Equal(.12m, EffectiveFinancialConfiguration.ResolveAgreement(
-            agreements, 1, new DateTime(2026, 7, 1))!.CommissionRate);
+        Assert.Equal(.10m, Assert.Single(EffectiveFinancialConfiguration.ResolveCoverage(
+            agreements, 1, new DateTime(2026, 6, 30)).Agreements).CommissionRate);
+        Assert.Equal(.12m, Assert.Single(EffectiveFinancialConfiguration.ResolveCoverage(
+            agreements, 1, new DateTime(2026, 7, 1)).Agreements).CommissionRate);
     }
 
+    /// <summary>
+    /// Two agreements of one site paid to the same party - here the site itself - still charge
+    /// nothing and are reported as an overlap (issue #1421 replaced the exception with the flag
+    /// <c>ResolveCoverage</c> answers with, because a site may legitimately hold two agreements for
+    /// two parties).
+    /// </summary>
     [Fact]
     public void Overlapping_agreements_are_rejected()
     {
@@ -58,9 +64,10 @@ public class SiteCommissionCalculatorTests
             Agreement(CommissionBasis.GrossSales, .12m, new DateTime(2026, 7, 1))
         };
 
-        Assert.Throws<InvalidOperationException>(() =>
-            EffectiveFinancialConfiguration.ResolveAgreement(
-                agreements, 1, new DateTime(2026, 7, 1)));
+        var coverage = EffectiveFinancialConfiguration.ResolveCoverage(agreements, 1, new DateTime(2026, 7, 1));
+
+        Assert.True(coverage.HasOverlap);
+        Assert.Empty(coverage.Agreements);
     }
 
     private static CommissionAgreement Agreement(

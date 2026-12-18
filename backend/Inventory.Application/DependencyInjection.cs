@@ -341,6 +341,9 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<IGetSiteCommissionReport>(sp => sp.GetRequiredService<GetSiteCommissionReport>());
         services.AddScoped<GetSiteCommissionAgreements>();
         services.AddScoped<SaveSiteCommissionAgreement>();
+        // The Commission report's own CSV/XLSX rows (issue #1421), built from the report use case
+        // above so the file and the response carry the same figures.
+        services.AddScoped<GetSiteCommissionExportRows>();
         // Ending an agreement on a date (issue #1254). Its audit port is satisfied at the
         // InventoryApi boundary, which is the only layer that knows the request's correlation id -
         // the same terms the member, invite and business-settings audits are satisfied on.

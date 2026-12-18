@@ -3266,6 +3266,13 @@ namespace Inventory.Infrastructure.Migrations
                     b.Property<int>("Frequency")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("PaidTo")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
                     b.Property<int?>("PaymentDueDaysAfterPeriodEnd")
                         .HasColumnType("INTEGER");
 
@@ -3279,7 +3286,7 @@ namespace Inventory.Infrastructure.Migrations
 
                     b.HasIndex("BusinessId");
 
-                    b.HasIndex("BusinessId", "SiteId", "EffectiveFrom")
+                    b.HasIndex("BusinessId", "SiteId", "PaidTo", "EffectiveFrom")
                         .IsUnique();
 
                     b.ToTable("SiteCommissionAgreements");

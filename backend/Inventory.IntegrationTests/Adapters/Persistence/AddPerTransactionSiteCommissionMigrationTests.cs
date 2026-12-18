@@ -40,6 +40,17 @@ public class AddPerTransactionSiteCommissionMigrationTests
         await db.GetService<IMigrator>().MigrateAsync(target);
     }
 
+    /// <summary>
+    /// Applies every remaining migration, so a read or a write through the model meets the schema the
+    /// model describes. Nothing here is about a later migration: it exists because the model always
+    /// describes the newest schema, and a later migration changed this table.
+    /// </summary>
+    private static async Task MigrateLatestAsync(DbContextOptions<AppDbContext> options)
+    {
+        await using var db = TestAppDbContext.Unrestricted(options);
+        await db.Database.MigrateAsync();
+    }
+
     [Fact]
     public async Task Every_existing_agreement_becomes_a_percentage_agreement_with_nothing_else_changed()
     {
@@ -56,6 +67,12 @@ public class AddPerTransactionSiteCommissionMigrationTests
             columnsBefore.Append("AmountPerTransaction").Append("CommissionType").Order(),
             (await MigrationSchemaProbe.ColumnNamesAsync(connection, Table)).Order());
         Assert.Equal(indexesBefore.Order(), (await MigrationSchemaProbe.IndexNamesAsync(connection, Table)).Order());
+
+        // The raw rows and the schema above are what this migration did, and they were compared at
+        // exactly its own target. The model-based reads below describe the newest schema - issue
+        // #1421 added a column to this table - so the remaining migrations are applied first; the
+        // values they read are the ones the comparison above already proved unchanged.
+        await MigrateLatestAsync(options);
 
         await using var after = TestAppDbContext.Unrestricted(options);
         var agreements = await after.SiteCommissionAgreements.AsNoTracking().OrderBy(x => x.Id).ToListAsync();
@@ -79,6 +96,9 @@ public class AddPerTransactionSiteCommissionMigrationTests
         await using var connection = new SqliteConnection("Data Source=:memory:");
         var options = await PreviousSchemaAsync(connection);
         await MigrateAsync(options, TargetMigration);
+        // The write below goes through the model, which describes the newest schema (see
+        // MigrateLatestAsync): what this test pins is that the rate and basis became nullable.
+        await MigrateLatestAsync(options);
 
         await using (var db = TestAppDbContext.For(options, BusinessId))
         {

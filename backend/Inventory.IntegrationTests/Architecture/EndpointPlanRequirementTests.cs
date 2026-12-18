@@ -387,6 +387,9 @@ public class EndpointPlanRequirementTests
         // when a plan stops including it.
         new("SiteCommissionsController.Agreements", PlanRequirementKind.Declared, PlanFeature.SiteCommissions), // GET api/site-commissions/agreements
         new("SiteCommissionsController.Get", PlanRequirementKind.Declared, PlanFeature.SiteCommissions), // GET api/site-commissions
+        // The same report as a file (issue #1421): the same figures in another container, so it needs
+        // exactly the plan and the capability the report needs.
+        new("SiteCommissionsController.Export", PlanRequirementKind.Declared, PlanFeature.SiteCommissions), // GET api/site-commissions/export
         new("SiteCommissionsController.SaveAgreement", PlanRequirementKind.Declared, PlanFeature.SiteCommissions), // POST api/site-commissions/agreements
         new("SiteCommissionsController.EndAgreement", PlanRequirementKind.Declared, PlanFeature.SiteCommissions), // POST api/site-commissions/agreements/{agreementId:int}/end
 
@@ -640,6 +643,7 @@ public class EndpointPlanRequirementTests
     [InlineData("SiteCommissionsController.Get", SubscriptionPlan.Pro)]
     [InlineData("SiteCommissionsController.Agreements", SubscriptionPlan.Pro)]
     [InlineData("SiteCommissionsController.SaveAgreement", SubscriptionPlan.Pro)]
+    [InlineData("SiteCommissionsController.Export", SubscriptionPlan.Pro)]
     [InlineData("ImportsController.ImportNayaxSales", SubscriptionPlan.Pro)]
     [InlineData("NayaxConnectionController.Test", SubscriptionPlan.Pro)]
     [InlineData("NayaxConnectionController.Save", SubscriptionPlan.Pro)]

@@ -40,18 +40,30 @@ public class FinancialConfigurationTests
         Assert.Equal(expected, NayaxTransactionStatusClassifier.Classify(statusId));
     }
 
+    /// <summary>
+    /// Issue #1421 made resolution answer with every covering agreement
+    /// (<see cref="EffectiveFinancialConfiguration.ResolveCoverage"/>) instead of one, and reports an
+    /// overlap as a flag rather than an exception. The rule these cases describe is unchanged: both
+    /// boundary dates are inclusive, another site's agreement never applies, and two agreements of
+    /// the same site and the same party (here the site itself) are still an overlap that charges
+    /// nothing.
+    /// </summary>
     [Fact]
     public void Commission_resolution_includes_both_boundary_dates_and_rejects_overlaps()
     {
         var first = Agreement(new DateTime(2026, 1, 1), new DateTime(2026, 6, 30), .10m);
         var second = Agreement(new DateTime(2026, 7, 1), null, .12m);
 
-        Assert.Equal(first, EffectiveFinancialConfiguration.ResolveAgreement([first, second], 42, new DateTime(2026, 6, 30, 23, 59, 0)));
-        Assert.Equal(second, EffectiveFinancialConfiguration.ResolveAgreement([first, second], 42, new DateTime(2026, 7, 1)));
-        Assert.Null(EffectiveFinancialConfiguration.ResolveAgreement([first], 99, new DateTime(2026, 3, 1)));
-        Assert.Throws<InvalidOperationException>(() =>
-            EffectiveFinancialConfiguration.ResolveAgreement(
-                [first, Agreement(new DateTime(2026, 6, 1), null, .20m)], 42, new DateTime(2026, 6, 30)));
+        Assert.Equal([first], EffectiveFinancialConfiguration.ResolveCoverage([first, second], 42, new DateTime(2026, 6, 30, 23, 59, 0)).Agreements);
+        Assert.Equal([second], EffectiveFinancialConfiguration.ResolveCoverage([first, second], 42, new DateTime(2026, 7, 1)).Agreements);
+        var otherSite = EffectiveFinancialConfiguration.ResolveCoverage([first], 99, new DateTime(2026, 3, 1));
+        Assert.Empty(otherSite.Agreements);
+        Assert.False(otherSite.IsIncomplete);
+
+        var overlapping = EffectiveFinancialConfiguration.ResolveCoverage(
+            [first, Agreement(new DateTime(2026, 6, 1), null, .20m)], 42, new DateTime(2026, 6, 30));
+        Assert.True(overlapping.HasOverlap);
+        Assert.Empty(overlapping.Agreements);
     }
 
     [Theory]
