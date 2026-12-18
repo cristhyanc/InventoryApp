@@ -62,9 +62,12 @@ public sealed class SiteCommissionAgreementConcurrencyTests : IDisposable
 
     /// <summary>
     /// <see cref="SaveSiteCommissionAgreement"/>'s own refusal, which the API maps to <c>409</c>:
-    /// the answer a losing create must get, rather than a provider lock error or a second row.
+    /// the answer a losing create must get, rather than a provider lock error or a second row. Since
+    /// issue #1421 it names the party, because only an agreement for the same party overlaps - these
+    /// tests all add the site's own agreement, which is shown as "Site".
     /// </summary>
-    private const string OverlapMessage = "The agreement overlaps an existing agreement for this site.";
+    private const string OverlapMessage =
+        "The agreement overlaps an existing agreement for this site paid to Site.";
 
     private static readonly DateTime Start = new(2026, 1, 1);
     private static readonly DateTime JuneEnd = new(2026, 6, 30);

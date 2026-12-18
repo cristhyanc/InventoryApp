@@ -36,6 +36,39 @@ public sealed record SiteCommissionProductReportRow(
     int TotalVends,
     decimal TotalSales);
 
+/// <summary>
+/// What one party is owed for a site's sales in the period (issue #1421). A site may be paid several
+/// parties at once - $0.10 per transaction to JNV Vending and $0.20 to the site itself - and the
+/// site's <see cref="SiteCommissionReportRow.CommissionDue"/> is the sum of these rows.
+/// </summary>
+/// <param name="PaidTo">
+/// The party as it is shown: the stored Paid to, and "Site" for the site itself.
+/// </param>
+/// <param name="CommissionType">
+/// How this party's commission is charged, and <see langword="null"/> when its own agreement changed
+/// within the period, where no single set of terms describes it.
+/// </param>
+/// <param name="CommissionRate">The rate of a percentage party; <see langword="null"/> otherwise.</param>
+/// <param name="Basis">The basis of a percentage party; <see langword="null"/> otherwise.</param>
+/// <param name="AmountPerTransaction">
+/// The amount a per-transaction party is paid for every charged sale; <see langword="null"/>
+/// otherwise.
+/// </param>
+/// <param name="EligibleSales">The sales this party's commission is measured on.</param>
+/// <param name="ChargedTransactionCount">
+/// How many sales this party was paid a per-transaction amount for; <c>0</c> for a percentage party.
+/// </param>
+/// <param name="CommissionDue">What this party is owed for the period.</param>
+public sealed record SiteCommissionPartyReportRow(
+    string PaidTo,
+    CommissionType? CommissionType,
+    decimal? CommissionRate,
+    CommissionBasis? Basis,
+    decimal? AmountPerTransaction,
+    decimal EligibleSales,
+    int ChargedTransactionCount,
+    decimal CommissionDue);
+
 public sealed record SiteCommissionReportRow(
     long SiteId,
     string SiteName,
@@ -77,9 +110,20 @@ public sealed record SiteCommissionReportRow(
 
     /// <summary>
     /// How many of the site's sales in the period a per-transaction agreement charged its amount on
-    /// (issue #1420).
+    /// (issue #1420). Counted once per sale however many agreements charge it (issue #1421): a sale
+    /// is one transaction whatever the site owes for it.
     /// </summary>
     public int ChargedTransactionCount { get; init; }
+
+    /// <summary>
+    /// What each party is owed (issue #1421), the site itself first and the named parties after it
+    /// by name. <see cref="CommissionDue"/> is the sum of these rows, and empty means no agreement
+    /// charged any of the period's sales. The site row's own
+    /// <see cref="CommissionRate"/>, <see cref="Basis"/>, <see cref="CommissionType"/> and
+    /// <see cref="AmountPerTransaction"/> describe one representative agreement, so these rows are
+    /// where a site paid more than one party is read.
+    /// </summary>
+    public IReadOnlyList<SiteCommissionPartyReportRow> Parties { get; init; } = [];
 }
 
 /// <summary>

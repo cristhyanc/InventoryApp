@@ -33,6 +33,14 @@ public class SiteCommissionAgreement : IBusinessOwned
     /// </summary>
     public decimal? AmountPerTransaction { get; set; }
 
+    /// <summary>
+    /// The party this agreement is paid to (issue #1421), normalised by
+    /// <see cref="SiteCommissionParty"/>: the empty string is the site itself, which is what every
+    /// agreement stored before the column existed holds. A site may hold several agreements covering
+    /// one date as long as each is paid to a different party.
+    /// </summary>
+    public string PaidTo { get; set; } = string.Empty;
+
     public CommissionFrequency Frequency { get; set; } = CommissionFrequency.None;
 
     /// <summary>The basis of a percentage agreement; <see langword="null"/> for a per-transaction one.</summary>
@@ -59,5 +67,6 @@ public class SiteCommissionAgreement : IBusinessOwned
             CreatedAt,
             UpdatedAt,
             CommissionType,
-            AmountPerTransaction);
+            AmountPerTransaction,
+            SiteCommissionParty.Normalize(PaidTo));
 }

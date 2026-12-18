@@ -157,10 +157,29 @@ public class EndSiteCommissionAgreementTests
         Assert.Equal(BusinessId, entry.BusinessId);
         Assert.Equal(AgreementId, entry.AgreementId);
         Assert.Equal(SiteId, entry.SiteId);
+        Assert.Equal("Site", entry.PaidTo);
         Assert.Equal(new DateTime(2026, 12, 31), entry.PreviousEndDate);
         Assert.Equal(new DateTime(2026, 6, 30), entry.NewEndDate);
         Assert.Equal(Now, entry.OccurredAtUtc);
         Assert.Equal(Now, store.WrittenOccurredAtUtc);
+    }
+
+    /// <summary>
+    /// Ending a named party's agreement audits that party, so the trail says which of a site's
+    /// agreements stopped (issue #1421).
+    /// </summary>
+    [Fact]
+    public async Task Ending_a_named_partys_agreement_audits_the_party_it_is_paid_to()
+    {
+        var audit = new FakeSiteCommissionAgreementAudit();
+        var agreement = Agreement(null) with { PaidTo = "JNV Vending" };
+
+        var ended = await UseCase(new FakeSiteCommissionStore(agreement), audit).Handle(
+            new EndSiteCommissionAgreementInput(AgreementId, new DateTime(2026, 6, 30)),
+            CancellationToken.None);
+
+        Assert.Equal("JNV Vending", Assert.Single(audit.Entries).PaidTo);
+        Assert.Equal("JNV Vending", ended!.PaidTo);
     }
 
     /// <summary>An agreement that was open-ended is audited as having had no previous end date.</summary>
@@ -283,6 +302,7 @@ public class EndSiteCommissionAgreementTests
 
         public Task<bool> HasOverlappingAgreementAsync(
             long siteId,
+            string paidTo,
             DateTime effectiveFrom,
             DateTime? effectiveTo,
             CancellationToken cancellationToken) =>

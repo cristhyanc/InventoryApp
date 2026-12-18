@@ -18,6 +18,11 @@ public sealed record EndSiteCommissionAgreementInput(int AgreementId, DateTime E
 /// without a database edit: <see cref="SaveSiteCommissionAgreement"/> refuses any overlap, so an
 /// open-ended 10% agreement from 1 January blocked a 12% agreement from 1 July for ever.
 ///
+/// <para><strong>It ends exactly one agreement</strong> (issue #1421). A site may hold several
+/// agreements at once, one per party, and this ends the one the route names and leaves every other
+/// party's alone; the audit entry carries that agreement's Paid to, so the trail says which party
+/// stopped being paid.</para>
+///
 /// <para><strong>Ending only ever narrows</strong> (<see cref="SiteCommissionAgreementEndPolicy"/>).
 /// The end date must be on or after the agreement's own start date, and an agreement that already
 /// ends may be brought forward but never extended. Editing a rate or a start date is deliberately
@@ -125,6 +130,7 @@ public sealed class EndSiteCommissionAgreement
             businessId.Value,
             existing.Id,
             existing.SiteId,
+            SiteCommissionParty.DisplayName(existing.PaidTo),
             existing.EffectiveTo,
             endDate,
             occurredAtUtc));

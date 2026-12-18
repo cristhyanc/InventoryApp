@@ -25,7 +25,7 @@ public enum SiteCommissionAgreementEndRefusal
 /// <c>SaveSiteCommissionAgreement</c> refuses.</para>
 ///
 /// <para>Both comparisons are by calendar date, because an agreement is effective-dated by date
-/// rather than by instant (see <see cref="EffectiveFinancialConfiguration.ResolveAgreement"/>): 30
+/// rather than by instant (see <see cref="EffectiveFinancialConfiguration.ResolveCoverage"/>): 30
 /// June at 23:59 and 30 June at midnight are the same end date.</para>
 ///
 /// <para>Correcting an agreement's rate or start date is deliberately not here, and is not an

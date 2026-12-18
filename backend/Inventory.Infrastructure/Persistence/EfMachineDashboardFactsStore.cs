@@ -114,12 +114,10 @@ public sealed class EfMachineDashboardFactsStore : IMachineDashboardFactsStore
             completedSales.Count > 0,
             siteId.HasValue,
             siteId.HasValue && agreements.Count > 0 && completedSales.Any(sale =>
-            {
-                var businessDate = _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime);
-                return agreements.Count(agreement => agreement.SiteId == siteId.Value &&
-                    agreement.EffectiveFrom.Date <= businessDate &&
-                    (!agreement.EffectiveTo.HasValue || agreement.EffectiveTo.Value.Date >= businessDate)) != 1;
-            }));
+                EffectiveFinancialConfiguration.ResolveCoverage(
+                    agreements,
+                    siteId.Value,
+                    _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime)).IsIncomplete));
 
         return new MachineDashboardFacts(
             today0, currentWeekFacts, previousComparableWeekFacts, lastWeekFacts, monthToDateFacts, twoWeeksAgoFacts,
@@ -151,26 +149,19 @@ public sealed class EfMachineDashboardFactsStore : IMachineDashboardFactsStore
         var netSalesBeforeFees = 0m;
         foreach (var sale in sales)
         {
-            CommissionAgreement? agreement;
-            try
-            {
-                // Resolved by the sale's business date (issues #1252 and #1420), exactly as the
-                // Commission and Transactions reports resolve it: a 00:30 Sydney sale after a new
-                // agreement begins is still on the previous UTC date.
-                agreement = EffectiveFinancialConfiguration.ResolveAgreement(
-                    agreements, resolvedSiteId, _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime));
-            }
-            catch (InvalidOperationException)
-            {
-                return new MachineDashboardPeriodFacts(grossRevenue, new MachineDashboardDirectProfitInputs(true, 0m, false, 0m));
-            }
+            // Resolved by the sale's business date (issues #1252 and #1420), exactly as the
+            // Commission and Transactions reports resolve it: a 00:30 Sydney sale after a new
+            // agreement begins is still on the previous UTC date. Since issue #1421 that answer is
+            // every party's agreement covering the date, and the sale is charged the sum of them; an
+            // overlap or a gap still makes the period's profit incomplete rather than understated.
+            var coverage = EffectiveFinancialConfiguration.ResolveCoverage(
+                agreements, resolvedSiteId, _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime));
 
-            if (agreement is null && agreements.Count > 0)
+            if (coverage.IsIncomplete)
                 return new MachineDashboardPeriodFacts(grossRevenue, new MachineDashboardDirectProfitInputs(true, 0m, false, 0m));
 
-            var commission = agreement is null
-                ? 0m
-                : SiteCommissionCalculator.CommissionAmount(agreement, sale.SettlementValue, PaymentMethodClassifier.Classify(sale.PaymentMethod));
+            var commission = SiteCommissionCalculator.CommissionAmount(
+                coverage.Agreements, sale.SettlementValue, PaymentMethodClassifier.Classify(sale.PaymentMethod));
             netSalesBeforeFees += sale.SettlementValue - sale.CostOfGoodsSold!.Value - commission;
         }
 

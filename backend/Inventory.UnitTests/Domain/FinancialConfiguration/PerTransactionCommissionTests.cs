@@ -100,8 +100,8 @@ public class PerTransactionCommissionTests
             PerTransaction(.20m, from: new DateTime(2027, 1, 1), id: 2),
         };
 
-        var december = EffectiveFinancialConfiguration.ResolveAgreement(agreements, 7, new DateTime(2026, 12, 31))!;
-        var january = EffectiveFinancialConfiguration.ResolveAgreement(agreements, 7, new DateTime(2027, 1, 1))!;
+        var december = EffectiveFinancialConfiguration.ResolveCoverage(agreements, 7, new DateTime(2026, 12, 31)).Agreements.Single();
+        var january = EffectiveFinancialConfiguration.ResolveCoverage(agreements, 7, new DateTime(2027, 1, 1)).Agreements.Single();
 
         Assert.Equal(.50m, SiteCommissionCalculator.CommissionAmount(december, 5m, NayaxPaymentType.Card));
         Assert.Equal(.20m, SiteCommissionCalculator.CommissionAmount(january, 5m, NayaxPaymentType.Card));
@@ -119,7 +119,7 @@ public class PerTransactionCommissionTests
             .Concat(Enumerable.Repeat(new DateTime(2026, 1, 20), 50));
 
         var total = saleDates.Sum(date => SiteCommissionCalculator.CommissionAmount(
-            EffectiveFinancialConfiguration.ResolveAgreement(agreements, 7, date)!, 2m, NayaxPaymentType.Card));
+            EffectiveFinancialConfiguration.ResolveCoverage(agreements, 7, date).Agreements.Single(), 2m, NayaxPaymentType.Card));
 
         Assert.Equal(25.00m, total);
     }

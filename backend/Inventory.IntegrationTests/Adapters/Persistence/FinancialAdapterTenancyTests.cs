@@ -133,7 +133,9 @@ public sealed class FinancialAdapterTenancyTests : IDisposable
         }
         var sales = await store.GetCompletedSalesAsync([MachineId], Day, Day.AddDays(1), CancellationToken.None);
         Assert.Equal((decimal)businessId, Assert.Single(sales).SettlementValue);
-        Assert.True(await store.HasOverlappingAgreementAsync(SiteId, Day, Day, CancellationToken.None));
+        Assert.True(await store.HasOverlappingAgreementAsync(SiteId, string.Empty, Day, Day, CancellationToken.None));
+        // A different party is not an overlap, within this business or any other (issue #1421).
+        Assert.False(await store.HasOverlappingAgreementAsync(SiteId, "JNV Vending", Day, Day, CancellationToken.None));
         Assert.Empty(await store.GetAgreementsAsync(999, CancellationToken.None));
     }
 
@@ -156,7 +158,7 @@ public sealed class FinancialAdapterTenancyTests : IDisposable
         }
         using var db = TestAppDbContext.For(_options, businessId);
         Assert.False(await new EfSiteCommissionStore(db)
-            .HasOverlappingAgreementAsync(99, Day, null, CancellationToken.None));
+            .HasOverlappingAgreementAsync(99, string.Empty, Day, null, CancellationToken.None));
     }
 
     [Theory]
@@ -250,7 +252,7 @@ public sealed class FinancialAdapterTenancyTests : IDisposable
             var store = new EfSiteCommissionStore(db);
             Assert.Empty(await store.GetAgreementsAsync(null, CancellationToken.None));
             Assert.Empty(await store.GetCompletedSalesAsync([MachineId], Day, Day.AddDays(1), CancellationToken.None));
-            Assert.False(await store.HasOverlappingAgreementAsync(SiteId, Day, null, CancellationToken.None));
+            Assert.False(await store.HasOverlappingAgreementAsync(SiteId, string.Empty, Day, null, CancellationToken.None));
         }
         using (var db = TestAppDbContext.Denied(_options))
         {

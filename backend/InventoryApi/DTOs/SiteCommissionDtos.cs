@@ -12,10 +12,16 @@ namespace InventoryApi.DTOs;
 /// exactly as before - so the existing agreement form keeps working unchanged - and a per-transaction
 /// agreement carries an amount and neither a rate nor a basis. <c>SiteCommissionAgreementTermsPolicy</c>
 /// decides which combinations are accepted.</para>
+///
+/// <para>Issue #1421 added <c>PaidTo</c>, the party the agreement is paid to. Nothing at all,
+/// whitespace and every spelling of "Site" are the site itself and are stored as blank, so a site can
+/// never become two parties; a named party is stored trimmed and may be at most 100 characters. A
+/// body that omits it adds the site's own agreement, exactly as every body did before the field
+/// existed.</para>
 /// </summary>
 public record SiteCommissionAgreementDto(long SiteId, DateTime EffectiveFrom, DateTime? EffectiveTo, decimal? CommissionRate,
     CommissionFrequency Frequency, CommissionBasis? Basis, int? PaymentDueDaysAfterPeriodEnd,
-    CommissionType? CommissionType = null, decimal? AmountPerTransaction = null);
+    CommissionType? CommissionType = null, decimal? AmountPerTransaction = null, string? PaidTo = null);
 
 /// <summary>
 /// The date an existing agreement is to stop covering sales after, inclusive (issue #1254).
@@ -39,6 +45,21 @@ public record SiteCommissionMachineDto(long MachineId, string MachineName, int T
     public int ChargedTransactionCount { get; init; }
 }
 public record SiteCommissionProductDto(string ProductName, int TotalVends, decimal TotalSales);
+
+/// <summary>
+/// What one party is owed for a site in the period (issue #1421). The site row's
+/// <c>commissionDue</c> is the sum of these, and its own rate, basis, type and amount describe one
+/// representative agreement - so a site paid several parties is read here.
+/// </summary>
+public record SiteCommissionPartyDto(
+    string PaidTo,
+    CommissionType? CommissionType,
+    decimal? CommissionRate,
+    CommissionBasis? Basis,
+    decimal? AmountPerTransaction,
+    decimal EligibleSales,
+    int ChargedTransactionCount,
+    decimal CommissionDue);
 public record SiteCommissionRowDto(long SiteId, string SiteName, DateTime PeriodStart, DateTime PeriodEnd, CommissionFrequency Frequency,
     CommissionBasis? Basis, decimal GrossSales, decimal CardSales, decimal CashSales, decimal EligibleSales, decimal? CommissionRate,
     decimal CommissionDue, IReadOnlyList<SiteCommissionMachineDto> Machines,
@@ -60,6 +81,12 @@ public record SiteCommissionRowDto(long SiteId, string SiteName, DateTime Period
 
     /// <summary>How many of the site's sales a per-transaction agreement charged (issue #1420).</summary>
     public int ChargedTransactionCount { get; init; }
+
+    /// <summary>
+    /// What each party is owed (issue #1421), the site itself first and the named parties after it by
+    /// name. <c>commissionDue</c> is the sum of these rows.
+    /// </summary>
+    public IReadOnlyList<SiteCommissionPartyDto> Parties { get; init; } = [];
 }
 public record SiteCommissionReportDto(DateTime From, DateTime To, IReadOnlyList<SiteCommissionRowDto> Rows)
 {

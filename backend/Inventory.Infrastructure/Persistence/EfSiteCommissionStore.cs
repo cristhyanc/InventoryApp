@@ -59,16 +59,31 @@ public sealed class EfSiteCommissionStore : ISiteCommissionStore
         .Select(agreement => agreement.ToDomain())
         .ToList();
 
-    public Task<bool> HasOverlappingAgreementAsync(
+    /// <inheritdoc />
+    /// <remarks>
+    /// The date overlap is the database's question and the party is the domain's (issue #1421): the
+    /// statement selects the site's agreements whose dates overlap - a short list, read inside the
+    /// caller's <c>BEGIN IMMEDIATE</c> transaction, so it is still the authoritative read the insert
+    /// is decided from - and <see cref="SiteCommissionParty.IsSameParty"/> then compares the parties
+    /// exactly as the rest of the application compares them. Asking SQLite to compare them would
+    /// mean trusting <c>upper()</c>, which folds ASCII only, with a financial rule.
+    /// </remarks>
+    public async Task<bool> HasOverlappingAgreementAsync(
         long siteId,
+        string paidTo,
         DateTime effectiveFrom,
         DateTime? effectiveTo,
-        CancellationToken cancellationToken) =>
-        _db.SiteCommissionAgreements.AnyAsync(agreement =>
-            agreement.SiteId == siteId &&
-            agreement.EffectiveFrom <= (effectiveTo ?? DateTime.MaxValue) &&
-            (agreement.EffectiveTo ?? DateTime.MaxValue) >= effectiveFrom,
-            cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var parties = await _db.SiteCommissionAgreements.AsNoTracking()
+            .Where(agreement =>
+                agreement.SiteId == siteId &&
+                agreement.EffectiveFrom <= (effectiveTo ?? DateTime.MaxValue) &&
+                (agreement.EffectiveTo ?? DateTime.MaxValue) >= effectiveFrom)
+            .Select(agreement => agreement.PaidTo)
+            .ToListAsync(cancellationToken);
+        return parties.Exists(existing => SiteCommissionParty.IsSameParty(existing, paidTo));
+    }
 
     public async Task<CommissionAgreement?> FindAgreementAsync(
         int agreementId,
@@ -106,6 +121,7 @@ public sealed class EfSiteCommissionStore : ISiteCommissionStore
             EffectiveFrom = agreement.EffectiveFrom,
             EffectiveTo = agreement.EffectiveTo,
             CommissionType = agreement.CommissionType,
+            PaidTo = SiteCommissionParty.Normalize(agreement.PaidTo),
             CommissionRate = agreement.CommissionRate,
             AmountPerTransaction = agreement.AmountPerTransaction,
             Frequency = agreement.Frequency,

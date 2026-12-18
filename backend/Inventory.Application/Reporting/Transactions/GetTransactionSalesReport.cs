@@ -214,7 +214,8 @@ public sealed class GetTransactionSalesReport
             result.CommissionRate, result.CommissionBasis?.ToString(), result.CommissionAmount,
             detail.TransactionStatusId, detail.TransactionStatusDescription,
             detail.Status == NayaxTransactionStatus.Completed,
-            result.CommissionType?.ToString(), result.AmountPerTransaction);
+            result.CommissionType?.ToString(), result.AmountPerTransaction,
+            result.HasMultipleCommissionAgreements);
     }
 
     private static string DisplayMachineName(TransactionSalesReportFactsRow detail) =>

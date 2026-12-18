@@ -46,7 +46,9 @@ public class SiteCommissionsControllerTests
                 new FakeCurrentBusinessProvider(1),
                 FakeAuthenticatedActorAccessor.Identified(Actor),
                 new RecordingAudit(),
-                new FakeClock(new DateTime(2026, 11, 16, 3, 0, 0, DateTimeKind.Utc))));
+                new FakeClock(new DateTime(2026, 11, 16, 3, 0, 0, DateTimeKind.Utc))),
+            new GetSiteCommissionExportRows(report),
+            new Inventory.Infrastructure.Reporting.ReportExportFileWriter());
     }
 
     private static ActorIdentity Actor
