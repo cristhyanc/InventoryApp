@@ -17,15 +17,22 @@ public enum CustomerFeedbackCategory
 }
 
 /// <summary>
-/// Where a feedback item is in the operator's handling of it (issue #1425). Every item is received
-/// <see cref="New"/>; nothing in this issue moves it on. <see cref="Resolved"/> exists so the
-/// operator inbox can record it together with the instant decision D6's retention rule counts from.
+/// Where a feedback item is in the operator's handling of it (issue #1425, completed by issue
+/// #1413). Every item is received <see cref="New"/>; the operator inbox of issue #1413 is what moves
+/// it on, and <see cref="Resolved"/> carries the instant decision D6's retention rule counts from.
+///
+/// <para><see cref="InProgress"/> is numbered <c>3</c> rather than slotted between the other two on
+/// purpose: the number is what is stored, and renumbering <see cref="Resolved"/> would silently
+/// change the meaning of every row already written.</para>
 /// </summary>
 public enum CustomerFeedbackStatus
 {
     New = 1,
 
     Resolved = 2,
+
+    /// <summary>The operator has picked it up and is working on it (issue #1413).</summary>
+    InProgress = 3,
 }
 
 /// <summary>
