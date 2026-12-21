@@ -74,8 +74,8 @@ public sealed class EfFeedbackInboxStore : IFeedbackInboxStore
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return new FeedbackInboxResult(
-            [.. items.Select(item => new FeedbackInboxItem(
+        var listed = items
+            .Select(item => new FeedbackInboxItem(
                 item.Id,
                 item.ReceivedAtUtc,
                 item.MachineId,
@@ -91,8 +91,10 @@ public sealed class EfFeedbackInboxStore : IFeedbackInboxStore
                 item.Revision,
                 item.ResolvedAtUtc,
                 item.StatusChangedAtUtc,
-                item.NoteCount))],
-            totalCount);
+                item.NoteCount))
+            .ToList();
+
+        return new FeedbackInboxResult(listed, totalCount);
     }
 
     /// <inheritdoc />

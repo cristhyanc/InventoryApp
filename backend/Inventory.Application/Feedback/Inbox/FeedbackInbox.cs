@@ -50,6 +50,9 @@ namespace Inventory.Application.Feedback.Inbox;
 /// </summary>
 public sealed class FeedbackInbox
 {
+    /// <summary>The answer when no site is asked for or none can be: no machine has one.</summary>
+    private static readonly IReadOnlyDictionary<long, string> NoSites = new Dictionary<long, string>();
+
     private readonly IFeedbackInboxStore _store;
     private readonly IFeedbackSiteNameResolver _siteNames;
     private readonly ILocalMachineStore _machines;
@@ -244,8 +247,7 @@ public sealed class FeedbackInbox
     private Task<IReadOnlyDictionary<long, string>> SiteNamesAsync(
         IReadOnlyCollection<long> machineIds, CancellationToken cancellationToken) =>
         _businessScope.State == BusinessScopeState.SupportReadOnly || machineIds.Count == 0
-            ? Task.FromResult<IReadOnlyDictionary<long, string>>(
-                new Dictionary<long, string>())
+            ? Task.FromResult(NoSites)
             : _siteNames.ResolveAsync(machineIds, cancellationToken);
 
     private static string? SiteOf(IReadOnlyDictionary<long, string> sites, long machineId) =>
