@@ -804,6 +804,13 @@ public class AppDbContext : DbContext
     public DbSet<CustomerFeedbackItem> CustomerFeedback => Set<CustomerFeedbackItem>();
 
     /// <summary>
+    /// The private notes the operator inbox keeps beside that feedback (issue #1413). Tenant-owned
+    /// and append-only, written in the caller's own resolved scope with no lease at all; see
+    /// <see cref="CustomerFeedbackNote"/>.
+    /// </summary>
+    public DbSet<CustomerFeedbackNote> CustomerFeedbackNotes => Set<CustomerFeedbackNote>();
+
+    /// <summary>
     /// What each fully successful provider sync or committed import actually accounted for (issue
     /// #730). Append-only, overlapping by design, and the one evidence a report has for telling an
     /// empty period apart from an unread one; see <see cref="ProviderDataCoverage"/>.
@@ -1233,6 +1240,7 @@ public class AppDbContext : DbContext
         ConfigureMachines(modelBuilder);
         ConfigureMachineFeedbackLinks(modelBuilder);
         ConfigureCustomerFeedback(modelBuilder);
+        ConfigureCustomerFeedbackNotes(modelBuilder);
         ConfigureProviderDataCoverage(modelBuilder);
         ConfigureSaleProductAssociation(modelBuilder);
         ConfigureSqsSaleProvenance(modelBuilder);
@@ -3777,6 +3785,41 @@ public class AppDbContext : DbContext
             fromProvider => fromProvider.HasValue
                 ? DateTime.SpecifyKind(fromProvider.Value, DateTimeKind.Utc)
                 : fromProvider);
+        feedback.Property(x => x.StatusChangedAtUtc).HasConversion(
+            toProvider => toProvider,
+            fromProvider => fromProvider.HasValue
+                ? DateTime.SpecifyKind(fromProvider.Value, DateTimeKind.Utc)
+                : fromProvider);
+    }
+
+    /// <summary>
+    /// Maps the operator's private feedback notes of issue #1413. The note points at the feedback it
+    /// is about and <strong>cascades</strong>: a note has no meaning without the item, unlike the
+    /// feedback itself, which is history and is restricted against its machine and link. The index
+    /// is the one read a detail makes - every note of one item, oldest first.
+    /// </summary>
+    private static void ConfigureCustomerFeedbackNotes(ModelBuilder modelBuilder)
+    {
+        var note = modelBuilder.Entity<CustomerFeedbackNote>();
+
+        note.ToTable("CustomerFeedbackNotes");
+        note.Property(x => x.Note).IsRequired().HasMaxLength(CustomerFeedbackInboxPolicy.MaxNoteLength);
+        note.Property(x => x.AuthorDirectoryTenantId).IsRequired();
+        note.Property(x => x.AuthorObjectId).IsRequired();
+
+        note.HasIndex(x => new { x.BusinessId, x.FeedbackId, x.CreatedAtUtc });
+
+        note
+            .HasOne<CustomerFeedbackItem>()
+            .WithMany()
+            .HasForeignKey(x => x.FeedbackId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // The SQLite provider does not round-trip DateTimeKind (see StockAdjustment.CreatedAt), so
+        // this instant is marked UTC on every read.
+        note.Property(x => x.CreatedAtUtc).HasConversion(
+            toProvider => toProvider,
+            fromProvider => DateTime.SpecifyKind(fromProvider, DateTimeKind.Utc));
     }
 
     private static void ConfigureMachines(ModelBuilder modelBuilder)

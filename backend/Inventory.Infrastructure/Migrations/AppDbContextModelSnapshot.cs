@@ -696,12 +696,18 @@ namespace Inventory.Infrastructure.Migrations
                     b.Property<DateTime?>("ResolvedAtUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("Revision")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SelectionCode")
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("StatusChangedAtUtc")
+                        .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 
@@ -717,6 +723,45 @@ namespace Inventory.Infrastructure.Migrations
                     b.HasIndex("BusinessId", "Status", "ReceivedAtUtc");
 
                     b.ToTable("CustomerFeedback", (string)null);
+                });
+
+            modelBuilder.Entity("Inventory.Infrastructure.Models.CustomerFeedbackNote", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AuthorDirectoryTenantId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AuthorObjectId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("BusinessId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FeedbackId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
+
+                    b.HasIndex("FeedbackId");
+
+                    b.HasIndex("BusinessId", "FeedbackId", "CreatedAtUtc");
+
+                    b.ToTable("CustomerFeedbackNotes", (string)null);
                 });
 
             modelBuilder.Entity("Inventory.Infrastructure.Models.ImportedDevicePayment", b =>
@@ -4001,6 +4046,15 @@ namespace Inventory.Infrastructure.Migrations
                         .HasForeignKey("BusinessId", "MachineId")
                         .HasPrincipalKey("BusinessId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Inventory.Infrastructure.Models.CustomerFeedbackNote", b =>
+                {
+                    b.HasOne("Inventory.Infrastructure.Models.CustomerFeedbackItem", null)
+                        .WithMany()
+                        .HasForeignKey("FeedbackId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

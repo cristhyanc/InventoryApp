@@ -65,4 +65,20 @@ public class CustomerFeedbackItem : IBusinessOwned
 
     /// <summary>When the operator marked it resolved; <c>null</c> while it is not. The D6 erasure counts from here.</summary>
     public DateTime? ResolvedAtUtc { get; set; }
+
+    /// <summary>
+    /// When the status last changed (issue #1413); <c>null</c> for an item no operator has moved on
+    /// yet, which is every item as it arrives.
+    /// </summary>
+    public DateTime? StatusChangedAtUtc { get; set; }
+
+    /// <summary>
+    /// What the operator inbox's writes present and compare (issue #1413). It starts at 1 - the
+    /// value the additive migration backfilled every submission with - and increases with every
+    /// committed change, a note included, so a note written against a revision somebody else has
+    /// since moved is refused rather than losing theirs.
+    ///
+    /// <para>The anonymous submission route never reads or writes it: a new row simply starts at 1.</para>
+    /// </summary>
+    public int Revision { get; set; } = 1;
 }

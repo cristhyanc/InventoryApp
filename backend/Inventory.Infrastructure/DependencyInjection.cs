@@ -18,6 +18,7 @@ using Inventory.Application.Legal;
 using Inventory.Application.MachineStock;
 using Inventory.Application.MachineStockSync;
 using Inventory.Application.Machines;
+using Inventory.Application.Feedback.Inbox;
 using Inventory.Application.Feedback.Public;
 using Inventory.Application.Machines.FeedbackLinks;
 using Inventory.Application.Maintenance;
@@ -399,6 +400,11 @@ public static class InfrastructureServiceCollectionExtensions
             new Feedback.InMemoryPublicFeedbackThrottle(provider.GetRequiredService<IClock>()));
         services.AddSingleton<IPublicFeedbackReplayMemory>(provider =>
             new Feedback.InMemoryPublicFeedbackReplayMemory(provider.GetRequiredService<IClock>()));
+        // The operator's feedback inbox (issue #1413): an ordinary scoped adapter over the request's
+        // own AppDbContext with no lease and no filter-ignoring read, and the site name its items
+        // carry, which is one fleet read per request and degrades to no site at all.
+        services.AddScoped<IFeedbackInboxStore, EfFeedbackInboxStore>();
+        services.AddScoped<IFeedbackSiteNameResolver, Feedback.NayaxFeedbackSiteNameResolver>();
         // Provider machine linking (issue #742): the one adapter that writes
         // LocalMachine.ExternalMachineId, and the only reason the port above never does. Scoped like
         // every other adapter here: its authoritative read and its write are one transaction on the

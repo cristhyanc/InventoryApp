@@ -134,6 +134,18 @@ public class EndpointPlanRequirementTests
         // The catalogue reconciliation reads the provider's catalogue snapshot.
         new("DataQualityController.NayaxCatalogReconciliation", PlanRequirementKind.ViaProviderGate), // GET api/data-quality/nayax-catalog-reconciliation
 
+        // The operator's customer feedback inbox (issue #1413): feedback itself is on every plan
+        // (decision D4 of 14 December 2026), and the counts endpoint makes no provider call at all.
+        // The other four carry the machine's current site name, which is a read of the business's
+        // live Nayax fleet behind the credential gate's own plan check: a business whose plan
+        // excludes the sales provider gets the site this endpoint already answers for a business
+        // without one - none - rather than a refusal.
+        new("FeedbackController.Counts", PlanRequirementKind.None), // GET api/feedback/counts
+        new("FeedbackController.AddNote", PlanRequirementKind.ViaProviderGate), // POST api/feedback/{id:long}/notes
+        new("FeedbackController.Get", PlanRequirementKind.ViaProviderGate), // GET api/feedback/{id:long}
+        new("FeedbackController.List", PlanRequirementKind.ViaProviderGate), // GET api/feedback
+        new("FeedbackController.SetStatus", PlanRequirementKind.ViaProviderGate), // POST api/feedback/{id:long}/status
+
         // Historical GST classification is a maintenance workflow over this business's own purchase
         // history, which the Bookkeeping and GST reports are calculated from.
         new("HistoricalGstClassificationController.Apply", PlanRequirementKind.None), // POST api/admin/historical-gst-classification/apply

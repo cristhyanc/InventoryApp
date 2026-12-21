@@ -1873,6 +1873,7 @@ Issue #526 is #502's second and last enforcement slice. The twelve controllers #
 | Pick List → record a refill (issue #743) | `POST api/pick-list/refills` | `PickList.View` **and** `Inventory.Operate` | ✔ | ✔ | ✔ |
 | Pick List → record a multi-machine run (issue #897) | `POST api/pick-list/multi-machine-refills` | `PickList.View` **and** `Inventory.Operate` | ✔ | ✔ | ✔ |
 | Products, Take Inventory, Categories, Stock History, Machines, Sites | `api/products`, `api/categories`, `api/products/{id}/inventory-count/*`, `api/products/{id}/stock`, `api/stock-history`, `api/machines` (dashboard, products, Sync Restock, and the machine stock ledger of issue #56: `GET api/machines/{id}/stock-ledger`, `POST api/machines/{id}/stock-ledger/counts`), `api/local-machines` (the business's own machine records, issue #740: list, read, create, rename, deactivate, reactivate), `api/sites`, `GET api/sites/list` (the light site list the site pickers fill from, issue #841) | `Inventory.Operate` | ✔ | ✔ | ✔ |
+| Customer feedback inbox (issue #1413; the page is #1426) | `api/feedback` (list, counts, read, `POST .../status`, `POST .../notes`) | `Inventory.Operate` | ✔ | ✔ | ✔ |
 | Purchases, Supplier Orders, Suppliers | `api/purchases`, `api/supplierorders`, `api/suppliers` | `Purchasing.Operate` | ✔ | ✔ | ✔ |
 | Suppliers → GST defaults (edit) | `PUT api/suppliers/{id}/gst-defaults` | `Suppliers.ManageGstDefaults` | ✘ | ✔ | ✔ |
 | Expenses | `api/operating-expenses` (list, create, read, update, delete, attachment download) | `Expenses.Manage` | ✘ | ✔ | ✔ |
@@ -16970,6 +16971,141 @@ token, message, product, selection code and email, and machine deletion refused)
 `EfPublicFeedbackStoreTests` (the lease's bounds), `InMemoryPublicFeedbackThrottleTests`,
 `AddCustomerFeedbackMigrationTests`, `CustomerFeedbackPolicyTests`, `PublicFeedbackTests` and the class-6
 rules in `EndpointAuthorizationClassificationTests`.
+
+#### Feedback inbox API (issue #1413)
+
+Third child of [Parent] #1424, and the signed-in side of the table
+[the anonymous routes](#public-customer-feedback-endpoints-issue-1425) write. An operator can list,
+filter and work through the feedback customers sent about their machines, record what they did, and
+keep a private note beside it. The Angular page is #1426 and the Dashboard alert is #1414; neither is
+part of this child, and nothing here sends a customer anything — the repository owner decided on
+17 December 2026 that feedback sends no email at all.
+
+**It shares nothing with the public routes but the table.** Every statement is an ordinary
+tenant-owned read or write in the caller's own **resolved** business scope, so there is **no
+`IgnoreQueryFilters` read and no write lease anywhere on this path**: the reviewed filter-ignoring
+link read and the seventh denied-scope write window belong to `EfPublicFeedbackStore` and are not
+reachable from here. Another business's feedback id is therefore a `404` because the central query
+filters match nothing, not because a predicate was written in the adapter.
+
+**The routes.** `FeedbackController` (`api/feedback`), behind `Inventory.Operate` (the repository
+owner's decision D3 of 14 December 2026) with no plan requirement — feedback is on every plan
+(decision D4):
+
+| Route | What it answers |
+| --- | --- |
+| `GET api/feedback` | one page of the business's feedback, newest first (`receivedAtUtc` descending, the row's own key breaking a tie). Filters: `machineId`, `category`, `status`, `from`/`to`, `urgent`, `page`, `pageSize` |
+| `GET api/feedback/counts` | `{ newCount, newUrgentCount }` for the Dashboard alert (#1414). The urgent figure is a subset of the other, and this route makes **no** provider call at all |
+| `GET api/feedback/{id}` | one item in full, with its private notes oldest first |
+| `POST api/feedback/{id}/status` | `{ status, expectedRevision }` → the item as it now stands |
+| `POST api/feedback/{id}/notes` | `{ note, expectedRevision }` → the same shape, with the note appended |
+
+`FeedbackInbox` (`Inventory.Application.Feedback.Inbox`) is the one use case, `IFeedbackInboxStore`
+its persistence port and `EfFeedbackInboxStore` the adapter;
+`Inventory.Domain.Feedback.CustomerFeedbackInboxPolicy` holds the filter vocabularies, the page
+bounds, the urgent categories, the note rule, the refusal sentences and the resolved-instant rule.
+
+**An unknown filter value is `400`, never ignored.** A category or status that is not one of the
+published names — spelled exactly, as a customer's own submission is — and a `machineId` that is not
+one of this business's own machines are each one fixed sentence and a refusal that reads nothing at
+all. A filter that was quietly dropped would answer a question nobody asked, with *more* rows than
+the caller expected, which is the dangerous direction. The machine check is
+`ILocalMachineStore.GetActivationsAsync`, which answers only for this business's machines, so the
+refusal says nothing about whether the id exists in another business. The page size is the server's:
+25 by default, 100 at most, and the size actually served is reported back beside `hasMore`.
+
+**Dates are business dates.** `from`/`to` are inclusive calendar days in the business's own time zone
+(AGENTS.md § Reporting dates and filters), converted once in the use case through `IBusinessCalendar`
+to `StartOfBusinessDayUtc(from)` and, exclusively, `StartOfBusinessDayUtc(to + 1 day)` — so the last
+day is whole whether it is 23, 24 or 25 hours long. `urgent=true` narrows to `MachineFault` and
+`PaymentIssue`, written out in the policy rather than derived, and it *combines* with `category`
+rather than replacing it.
+
+**Site.** Each item carries the machine's current site name, which exists only in the provider's own
+data — Nayax identifies a site by `CustomerID` and publishes no site name, and this application keeps
+no local site record. `IFeedbackSiteNameResolver` answers it for the whole page at once and
+`Inventory.Infrastructure.Feedback.NayaxFeedbackSiteNameResolver` is the adapter: **one**
+`INayaxLynxClient.GetMachinesAsync` per request at most and **no per-item provider call of any
+kind**, grouped by `CustomerID`, named by the same `ISiteNameResolver` the site dashboard, the
+commission report and the transaction report use, and mapped onto the business's own machines through
+`INayaxMachineLinkStore` — the one translation from a provider machine number to a local machine. A
+machine the provider does not name, a machine the fleet places at no site, and a business with no
+usable connection all carry `null`. **A Nayax failure leaves the site `null` and does not fail the
+inbox**: the adapter absorbs an unusable or plan-excluded connection, an ungranted permission, an
+upstream status, a transport failure and a malformed payload alike, and deliberately does *not*
+absorb a cancellation. The resolver is an adapter rather than a use-case composition precisely
+because one of those failures (`NayaxUpstreamException`) is raised by this project's own HTTP client,
+and absorbing failures is only honest where every failure is visible. A page with no feedback on it
+costs no provider read at all.
+
+**The reply email is private to real members.** `GET api/feedback/{id}` serves `replyEmail` only when
+the caller really is a member of the business: in a read-only support session and under a role
+preview the column is **not projected at all**, so the address never leaves the database rather than
+being stripped on the way out (decision D3). The property is absent from the JSON entirely in that
+case. Both facts come from the central accessors — `IBusinessScope.State`, the state
+`NayaxRequestCredentialProvider` itself refuses in, and the one memoised role-preview resolution
+every other consumer asks — never from a second rule about who the caller is. A support session makes
+no fleet read either, for the same reason the home Dashboard declines to start one (issue #552): a
+session resolves no Nayax credentials at all (issue #551), so a site is `null` there too. Every
+**write** is refused in both by the existing central method rules, with nothing per action.
+
+**Every write presents the revision it saw.** `CustomerFeedback.Revision` starts at 1 and increases
+with every committed change, **a note included**. The store takes SQLite's write lock
+(`SqliteWriteLockTransaction`), re-reads the item inside it and compares the revision, so the
+authoritative read, the comparison and the mutation are one operation; anything else is `409`
+`ProblemDetails` whose `current` extension is the item as it now stands — *including the colleague's
+note that moved the revision* — with nothing written. That is what the issue means by "no note is
+silently lost": the second writer is handed the first writer's note and reapplies their own against
+the revision the conflict reported. A request with no `expectedRevision` is refused with `400` rather
+than treated as "whatever is current", which is the one answer that could overwrite a colleague.
+Refusals are `400` `ProblemDetails`: an undeclared status, a blank note and a note over 1,000
+characters.
+
+**Status and the retention clock.** The three statuses are `New`, `InProgress` and `Resolved`, and
+any transition between them is allowed — reopening a resolved item included. A status change records
+`StatusChangedAtUtc`. Resolving records `ResolvedAtUtc`, which is the instant decision D6's 90-day
+reply-email erasure counts from (#1434); resolving an item that is *already* resolved keeps the
+instant it has, so re-confirming does not restart that clock, and any other status clears it, so a
+reopened item has nothing due. `CustomerFeedbackInboxPolicy.ResolvedAtFor` is the one rule.
+
+**Notes.** `CustomerFeedbackNotes` (`Inventory.Infrastructure.Models.CustomerFeedbackNote`),
+tenant-owned on the ordinary terms — stamped, filtered and enforced centrally, with no lease:
+`BusinessId`, `FeedbackId` (on `CustomerFeedback`, **cascading**, because a note has no meaning
+without the item, unlike the feedback itself, which is history and is restricted against its machine
+and link), `Note` (plain text, trimmed, 1-1,000 characters), the author's membership as the Entra
+`(tid, oid)` pair, and `CreatedAtUtc`. Index `(BusinessId, FeedbackId, CreatedAtUtc)`, which is the
+one read a detail makes. **Append-only**: there is no route that edits or removes a note, which is
+what makes a colleague's note safe. The author is **stored and not published** — a member's name and
+address are guarded by `Members.Manage` and this surface carries `Inventory.Operate` — so a note is
+served as its id, its text and its instant.
+
+**Plain text.** The message, the product name and every note are stored and returned exactly as
+trimmed. Nothing on the server interprets, escapes or sanitises them as markup; rendering them safely
+is the Angular page's job (#1426).
+
+**Migration.** `AddFeedbackInbox` is additive: `Revision` (backfilled to 1 for every submission
+already stored, so the first write of an existing item presents 1 like every other) and
+`StatusChangedAtUtc` (null, because nothing could have moved an item on) on `CustomerFeedback`, plus
+the notes table and its indexes. Take a manual backup before the release. Rolling the code back is
+safe (older code ignores the new columns and table); rolling the schema back drops the notes and the
+two columns and leaves every customer submission exactly as it was. The migration **carries its
+`[DbContext]`/`[Migration]` attributes inline and has no `.Designer.cs`**, because the agent
+invocation that wrote it had no .NET SDK available to generate one; its `Up` is additive DDL that the
+SQLite generator resolves from the operations' own declared types and its `Down` is generated from the
+previous migration's recorded model, and `AddFeedbackInboxMigrationTests` migrates a real database up,
+through from empty and back down again to prove it.
+
+**Tests.** `FeedbackInboxApiTests` (the five routes over the authenticated host: an Operator's page
+with the site from one fleet read, paging, every filter and every unknown-value refusal, the counts,
+the detail's plain text and reply address, another business's id on every route, the stale-note `409`
+that keeps both notes, the status instants, a support session and a role preview with no reply address
+and no fleet read, each way Nayax can fail leaving the site `null`, and an anonymous caller and a
+stranger), `EfFeedbackInboxStoreTests` (ordering, paging, every filter, the counts, the reply-address
+projection, the append-only notes and the revision comparison against the relational schema),
+`FeedbackInboxBusinessDateBoundaryTests` (the received-date filter in `Australia/Sydney` and
+`America/Los_Angeles` across each one's daylight-saving transitions, over the production
+`ZonedBusinessCalendar`), `AddFeedbackInboxMigrationTests`, `CustomerFeedbackInboxPolicyTests` and
+`FeedbackInboxTests`.
 
 ### Expense machine references (issue #780)
 
