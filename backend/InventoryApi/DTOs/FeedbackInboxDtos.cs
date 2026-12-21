@@ -1,6 +1,38 @@
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace InventoryApi.DTOs;
+
+/// <summary>
+/// The query-string filters for <c>GET /api/feedback</c> (issue #1413), bound as one object instead
+/// of individual scalar parameters, the same grouping
+/// <see cref="StockHistoryRequest"/> uses. Property declaration order is the published
+/// query-parameter order, and each property keeps its original camelCase query-string name through
+/// <see cref="FromQueryAttribute.Name"/> - otherwise ASP.NET Core publishes and binds the C#
+/// (PascalCase) property name instead. Nothing here decides a filter's meaning or its bounds: an
+/// unknown value is refused and a page is bounded by
+/// <see cref="Inventory.Application.Feedback.Inbox.FeedbackInbox"/> and
+/// <c>CustomerFeedbackInboxPolicy</c>, exactly as before.
+/// </summary>
+/// <param name="MachineId">One of the business's own machines.</param>
+/// <param name="Category">
+/// <c>ProductSuggestion</c>, <c>Restock</c>, <c>MachineFault</c>, <c>PaymentIssue</c> or <c>General</c>.
+/// </param>
+/// <param name="Status"><c>New</c>, <c>InProgress</c> or <c>Resolved</c>.</param>
+/// <param name="From">The first business date to include, in the business's own time zone.</param>
+/// <param name="To">The last business date to include, inclusive.</param>
+/// <param name="Urgent">When <c>true</c>, only machine faults and payment issues.</param>
+/// <param name="Page">The page number, from 1.</param>
+/// <param name="PageSize">The page size: 25 by default, 100 at most.</param>
+public sealed record FeedbackInboxListRequest(
+    [property: FromQuery(Name = "machineId")] long? MachineId = null,
+    [property: FromQuery(Name = "category")] string? Category = null,
+    [property: FromQuery(Name = "status")] string? Status = null,
+    [property: FromQuery(Name = "from")] DateTime? From = null,
+    [property: FromQuery(Name = "to")] DateTime? To = null,
+    [property: FromQuery(Name = "urgent")] bool? Urgent = null,
+    [property: FromQuery(Name = "page")] int? Page = null,
+    [property: FromQuery(Name = "pageSize")] int? PageSize = null);
 
 /// <summary>
 /// One row of the operator's feedback inbox (issue #1413). <c>Category</c> and <c>Status</c> are the

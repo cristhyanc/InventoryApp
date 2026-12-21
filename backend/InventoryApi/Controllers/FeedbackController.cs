@@ -44,33 +44,28 @@ public class FeedbackController : ControllerBase
     /// One page of the business's feedback, newest first. Every filter is optional; an unknown
     /// category, status or machine is a <c>400</c> rather than a silently wider answer.
     /// </summary>
-    /// <param name="machineId">One of the business's own machines.</param>
-    /// <param name="category">
-    /// <c>ProductSuggestion</c>, <c>Restock</c>, <c>MachineFault</c>, <c>PaymentIssue</c> or <c>General</c>.
+    /// <param name="request">
+    /// The query-string filters, bound as one object: see <see cref="FeedbackInboxListRequest"/> for
+    /// each one's published name and meaning.
     /// </param>
-    /// <param name="status"><c>New</c>, <c>InProgress</c> or <c>Resolved</c>.</param>
-    /// <param name="from">The first business date to include, in the business's own time zone.</param>
-    /// <param name="to">The last business date to include, inclusive.</param>
-    /// <param name="urgent">When <c>true</c>, only machine faults and payment issues.</param>
-    /// <param name="page">The page number, from 1.</param>
-    /// <param name="pageSize">The page size: 25 by default, 100 at most.</param>
     /// <param name="cancellationToken">The request's own cancellation token.</param>
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<FeedbackInboxPageResponse>> List(
-        [FromQuery] long? machineId,
-        [FromQuery] string? category,
-        [FromQuery] string? status,
-        [FromQuery] DateTime? from,
-        [FromQuery] DateTime? to,
-        [FromQuery] bool? urgent,
-        [FromQuery] int? page,
-        [FromQuery] int? pageSize,
+        [FromQuery] FeedbackInboxListRequest request,
         CancellationToken cancellationToken)
     {
         var attempt = await _inbox.List(
-            new FeedbackInboxQuery(machineId, category, status, from, to, urgent, page, pageSize),
+            new FeedbackInboxQuery(
+                request.MachineId,
+                request.Category,
+                request.Status,
+                request.From,
+                request.To,
+                request.Urgent,
+                request.Page,
+                request.PageSize),
             cancellationToken);
 
         return attempt.Page is { } listed
