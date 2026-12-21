@@ -566,13 +566,13 @@ public class FeedbackInboxApiTests : IClassFixture<FeedbackInboxApiTests.ApiFact
             string? selectionCode = null,
             string? productName = null,
             string? replyEmail = null) =>
-            SeedFeedbackAsync(
+            SeedFeedbackRowAsync(
                 TradingBusinessId, machineId, category, receivedAtUtc, message, rating, selectionCode,
                 productName, replyEmail);
 
         /// <summary>One submission of the other business, for the tenant-isolation cases.</summary>
         public Task<long> SeedForeignFeedbackAsync() =>
-            SeedFeedbackAsync(
+            SeedFeedbackRowAsync(
                 OtherBusinessId, ForeignMachineId, CustomerFeedbackCategory.General, SeededAt, "Theirs",
                 null, null, null, "theirs@example.com");
 
@@ -592,7 +592,7 @@ public class FeedbackInboxApiTests : IClassFixture<FeedbackInboxApiTests.ApiFact
                 machineId = machine.Id;
             }
 
-            return await SeedFeedbackAsync(
+            return await SeedFeedbackRowAsync(
                 AdminBusinessId, machineId, CustomerFeedbackCategory.General, SeededAt, "Theirs", null, null,
                 null, replyEmail);
         }
@@ -610,15 +610,15 @@ public class FeedbackInboxApiTests : IClassFixture<FeedbackInboxApiTests.ApiFact
             var items = await db.CustomerFeedback.AsNoTracking().OrderBy(row => row.Id).ToListAsync();
             var notes = await db.CustomerFeedbackNotes.AsNoTracking().OrderBy(note => note.Id).ToListAsync();
 
-            return string.Join(
-                Environment.NewLine,
-                items.Select(row =>
-                        $"{row.Id}|{row.BusinessId}|{row.MachineId}|{row.Category}|{row.Message}|{row.Rating}|"
-                        + $"{row.SelectionCode}|{row.ProductName}|{row.ReplyEmail}|{row.ReceivedAtUtc:O}|"
-                        + $"{row.Status}|{row.ResolvedAtUtc:O}|{row.StatusChangedAtUtc:O}|{row.Revision}")
-                    .Concat(notes.Select(note =>
-                        $"note {note.Id}|{note.BusinessId}|{note.FeedbackId}|{note.Note}|"
-                        + $"{note.AuthorDirectoryTenantId}|{note.AuthorObjectId}|{note.CreatedAtUtc:O}")));
+            var lines = items.Select(row =>
+                $"{row.Id}|{row.BusinessId}|{row.MachineId}|{row.Category}|{row.Message}|{row.Rating}|" +
+                $"{row.SelectionCode}|{row.ProductName}|{row.ReplyEmail}|{row.ReceivedAtUtc:O}|" +
+                $"{row.Status}|{row.ResolvedAtUtc:O}|{row.StatusChangedAtUtc:O}|{row.Revision}");
+            var noteLines = notes.Select(note =>
+                $"note {note.Id}|{note.BusinessId}|{note.FeedbackId}|{note.Note}|" +
+                $"{note.AuthorDirectoryTenantId}|{note.AuthorObjectId}|{note.CreatedAtUtc:O}");
+
+            return string.Join(Environment.NewLine, lines.Concat(noteLines));
         }
 
         public new async Task ResetAsync()
@@ -659,14 +659,8 @@ public class FeedbackInboxApiTests : IClassFixture<FeedbackInboxApiTests.ApiFact
                     IsActive = true,
                     ExternalMachineId = LinkedExternalMachineId,
                 };
-                var unlinked = new LocalMachine
-                {
-                    BusinessId = TradingBusinessId, Name = "Spare", IsActive = true,
-                };
-                var foreign = new LocalMachine
-                {
-                    BusinessId = OtherBusinessId, Name = "Their lobby", IsActive = true,
-                };
+                var unlinked = new LocalMachine { BusinessId = TradingBusinessId, Name = "Spare", IsActive = true };
+                var foreign = new LocalMachine { BusinessId = OtherBusinessId, Name = "Their lobby", IsActive = true };
                 db.Machines.AddRange(linked, unlinked, foreign);
                 await db.SaveChangesAsync();
 
@@ -690,7 +684,7 @@ public class FeedbackInboxApiTests : IClassFixture<FeedbackInboxApiTests.ApiFact
             builder.ConfigureTestServices(services => services.AddSingleton<INayaxLynxClient>(Fleet));
         }
 
-        private async Task<long> SeedFeedbackAsync(
+        private async Task<long> SeedFeedbackRowAsync(
             int businessId,
             long machineId,
             CustomerFeedbackCategory category,

@@ -337,14 +337,8 @@ public class EfFeedbackInboxStoreTests
         var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
         await using var setup = TestAppDbContext.Unrestricted(options);
         await setup.Database.EnsureCreatedAsync();
-        setup.Businesses.Add(new Business
-        {
-            Id = BusinessA, Name = "Vending A", Status = BusinessStatus.Active, CreatedAtUtc = Received,
-        });
-        setup.Businesses.Add(new Business
-        {
-            Id = BusinessB, Name = "Vending B", Status = BusinessStatus.Active, CreatedAtUtc = Received,
-        });
+        setup.Businesses.Add(new Business { Id = BusinessA, Name = "Vending A", Status = BusinessStatus.Active, CreatedAtUtc = Received });
+        setup.Businesses.Add(new Business { Id = BusinessB, Name = "Vending B", Status = BusinessStatus.Active, CreatedAtUtc = Received });
         await setup.SaveChangesAsync();
         return options;
     }
