@@ -6,5 +6,8 @@
  * moved this shared date to 16 December 2026 - the Terms of Use text itself did not change, but
  * the one agreement ("I agree to the Terms of Use and the Privacy Policy") the two pages back is a
  * single version, moved as one (`Inventory.Domain.Legal.LegalTerms.CurrentVersion`).
+ *
+ * Issue #1433 republished the Privacy Policy without the feedback email notice and moved the shared
+ * date again, to 22 December 2026, for the same reason.
  */
-export const LEGAL_EFFECTIVE_DATE = '16 December 2026';
+export const LEGAL_EFFECTIVE_DATE = '22 December 2026';

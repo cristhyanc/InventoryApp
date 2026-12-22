@@ -90,9 +90,9 @@ sends the version it read from `GET /api/me/account-state`.
 
 **The effective date these pages show is checked against the backend's version constant.** What
 somebody agrees to is defined once, in `Inventory.Domain.Legal.LegalTerms.CurrentVersion`
-(`2026-12-16`, moved from `2026-11-13` by issue #1429), and the frontend reads it at runtime rather
+(`2026-12-22`, moved from `2026-11-13` by issue #1429 and again by issue #1433), and the frontend reads it at runtime rather
 than holding a copy. The one thing that *is* duplicated by necessity is the human-readable
-effective date in `legal/legal-effective-date.ts` ("16 December 2026"), so
+effective date in `legal/legal-effective-date.ts` ("22 December 2026"), so
 `architecture/legal-version-contract.guard.spec.ts` reads the real `LegalTerms.cs` and fails if the
 two ever name different dates - a republished document whose pages said one date while the recorded
 acceptances named another would make every stored acceptance ambiguous. See
@@ -110,6 +110,7 @@ What changed from the #1190 layout and from the owner's draft, deliberately:
 | Terms of Use section 10 is "Rights and liability", the owner's replacement sent on 13 November 2026, in place of the draft's "Rights and responsibility". | The owner strengthened the section before publication. |
 | Both pages share one effective date, 13 November 2026, in `legal/legal-effective-date.ts`. | The draft calls for both pages to use their shared publication date when they go live together; the owner set the date. |
 | Issue #1429 added the machine customer feedback disclosure to Privacy Policy sections 2, 4 and 8, from `docs/legal/customer-feedback-privacy-paragraph.md` (parent #1424), and moved the shared effective date to 16 December 2026. | The Privacy Policy had to disclose what a member of the public submits through a machine's feedback link (category, message, and the optional rating, selection code and reply email, plus a product name for a suggestion - the approved contract of issue #1425), who receives and hosts it, that email notifies the business's own opted-in users rather than the sender (issue #1414, on the foundation of issue #1427), and the 90-day reply-email retention rule, before the public feedback form (issue #1412, over the anonymous API of issue #1425) reaches production. The Terms of Use text did not change; its displayed date moved only because the two pages share one version. |
+| Issue #1433 replaced the Privacy Policy section 4 feedback email notice and moved the shared effective date to 22 December 2026. | The owner decided on 17 December 2026 that Restockroo sends no email about feedback (issue #1427 closed as not planned; issue #1414 is now a Dashboard alert), so section 4 no longer describes an email notice or names Azure Communication Services Email. It says the business sees new feedback when it signs in, and that a reply email address, where given, is shown to the business so it can reply from its own email; Restockroo sends nothing to it. The Terms of Use text did not change. |
 | A section body is now a list of blocks - paragraphs and bulleted lists - and an email address or `https` address in the text renders as a link (`legalTextSegments`), without binding HTML. | The approved copy has bulleted lists, the contact email and the OAIC web address. |
 
 ## Follow-up

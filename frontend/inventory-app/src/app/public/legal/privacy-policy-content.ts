@@ -15,7 +15,9 @@ import { LegalPageContent } from './legal-page-content';
  * Issue #1429 added the machine customer feedback disclosure in sections 2, 4 and 8, from
  * `docs/legal/customer-feedback-privacy-paragraph.md` (parent #1424), ahead of what it describes
  * reaching production: the anonymous feedback API (issue #1425), the public form that uses it
- * (issue #1412) and the email foundation the operator notices need (issue #1427).
+ * (issue #1412). Issue #1433 then replaced section 4's email notice wording: the owner decided on
+ * 17 December 2026 that Restockroo sends no email about feedback (issue #1427 closed as not planned,
+ * issue #1414 became a Dashboard alert), while the optional reply email address is kept.
  */
 export const PRIVACY_POLICY_CONTENT: LegalPageContent = {
   title: 'Restockroo Privacy Policy',
@@ -61,7 +63,7 @@ export const PRIVACY_POLICY_CONTENT: LegalPageContent = {
       body: [
         'Authorised members of your business can access information according to their permissions. Authorised support personnel may access relevant information when needed to investigate issues, maintain the service or protect security.',
         'We use service providers for hosting, authentication, diagnostics and integrations. Relevant services include Microsoft Azure and Microsoft Entra, Google when you choose Google sign-in, and Nayax when your business connects it. Where enabled, Amazon Web Services SQS transports Nayax sales events. Providers receive information needed for their role. We may also disclose information when required or authorised by law, or to advisers assisting with a dispute or legal obligation.',
-        'When a member of the public sends feedback about a machine, Restockroo hosts that feedback and shows it to the business operating that machine. Where the business has asked to be told about new feedback, we notify that business’s own users by email. That notice does not contain the sender’s message, star rating, reply email address, product name or selection code, and we do not email the sender. Azure Communication Services Email is the provider we have chosen to deliver those notices; it is not yet in use, and we will record here when it is.'
+        'When a member of the public sends feedback about a machine, Restockroo hosts that feedback and shows it to the business operating that machine. The business sees new feedback when it signs in to Restockroo. Restockroo does not send any email about feedback, to the business or to the sender. Where the sender gives a reply email address, it is shown to that business so it can reply directly from its own email if it chooses; Restockroo does not use that address to send anything.'
       ]
     },
     {
