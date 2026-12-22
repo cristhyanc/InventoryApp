@@ -20,9 +20,15 @@ namespace InventoryApi.DTOs;
 /// </param>
 /// <param name="Status"><c>New</c>, <c>InProgress</c> or <c>Resolved</c>.</param>
 /// <param name="From">The first business date to include, in the business's own time zone.</param>
-/// <param name="To">The last business date to include, inclusive.</param>
+/// <param name="To">
+/// The last business date to include, inclusive. <c>9999-12-31</c> - the last date there is - leaves
+/// the range open at the top, because nothing can be received after it.
+/// </param>
 /// <param name="Urgent">When <c>true</c>, only machine faults and payment issues.</param>
-/// <param name="Page">The page number, from 1.</param>
+/// <param name="Page">
+/// The page number, from 1. A page beyond the end of the business's own feedback is an empty page
+/// reporting the total and the page it asked for, however far beyond the end it is.
+/// </param>
 /// <param name="PageSize">The page size: 25 by default, 100 at most.</param>
 public sealed record FeedbackInboxListRequest(
     [property: FromQuery(Name = "machineId")] long? MachineId = null,

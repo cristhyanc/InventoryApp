@@ -109,6 +109,48 @@ public class FeedbackInboxApiTests : IClassFixture<FeedbackInboxApiTests.ApiFact
     }
 
     /// <summary>
+    /// The two boundaries a caller can name in the query string are <em>answered</em>, not failed.
+    /// A range whose last business day is the last date there is lists everything from its first day
+    /// on - nothing can be received later, so the inclusive answer is every row - and a page far
+    /// beyond the end is an empty page that still reports the honest total and the page and size it
+    /// was asked for.
+    ///
+    /// <para>Both were arithmetic accidents before: <c>to=9999-12-31</c> overflowed adding a day to
+    /// it, before the calendar was ever asked, and <c>page=42949674&amp;pageSize=100</c> wrapped its
+    /// 32-bit offset to 4 and served the first page's own feedback again under a page number nowhere
+    /// near it.</para>
+    /// </summary>
+    [Fact]
+    public async Task A_boundary_date_and_a_page_far_beyond_the_end_are_answered_rather_than_failed()
+    {
+        for (var day = 1; day <= 5; day++)
+        {
+            await _factory.SeedFeedbackAsync(_factory.LinkedMachineId, CustomerFeedbackCategory.General, Day(day));
+        }
+
+        var open = await JsonAsync(await Operator().GetAsync($"{Inbox}?to=9999-12-31"), HttpStatusCode.OK);
+        Assert.Equal(5, open.GetProperty("totalCount").GetInt32());
+        Assert.Equal(5, open.GetProperty("items").EnumerateArray().Count());
+
+        // The lower boundary is still the business day's own, so the open top does not widen it.
+        var ranged = await JsonAsync(
+            await Operator().GetAsync($"{Inbox}?from=2026-12-03&to=9999-12-31"), HttpStatusCode.OK);
+        Assert.Equal(3, ranged.GetProperty("totalCount").GetInt32());
+
+        var beyond = await JsonAsync(
+            await Operator().GetAsync($"{Inbox}?page=42949674&pageSize=100"), HttpStatusCode.OK);
+        Assert.Empty(beyond.GetProperty("items").EnumerateArray());
+        Assert.Equal(5, beyond.GetProperty("totalCount").GetInt32());
+        Assert.Equal((42949674, 100, false), Paging(beyond));
+
+        // The five rows are one page away, so the empty answer above is the page number's doing and
+        // not an empty inbox - which is exactly what the wrapped offset used to hide.
+        var first = await JsonAsync(
+            await Operator().GetAsync($"{Inbox}?page=1&pageSize=100"), HttpStatusCode.OK);
+        Assert.Equal(5, first.GetProperty("items").EnumerateArray().Count());
+    }
+
+    /// <summary>
     /// A filter value the server does not know is a <c>400</c>, not a quietly wider answer: an
     /// undeclared category or status, and a machine that is not one of this business's own - another
     /// business's machine included, which says nothing about whether it exists there.

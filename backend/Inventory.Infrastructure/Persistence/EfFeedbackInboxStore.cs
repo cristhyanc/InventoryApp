@@ -20,6 +20,10 @@ namespace Inventory.Infrastructure.Persistence;
 /// lock and then re-reads the item, compares the revision the caller presented and applies the
 /// change, so the authoritative read, the comparison and the mutation are one operation and two
 /// colleagues writing from the same revision cannot overwrite each other.</para>
+///
+/// <para><strong>One counting statement.</strong> <see cref="CountAsync"/> reads the Dashboard
+/// alert's two figures as one aggregate, so the urgent count is always a subset of the total it sits
+/// beside rather than a second read of a table that may have moved on between them.</para>
 /// </summary>
 public sealed class EfFeedbackInboxStore : IFeedbackInboxStore
 {
@@ -100,17 +104,26 @@ public sealed class EfFeedbackInboxStore : IFeedbackInboxStore
     /// <inheritdoc />
     public async Task<FeedbackCounts> CountAsync(CancellationToken cancellationToken)
     {
-        var newItems = _db.CustomerFeedback
+        // One statement, so the two figures describe one snapshot of the table. Counted separately
+        // they could not: an urgent submission arriving between the two reads would be in the urgent
+        // figure and not in the total it is supposed to be a subset of, so the Dashboard alert could
+        // be handed one urgent item out of no new feedback at all. The urgent figure is a conditional
+        // sum rather than a second filtered count so both aggregates sit in that one statement, and
+        // the vocabulary of what is urgent is still the policy's.
+        var counts = await _db.CustomerFeedback
             .AsNoTracking()
-            .Where(feedback => feedback.Status == CustomerFeedbackStatus.New);
-
-        var newCount = await newItems.CountAsync(cancellationToken).ConfigureAwait(false);
-        var urgentCount = await newItems
-            .Where(feedback => UrgentCategories.Contains(feedback.Category))
-            .CountAsync(cancellationToken)
+            .Where(feedback => feedback.Status == CustomerFeedbackStatus.New)
+            .GroupBy(_ => 1)
+            .Select(group => new
+            {
+                NewCount = group.Count(),
+                NewUrgentCount = group.Sum(feedback => UrgentCategories.Contains(feedback.Category) ? 1 : 0),
+            })
+            .SingleOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return new FeedbackCounts(newCount, urgentCount);
+        // No new feedback at all groups nothing, which is the two zeroes.
+        return new FeedbackCounts(counts?.NewCount ?? 0, counts?.NewUrgentCount ?? 0);
     }
 
     /// <inheritdoc />

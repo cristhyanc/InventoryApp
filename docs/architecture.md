@@ -16995,7 +16995,7 @@ owner's decision D3 of 14 December 2026) with no plan requirement — feedback i
 | Route | What it answers |
 | --- | --- |
 | `GET api/feedback` | one page of the business's feedback, newest first (`receivedAtUtc` descending, the row's own key breaking a tie). Filters: `machineId`, `category`, `status`, `from`/`to`, `urgent`, `page`, `pageSize` |
-| `GET api/feedback/counts` | `{ newCount, newUrgentCount }` for the Dashboard alert (#1414). The urgent figure is a subset of the other, and this route makes **no** provider call at all |
+| `GET api/feedback/counts` | `{ newCount, newUrgentCount }` for the Dashboard alert (#1414). The urgent figure is a subset of the other and both are read in **one** statement, and this route makes **no** provider call at all |
 | `GET api/feedback/{id}` | one item in full, with its private notes oldest first |
 | `POST api/feedback/{id}/status` | `{ status, expectedRevision }` → the item as it now stands |
 | `POST api/feedback/{id}/notes` | `{ note, expectedRevision }` → the same shape, with the note appended |
@@ -17014,12 +17014,33 @@ the caller expected, which is the dangerous direction. The machine check is
 refusal says nothing about whether the id exists in another business. The page size is the server's:
 25 by default, 100 at most, and the size actually served is reported back beside `hasMore`.
 
+**A page's offset is calculated in 64 bits.** `CustomerFeedbackInboxPolicy.ResolveSkip` multiplies
+the resolved page and size as `long` and bounds the result at `MaxSkip` (`int.MaxValue`), which names
+no row because a business's own feedback is counted in an `int`. A page far beyond the end is
+therefore an **empty page that still reports the honest `totalCount` and the `page`/`pageSize` it was
+asked for** — `page=42949674&pageSize=100` included, which in 32 bits wrapped to an offset of 4 and
+served the *first* page's feedback again under a page number nowhere near it. That is a listing
+rather than a `400`, exactly as a page merely past the last row already was; an out-of-range page is
+not an unknown filter *value*.
+
 **Dates are business dates.** `from`/`to` are inclusive calendar days in the business's own time zone
 (AGENTS.md § Reporting dates and filters), converted once in the use case through `IBusinessCalendar`
 to `StartOfBusinessDayUtc(from)` and, exclusively, `StartOfBusinessDayUtc(to + 1 day)` — so the last
-day is whole whether it is 23, 24 or 25 hours long. `urgent=true` narrows to `MachineFault` and
-`PaymentIssue`, written out in the policy rather than derived, and it *combines* with `category`
-rather than replacing it.
+day is whole whether it is 23, 24 or 25 hours long. **`to=9999-12-31` leaves the range open at the
+top**: `CustomerFeedbackInboxPolicy.ExclusiveEndBusinessDate` answers the last date a calendar can
+represent with no boundary at all, because it has no day after it and needs none — nothing can be
+received after the last representable instant, so an open upper bound *is* the inclusive answer.
+Before that rule the addition overflowed before the calendar was ever asked, and the request failed
+instead of listing. `urgent=true` narrows to `MachineFault` and `PaymentIssue`, written out in the
+policy rather than derived, and it *combines* with `category` rather than replacing it.
+
+**The two counts are one statement.** `EfFeedbackInboxStore.CountAsync` reads `newCount` and
+`newUrgentCount` as one tenant-scoped aggregate (`COUNT(*)` beside a conditional sum over the urgent
+categories), so the two figures describe one snapshot of the table and the urgent figure is always a
+subset of the total beside it. Read as two statements they could not be: an urgent submission
+arriving between them would be in the second figure and not in the first, and the Dashboard alert
+would be told `{ newCount: 0, newUrgentCount: 1 }`. An inbox with nothing new in it groups no row at
+all, which is the two zeroes.
 
 **Site.** Each item carries the machine's current site name, which exists only in the provider's own
 data — Nayax identifies a site by `CustomerID` and publishes no site name, and this application keeps
@@ -17096,15 +17117,18 @@ previous migration's recorded model, and `AddFeedbackInboxMigrationTests` migrat
 through from empty and back down again to prove it.
 
 **Tests.** `FeedbackInboxApiTests` (the five routes over the authenticated host: an Operator's page
-with the site from one fleet read, paging, every filter and every unknown-value refusal, the counts,
+with the site from one fleet read, paging — including `to=9999-12-31` and a page far beyond the end,
+each answered rather than failed — every filter and every unknown-value refusal, the counts,
 the detail's plain text and reply address, another business's id on every route, the stale-note `409`
 that keeps both notes, the status instants, a support session and a role preview with no reply address
 and no fleet read, each way Nayax can fail leaving the site `null`, and an anonymous caller and a
-stranger), `EfFeedbackInboxStoreTests` (ordering, paging, every filter, the counts, the reply-address
-projection, the append-only notes and the revision comparison against the relational schema),
+stranger), `EfFeedbackInboxStoreTests` (ordering, paging — a page past every row empty with the
+honest total — every filter, the counts for an empty, a mixed and another business's inbox with the
+two figures proved to be one recorded statement, the reply-address projection, the append-only notes
+and the revision comparison against the relational schema),
 `FeedbackInboxBusinessDateBoundaryTests` (the received-date filter in `Australia/Sydney` and
-`America/Los_Angeles` across each one's daylight-saving transitions, over the production
-`ZonedBusinessCalendar`), `AddFeedbackInboxMigrationTests`, `CustomerFeedbackInboxPolicyTests` and
+`America/Los_Angeles` across each one's daylight-saving transitions, and the open upper bound of the
+last representable date in both, over the production `ZonedBusinessCalendar`), `AddFeedbackInboxMigrationTests`, `CustomerFeedbackInboxPolicyTests` and
 `FeedbackInboxTests`.
 
 ### Expense machine references (issue #780)

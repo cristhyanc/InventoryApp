@@ -130,6 +130,48 @@ public class FeedbackInboxBusinessDateBoundaryTests
     }
 
     /// <summary>
+    /// A range whose last business day is the last date a calendar can represent is open at the top
+    /// over the production calendar as well: that day has no day after it to resolve an exclusive
+    /// boundary in, and needs none, because nothing can be received after the last representable
+    /// instant. The <em>lower</em> boundary is still the business day's own midnight - which these
+    /// transition days are here to prove is not the UTC date - so an open top widens the range at one
+    /// end only.
+    ///
+    /// <para>Before this rule, adding a day to that date threw before the calendar was asked at all,
+    /// so <c>to=9999-12-31</c> failed the request instead of listing.</para>
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TransitionDays))]
+    public async Task A_range_ending_on_the_last_representable_date_is_open_at_the_top(
+        string zone, DateTime transitionDay)
+    {
+        var timeZone = BusinessTimeZones.Resolve(zone);
+        var eveningBefore = Local(timeZone, transitionDay.AddDays(-1), 23, 30);
+        var justAfterMidnight = Local(timeZone, transitionDay, 0, 30);
+        var afterTheClocksMoved = Local(timeZone, transitionDay, 3, 30);
+
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var options = await CreateSqliteAsync(connection, zone);
+        var machine = await SeedMachineAsync(options);
+        await SeedFeedbackAsync(options, machine, eveningBefore);
+        await SeedFeedbackAsync(options, machine, justAfterMidnight);
+        await SeedFeedbackAsync(options, machine, afterTheClocksMoved);
+
+        await using var db = TestAppDbContext.For(options, BusinessId);
+        var inbox = UseCase(db, timeZone, machine);
+
+        var everything = await inbox.List(
+            new FeedbackInboxQuery(To: DateTime.MaxValue.Date), CancellationToken.None);
+        Assert.Equal(3, everything.Page!.TotalCount);
+
+        var fromTheTransitionDay = await inbox.List(
+            new FeedbackInboxQuery(From: transitionDay, To: DateTime.MaxValue.Date), CancellationToken.None);
+        Assert.Equal(
+            [afterTheClocksMoved, justAfterMidnight],
+            fromTheTransitionDay.Page!.Items.Select(item => item.ReceivedAtUtc));
+    }
+
+    /// <summary>
     /// The inbox over a real calendar and the real store, with the provider's site names deliberately
     /// absent - this fixture is about dates, and a business with no usable Nayax connection answers
     /// exactly the same way.
