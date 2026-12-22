@@ -21,6 +21,14 @@ public static class CustomerFeedbackInboxPolicy
     /// <summary>The largest page the server will serve, whatever the caller asks for.</summary>
     public const int MaxPageSize = 100;
 
+    /// <summary>
+    /// The largest number of rows a page may skip. An offset past it names no row at all - a
+    /// business's own feedback is counted in an <see cref="int"/>, so there is no row beyond it to
+    /// serve - which is what makes <see cref="ResolveSkip"/> able to hold an extreme page there
+    /// rather than refuse it.
+    /// </summary>
+    public const int MaxSkip = int.MaxValue;
+
     /// <summary>A private note is required and is at least this long once trimmed.</summary>
     public const int MinNoteLength = 1;
 
@@ -67,6 +75,35 @@ public static class CustomerFeedbackInboxPolicy
     public static (int Page, int PageSize) ResolvePaging(int? page, int? pageSize) =>
         (page is > 0 ? page.Value : 1,
             pageSize is > 0 ? Math.Min(pageSize.Value, MaxPageSize) : DefaultPageSize);
+
+    /// <summary>
+    /// How many rows a page skips, for a page number and size <see cref="ResolvePaging"/> has
+    /// already resolved.
+    ///
+    /// <para><b>The multiplication is deliberately done in 64 bits.</b> In 32 bits
+    /// <c>(page - 1) * pageSize</c> wraps for a large page number: page 42,949,674 at 100 a page
+    /// wraps to an offset of 4 and would serve the <em>first</em> page's feedback again under a page
+    /// number nowhere near it - the dangerous direction, because the rows look like a legitimate
+    /// answer. An offset past <see cref="MaxSkip"/> is held there instead, which names no row, so
+    /// such a page is honestly empty while the total the filter matches and the page and size the
+    /// caller asked for are still reported back.</para>
+    /// </summary>
+    public static int ResolveSkip(int page, int pageSize) =>
+        (int)Math.Clamp(((long)page - 1) * pageSize, 0, MaxSkip);
+
+    /// <summary>
+    /// The business date whose own start is the <em>exclusive</em> upper boundary of a range whose
+    /// last included business day is <paramref name="lastBusinessDate"/>: the day after it, so the
+    /// last day is whole whether it is 23, 24 or 25 hours long.
+    ///
+    /// <para><c>null</c> means the range has no upper boundary at all, and the last date a calendar
+    /// can represent (9999-12-31) is the one date that answers so: it has no day after it, and needs
+    /// none, because nothing can be received after the last representable instant. An open upper
+    /// bound is the complete and inclusive answer there, which is what keeps <c>to=9999-12-31</c> an
+    /// ordinary listing rather than arithmetic that overflows before the calendar is ever asked.</para>
+    /// </summary>
+    public static DateTime? ExclusiveEndBusinessDate(DateTime lastBusinessDate) =>
+        lastBusinessDate.Date == DateTime.MaxValue.Date ? null : lastBusinessDate.Date.AddDays(1);
 
     /// <summary>
     /// Whether a value names one of the five categories, by its exact published name. Numbers and

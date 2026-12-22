@@ -15,7 +15,10 @@ namespace Inventory.Application.Feedback.Inbox;
 /// the zone or its daylight-saving transitions. Any time component is ignored.</para>
 ///
 /// <para><see cref="Page"/>/<see cref="PageSize"/> are what the caller asked for;
-/// <see cref="CustomerFeedbackInboxPolicy.ResolvePaging"/> decides what it gets.</para>
+/// <see cref="CustomerFeedbackInboxPolicy.ResolvePaging"/> decides what it gets, and
+/// <see cref="CustomerFeedbackInboxPolicy.ResolveSkip"/> turns the pair into an offset in 64 bits,
+/// so a page number far beyond the end is an empty page rather than an offset that wrapped back into
+/// feedback the caller has already read.</para>
 /// </summary>
 public sealed record FeedbackInboxQuery(
     long? MachineId = null,
@@ -37,7 +40,10 @@ public sealed record FeedbackInboxQuery(
 /// (AGENTS.md § Tenant ownership and data isolation).</para>
 ///
 /// <para><see cref="ReceivedFromUtc"/> is an inclusive lower boundary and
-/// <see cref="ReceivedBeforeUtc"/> an exclusive upper one; <c>null</c> leaves that side open.
+/// <see cref="ReceivedBeforeUtc"/> an exclusive upper one; <c>null</c> leaves that side open - which
+/// a range reaching the last date a calendar can represent legitimately is.
+/// <see cref="Skip"/> is already bounded by <see cref="CustomerFeedbackInboxPolicy.MaxSkip"/>, so
+/// the adapter never has to decide what an impossible offset means.
 /// <see cref="UrgentOnly"/> narrows to <see cref="CustomerFeedbackInboxPolicy.UrgentCategories"/>
 /// and combines with <see cref="Category"/> rather than replacing it.</para>
 /// </summary>
@@ -103,7 +109,8 @@ public sealed record FeedbackInboxPageAttempt(FeedbackInboxPage? Page, string? R
 /// <summary>
 /// The two figures the Dashboard's feedback alert reads (issue #1414): how much feedback is still
 /// <see cref="CustomerFeedbackStatus.New"/>, and how much of that is urgent.
-/// <see cref="NewUrgentCount"/> is a subset of <see cref="NewCount"/>, never a figure beside it.
+/// <see cref="NewUrgentCount"/> is a subset of <see cref="NewCount"/>, never a figure beside it -
+/// which is why both are read in one statement rather than two.
 /// </summary>
 public sealed record FeedbackCounts(int NewCount, int NewUrgentCount);
 
@@ -207,7 +214,12 @@ public interface IFeedbackInboxStore
     /// <summary>One bounded page of the business's feedback, newest first, with the total the filter matches.</summary>
     Task<FeedbackInboxResult> ListAsync(FeedbackInboxFilter filter, CancellationToken cancellationToken);
 
-    /// <summary>The business's new and new-and-urgent counts, for the Dashboard alert.</summary>
+    /// <summary>
+    /// The business's new and new-and-urgent counts, for the Dashboard alert. Both figures come from
+    /// <b>one</b> statement, so they describe one snapshot of the table: read separately, a
+    /// submission arriving between the two reads could answer with an urgent count the total beside
+    /// it does not include.
+    /// </summary>
     Task<FeedbackCounts> CountAsync(CancellationToken cancellationToken);
 
     /// <summary>

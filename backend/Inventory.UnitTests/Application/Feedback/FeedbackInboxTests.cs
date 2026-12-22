@@ -102,6 +102,59 @@ public class FeedbackInboxTests
     }
 
     /// <summary>
+    /// A range whose last business day is the last date a calendar can represent is open at the top:
+    /// that day has no day after it to begin an exclusive boundary at, and needs none, because
+    /// nothing can be received after the last representable instant. The lower boundary is still the
+    /// business day's own, so an inclusive "everything from December onwards" is one honest answer.
+    ///
+    /// <para>This is the regression for the arithmetic that used to overflow here: adding a day to
+    /// the last date there is threw before the calendar was ever asked, so
+    /// <c>GET /api/feedback?to=9999-12-31</c> failed instead of listing.</para>
+    /// </summary>
+    [Fact]
+    public async Task A_range_ending_on_the_last_representable_date_is_open_at_the_top()
+    {
+        var store = new FakeFeedbackInboxStore();
+        var inbox = UseCase(store, new FakeFeedbackSiteNameResolver());
+
+        var attempt = await inbox.List(
+            new FeedbackInboxQuery(From: new DateTime(2026, 12, 1), To: DateTime.MaxValue.Date),
+            CancellationToken.None);
+
+        var filter = Assert.Single(store.Filters);
+        Assert.Equal(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), filter.ReceivedFromUtc);
+        Assert.Null(filter.ReceivedBeforeUtc);
+        Assert.Null(attempt.Refusal);
+    }
+
+    /// <summary>
+    /// A page number far beyond the end names an offset calculated in 64 bits and bounded at the
+    /// largest offset there can be, so it reads past the end - an empty page - and reports the page
+    /// and size it was asked for.
+    ///
+    /// <para>This is the regression for the 32-bit multiplication: page 42,949,674 at 100 a page
+    /// wrapped to an offset of 4 and served the first page's feedback again, which looks like a
+    /// legitimate answer and is the dangerous direction.</para>
+    /// </summary>
+    [Fact]
+    public async Task A_page_far_beyond_the_end_names_an_offset_that_cannot_wrap()
+    {
+        var store = new FakeFeedbackInboxStore();
+        var inbox = UseCase(store, new FakeFeedbackSiteNameResolver());
+
+        var attempt = await inbox.List(
+            new FeedbackInboxQuery(Page: 42949674, PageSize: 100), CancellationToken.None);
+
+        var filter = Assert.Single(store.Filters);
+        Assert.Equal(CustomerFeedbackInboxPolicy.MaxSkip, filter.Skip);
+        Assert.Equal(100, filter.Take);
+        Assert.Equal(
+            (42949674, 100, false),
+            (attempt.Page!.Page, attempt.Page.PageSize, attempt.Page.HasMore));
+        Assert.Empty(attempt.Page.Items);
+    }
+
+    /// <summary>
     /// The whole page's site names come from one provider read, with the machines asked about once
     /// and each machine named once however many pieces of feedback it has.
     /// </summary>

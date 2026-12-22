@@ -86,6 +86,42 @@ public class CustomerFeedbackInboxPolicyTests
             (expectedPage, expectedPageSize),
             CustomerFeedbackInboxPolicy.ResolvePaging(page, pageSize));
 
+    /// <summary>
+    /// The offset a page names is calculated in 64 bits. In 32 bits the last case below wrapped to
+    /// an offset of 4 and served the first page's own feedback again under a page number nowhere
+    /// near it; an offset past the largest there can be is held there, which names no row, so the
+    /// page is honestly empty instead.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 25, 0)]
+    [InlineData(2, 25, 25)]
+    [InlineData(3, 100, 200)]
+    [InlineData(42949674, 100, CustomerFeedbackInboxPolicy.MaxSkip)]
+    [InlineData(int.MaxValue, 100, CustomerFeedbackInboxPolicy.MaxSkip)]
+    // The largest page whose own offset still fits, so the bound is the exception and not the rule.
+    [InlineData(21474837, 100, 2147483600)]
+    public void A_page_offset_is_calculated_in_sixty_four_bits(int page, int pageSize, int expectedSkip) =>
+        Assert.Equal(expectedSkip, CustomerFeedbackInboxPolicy.ResolveSkip(page, pageSize));
+
+    /// <summary>
+    /// An inclusive range ends at the start of the day <em>after</em> its last business day, so that
+    /// last day is whole however long it is. The last date a calendar can represent has no day after
+    /// it and needs none - nothing can be received later - so that range is open at the top rather
+    /// than arithmetic that would overflow before the calendar is ever asked.
+    /// </summary>
+    [Fact]
+    public void The_last_representable_date_leaves_the_range_open_rather_than_overflowing()
+    {
+        Assert.Equal(
+            new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Unspecified),
+            CustomerFeedbackInboxPolicy.ExclusiveEndBusinessDate(new DateTime(2026, 12, 21, 13, 45, 0)));
+        Assert.Equal(
+            DateTime.MaxValue.Date,
+            CustomerFeedbackInboxPolicy.ExclusiveEndBusinessDate(DateTime.MaxValue.Date.AddDays(-1)));
+        Assert.Null(CustomerFeedbackInboxPolicy.ExclusiveEndBusinessDate(DateTime.MaxValue.Date));
+        Assert.Null(CustomerFeedbackInboxPolicy.ExclusiveEndBusinessDate(DateTime.MaxValue));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

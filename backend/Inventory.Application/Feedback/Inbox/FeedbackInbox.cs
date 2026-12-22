@@ -28,7 +28,9 @@ namespace Inventory.Application.Feedback.Inbox;
 ///   <item><b>A requested date range is a pair of inclusive business days</b>, converted here to the
 ///   UTC boundaries of those days through <see cref="IBusinessCalendar"/> - start inclusive, end
 ///   exclusive - which stays correct across a daylight-saving transition because the calendar
-///   resolves each boundary in its own offset (AGENTS.md § Reporting dates and filters).</item>
+///   resolves each boundary in its own offset (AGENTS.md § Reporting dates and filters). A range
+///   ending on the last date a calendar can represent is simply open at the top: that day has no day
+///   after it, and nothing can be received later, so the inclusive answer is every row.</item>
 ///   <item><b>The customer's reply address is read only for a real member.</b> In a read-only
 ///   support session the business is somebody else's to look at, and under a role preview the answer
 ///   is deliberately the previewed member's; in both the address is not read at all, so there is
@@ -128,10 +130,15 @@ public sealed class FeedbackInbox
                     query.From is { } from ? _calendar.StartOfBusinessDayUtc(from.Date) : null,
                     // The day after the requested last business day begins: an exclusive upper
                     // boundary includes everything received on the last day whether that day is 23,
-                    // 24 or 25 hours long.
-                    query.To is { } to ? _calendar.StartOfBusinessDayUtc(to.Date.AddDays(1)) : null,
+                    // 24 or 25 hours long. The last date a calendar can represent has no day after
+                    // it and needs none, so the policy answers that one with no upper boundary at
+                    // all rather than an addition that would overflow before the calendar is asked.
+                    query.To is { } to
+                    && CustomerFeedbackInboxPolicy.ExclusiveEndBusinessDate(to) is { } endExclusive
+                        ? _calendar.StartOfBusinessDayUtc(endExclusive)
+                        : null,
                     query.Urgent == true,
-                    (page - 1) * pageSize,
+                    CustomerFeedbackInboxPolicy.ResolveSkip(page, pageSize),
                     pageSize),
                 cancellationToken)
             .ConfigureAwait(false);

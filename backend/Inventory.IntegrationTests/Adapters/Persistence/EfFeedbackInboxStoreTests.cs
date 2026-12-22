@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Inventory.Application.Feedback.Inbox;
 using Inventory.Domain.Feedback;
 using Inventory.Domain.Machines;
@@ -7,6 +8,7 @@ using Inventory.Infrastructure.Models;
 using Inventory.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
 
 namespace InventoryApi.Tests.Adapters.Persistence;
@@ -54,6 +56,40 @@ public class EfFeedbackInboxStoreTests
             [Received.AddDays(5), Received.AddDays(4)],
             page.Items.Select(item => item.ReceivedAtUtc));
         Assert.All(page.Items, item => Assert.Equal("Lobby", item.MachineName));
+    }
+
+    /// <summary>
+    /// A page whose offset is past every row the filter matched is empty and still reports the
+    /// honest total: the five submissions are there, this page simply names none of them. The offset
+    /// asserted here is the exact one the use case bounds a far-beyond-the-end page at
+    /// (<see cref="CustomerFeedbackInboxPolicy.MaxSkip"/>), so what the relational store does with it
+    /// is pinned rather than assumed - the page that used to wrap to an offset of 4 and serve the
+    /// first page's feedback again.
+    /// </summary>
+    [Fact]
+    public async Task A_page_past_every_row_is_empty_and_still_counts_them_all()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var options = await CreateSqliteAsync(connection);
+        var machine = await SeedMachineAsync(options, BusinessA, "Lobby");
+        for (var day = 1; day <= 5; day++)
+        {
+            await SeedFeedbackAsync(options, BusinessA, machine, receivedAtUtc: Received.AddDays(day));
+        }
+
+        await using var db = TestAppDbContext.For(options, BusinessA);
+        var store = new EfFeedbackInboxStore(db);
+
+        var beyond = await store.ListAsync(
+            Filter(skip: CustomerFeedbackInboxPolicy.MaxSkip, take: 100), CancellationToken.None);
+
+        Assert.Empty(beyond.Items);
+        Assert.Equal(5, beyond.TotalCount);
+
+        // The same five rows are still exactly one page away, so the empty answer above is the
+        // offset's doing and not an empty table.
+        var first = await store.ListAsync(Filter(take: 100), CancellationToken.None);
+        Assert.Equal(5, first.Items.Count);
     }
 
     /// <summary>
@@ -146,6 +182,73 @@ public class EfFeedbackInboxStoreTests
         await store.WriteAsync(Write(fault, 1, CustomerFeedbackStatus.InProgress), CancellationToken.None);
 
         Assert.Equal(new FeedbackCounts(2, 1), await store.CountAsync(CancellationToken.None));
+    }
+
+    /// <summary>
+    /// An inbox with nothing new in it is two zeroes - the one aggregate groups no row at all there,
+    /// which is the case a single statement has to answer deliberately - and the figures count only
+    /// the caller's own business: another business's new, urgent submission is in neither.
+    /// </summary>
+    [Fact]
+    public async Task The_counts_are_zero_for_an_empty_inbox_and_ignore_another_business()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var options = await CreateSqliteAsync(connection);
+        var ours = await SeedMachineAsync(options, BusinessA, "Lobby");
+        var theirs = await SeedMachineAsync(options, BusinessB, "Their lobby");
+
+        await using (var empty = TestAppDbContext.For(options, BusinessA))
+        {
+            Assert.Equal(
+                new FeedbackCounts(0, 0),
+                await new EfFeedbackInboxStore(empty).CountAsync(CancellationToken.None));
+        }
+
+        await SeedFeedbackAsync(options, BusinessB, theirs, CustomerFeedbackCategory.MachineFault);
+
+        await using (var stillEmpty = TestAppDbContext.For(options, BusinessA))
+        {
+            Assert.Equal(
+                new FeedbackCounts(0, 0),
+                await new EfFeedbackInboxStore(stillEmpty).CountAsync(CancellationToken.None));
+        }
+
+        await SeedFeedbackAsync(options, BusinessA, ours, CustomerFeedbackCategory.PaymentIssue);
+        await SeedFeedbackAsync(options, BusinessA, ours, CustomerFeedbackCategory.General);
+
+        await using var db = TestAppDbContext.For(options, BusinessA);
+        Assert.Equal(
+            new FeedbackCounts(2, 1),
+            await new EfFeedbackInboxStore(db).CountAsync(CancellationToken.None));
+    }
+
+    /// <summary>
+    /// <strong>The two figures are read in one statement, so they describe one snapshot of the
+    /// table.</strong> Counted separately - everything new, then the urgent ones - an urgent
+    /// submission arriving between the two reads is in the second figure and not in the total it is
+    /// supposed to be a subset of, which is the <c>{ newCount: 0, newUrgentCount: 1 }</c> the
+    /// Dashboard alert must never be given. One statement is what rules that interleaving out
+    /// instead of making it unlikely: SQLite answers one statement from one consistent read of the
+    /// table, so there is no instant between the figures for a submission to arrive in.
+    /// </summary>
+    [Fact]
+    public async Task The_two_counts_are_read_in_one_statement()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var options = await CreateSqliteAsync(connection);
+        var machine = await SeedMachineAsync(options, BusinessA, "Lobby");
+        await SeedFeedbackAsync(options, BusinessA, machine, CustomerFeedbackCategory.MachineFault);
+        await SeedFeedbackAsync(options, BusinessA, machine, CustomerFeedbackCategory.General);
+
+        var statements = new List<string>();
+        await using var db = TestAppDbContext.For(
+            WithReadRecording(connection, statements), BusinessA);
+
+        var counts = await new EfFeedbackInboxStore(db).CountAsync(CancellationToken.None);
+
+        Assert.Equal(new FeedbackCounts(2, 1), counts);
+        var statement = Assert.Single(statements);
+        Assert.Contains("CustomerFeedback", statement, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -331,6 +434,17 @@ public class EfFeedbackInboxStoreTests
         int take = 25) =>
         new(machineId, category, status, from, before, urgentOnly, skip, take);
 
+    /// <summary>
+    /// The same database over the same connection, with every read statement recorded - so "one
+    /// statement" is an asserted fact rather than a reading of the adapter.
+    /// </summary>
+    private static DbContextOptions<AppDbContext> WithReadRecording(
+        SqliteConnection connection, List<string> statements) =>
+        new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(connection)
+            .AddInterceptors(new ReadRecordingInterceptor(statements))
+            .Options;
+
     private static async Task<DbContextOptions<AppDbContext>> CreateSqliteAsync(SqliteConnection connection)
     {
         await connection.OpenAsync();
@@ -410,5 +524,34 @@ public class EfFeedbackInboxStoreTests
         seed.CustomerFeedback.Add(item);
         await seed.SaveChangesAsync();
         return item.Id;
+    }
+
+    /// <summary>Records the text of every read statement a context makes.</summary>
+    private sealed class ReadRecordingInterceptor : DbCommandInterceptor
+    {
+        private readonly List<string> _statements;
+
+        public ReadRecordingInterceptor(List<string> statements) => _statements = statements;
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            ArgumentNullException.ThrowIfNull(command);
+            _statements.Add(command.CommandText);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(command);
+            _statements.Add(command.CommandText);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 }
