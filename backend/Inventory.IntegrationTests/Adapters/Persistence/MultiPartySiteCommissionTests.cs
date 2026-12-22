@@ -46,6 +46,8 @@ public class MultiPartySiteCommissionTests
 
     private static readonly DateTime Monday = new(2026, 10, 5);
     private static readonly DateTime Sunday = new(2026, 10, 4);
+    private static readonly DateTime Tuesday = new(2026, 10, 6);
+    private static readonly DateTime Wednesday = new(2026, 10, 7);
 
     private const long MachineId = 10;
     private const long SiteId = 91;
@@ -53,6 +55,12 @@ public class MultiPartySiteCommissionTests
 
     /// <summary>00:30 Monday 5 October 2026 in Sydney (AEDT, +11) - 13:30Z on Sunday.</summary>
     private static readonly DateTime MondayMorningUtc = new(2026, 10, 4, 13, 30, 0, DateTimeKind.Utc);
+
+    /// <summary>00:30 Tuesday 6 October 2026 in Sydney.</summary>
+    private static readonly DateTime TuesdayMorningUtc = new(2026, 10, 5, 13, 30, 0, DateTimeKind.Utc);
+
+    /// <summary>00:30 Wednesday 7 October 2026 in Sydney.</summary>
+    private static readonly DateTime WednesdayMorningUtc = new(2026, 10, 6, 13, 30, 0, DateTimeKind.Utc);
 
     /// <summary>
     /// The issue's volume case: 1,000 completed sales worth $4,000, JNV Vending at $0.10 and the site
@@ -254,8 +262,122 @@ public class MultiPartySiteCommissionTests
 
         Assert.True(row.HasConfigurationGap);
         Assert.Equal(2m, row.CommissionDue);
-        Assert.Equal("Site", Assert.Single(row.Parties).PaidTo);
         Assert.Contains("do not cover one or more sales", row.DataQuality);
+        // The site's own amount is complete and says so: one party's gap never makes another's
+        // subtotal partial.
+        var site = Assert.Single(row.Parties);
+        Assert.Equal("Site", site.PaidTo);
+        Assert.True(site.IsComplete);
+        Assert.Null(site.DataQuality);
+        // JNV charged no sale in the period, so it has no breakdown row to be flagged on - and the
+        // site's own diagnostics name it, so a reader is still told whose coverage is missing.
+        Assert.Contains("Incomplete commission coverage affects JNV Vending.", row.DataQuality);
+    }
+
+    /// <summary>
+    /// The owner's reproduction of 21 December 2026: one sale a day for three days, the site paid
+    /// $0.20 throughout and JNV Vending $0.10 on days 1 and 3 only. The site's $0.60 is complete, JNV's
+    /// $0.20 is partial and the $0.80 site total is provisional - and the file says the same.
+    /// </summary>
+    [Fact]
+    public async Task A_partys_gap_marks_its_own_subtotal_partial_and_leaves_the_other_party_complete()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.AddRange(
+                PerTransaction(0.20m, null),
+                PerTransaction(0.10m, Jnv, from: Monday, to: Monday),
+                PerTransaction(0.10m, Jnv, from: Wednesday));
+            seed.NayaxSales.AddRange(
+                Sale(1, MondayMorningUtc, 2m),
+                Sale(2, TuesdayMorningUtc, 2m),
+                Sale(3, WednesdayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var row = Assert.Single(
+            (await SiteCommissions(db).Handle(Monday, Wednesday, null, CancellationToken.None)).Rows);
+
+        Assert.Equal(0.80m, row.CommissionDue);
+        Assert.Equal(row.CommissionDue, row.Parties.Sum(party => party.CommissionDue));
+        // The combined figure stays provisional, exactly as it did before the per-party warning
+        // existed: the guard on a combined amount is not relaxed by naming the party.
+        Assert.True(row.HasConfigurationGap);
+        Assert.False(row.HasOverlap);
+
+        var site = Party(row, "Site");
+        Assert.Equal(0.60m, site.CommissionDue);
+        Assert.True(site.IsComplete);
+        Assert.False(site.HasConfigurationGap);
+        Assert.Null(site.DataQuality);
+
+        var jnv = Party(row, Jnv);
+        Assert.Equal(0.20m, jnv.CommissionDue);
+        Assert.False(jnv.IsComplete);
+        Assert.True(jnv.HasConfigurationGap);
+        Assert.False(jnv.HasOverlap);
+        Assert.Equal(SiteCommissionPartyReportRow.ConfigurationGapWarning, jnv.DataQuality);
+        Assert.Contains("Incomplete commission coverage affects JNV Vending.", row.DataQuality);
+
+        var table = await new GetSiteCommissionExportRows(SiteCommissions(db))
+            .Handle(Monday, Wednesday, null, CancellationToken.None);
+        var header = table.Rows[0].ToList();
+        string Cell(IReadOnlyList<string> exported, string column) => exported[header.IndexOf(column)];
+
+        var sitePartyLine = Assert.Single(
+            table.Rows.Skip(1), exported => Cell(exported, "PaidTo") == "Site");
+        Assert.Equal(string.Empty, Cell(sitePartyLine, "DataQuality"));
+        Assert.Equal("0.6", Cell(sitePartyLine, "CommissionDue"));
+
+        var jnvPartyLine = Assert.Single(
+            table.Rows.Skip(1), exported => Cell(exported, "PaidTo") == Jnv);
+        Assert.Equal(SiteCommissionPartyReportRow.ConfigurationGapWarning, Cell(jnvPartyLine, "DataQuality"));
+        Assert.Equal("0.2", Cell(jnvPartyLine, "CommissionDue"));
+    }
+
+    /// <summary>
+    /// The same rule for an overlap, over a period that is partly covered and partly ambiguous: JNV's
+    /// second agreement starts on day 3 while its first is still open, so JNV charges days 1 and 2 and
+    /// nothing on day 3, and only JNV's own subtotal is marked partial.
+    /// </summary>
+    [Fact]
+    public async Task A_partys_overlap_marks_only_its_own_subtotal_partial()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.AddRange(
+                PerTransaction(0.20m, null),
+                PerTransaction(0.10m, Jnv),
+                PerTransaction(0.15m, Jnv, from: Wednesday));
+            seed.NayaxSales.AddRange(
+                Sale(1, MondayMorningUtc, 2m),
+                Sale(2, TuesdayMorningUtc, 2m),
+                Sale(3, WednesdayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var row = Assert.Single(
+            (await SiteCommissions(db).Handle(Monday, Wednesday, null, CancellationToken.None)).Rows);
+
+        Assert.Equal(0.80m, row.CommissionDue);
+        Assert.True(row.HasOverlap);
+        Assert.False(row.HasConfigurationGap);
+
+        var site = Party(row, "Site");
+        Assert.Equal(0.60m, site.CommissionDue);
+        Assert.True(site.IsComplete);
+
+        var jnv = Party(row, Jnv);
+        Assert.Equal(0.20m, jnv.CommissionDue);
+        Assert.False(jnv.IsComplete);
+        Assert.True(jnv.HasOverlap);
+        Assert.False(jnv.HasConfigurationGap);
+        Assert.Equal(SiteCommissionPartyReportRow.OverlapWarning, jnv.DataQuality);
+        Assert.Contains("Incomplete commission coverage affects JNV Vending.", row.DataQuality);
     }
 
     /// <summary>
@@ -459,6 +581,82 @@ public class MultiPartySiteCommissionTests
         Assert.Equal(Jnv, Cell(jnvParty, "PaidTo"));
         Assert.Equal("0.7", Cell(jnvParty, "CommissionDue"));
         Assert.Equal("0.1", Cell(jnvParty, "AmountPerTransaction"));
+    }
+
+    /// <summary>
+    /// The owner's second reproduction of 21 December 2026: the site's own $0.20 agreement starts next
+    /// month, so only JNV Vending's $0.10 applies this month. The site total may never show JNV at
+    /// $0.20 - a name from one agreement beside a rate from another describes a party that is paid
+    /// neither - so the name and the terms are taken from the one party that was paid.
+    /// </summary>
+    [Fact]
+    public async Task The_export_never_states_a_partys_name_beside_another_agreements_terms()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.AddRange(
+                PerTransaction(0.20m, null, from: new DateTime(2026, 11, 1)),
+                PerTransaction(0.10m, Jnv));
+            seed.NayaxSales.AddRange(Sales(1, 10, MondayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var table = await new GetSiteCommissionExportRows(SiteCommissions(db))
+            .Handle(Monday, Monday, null, CancellationToken.None);
+
+        var header = table.Rows[0].ToList();
+        string Cell(IReadOnlyList<string> row, string column) => row[header.IndexOf(column)];
+
+        var site = table.Rows[1];
+        Assert.Equal(GetSiteCommissionExportRows.SiteTotalLine, Cell(site, "Line"));
+        Assert.Equal(Jnv, Cell(site, "PaidTo"));
+        Assert.Equal("0.1", Cell(site, "AmountPerTransaction"));
+        Assert.Equal("PerTransaction", Cell(site, "CommissionType"));
+        Assert.Equal("1.0", Cell(site, "CommissionDue"));
+        // The site's own agreement exists and covers no sale in the period, which is the site party's
+        // unchanged gap rule - and the diagnostics name it even though it charged nothing at all.
+        Assert.Contains("Incomplete commission coverage affects Site.", Cell(site, "DataQuality"));
+
+        var party = table.Rows[2];
+        Assert.Equal(GetSiteCommissionExportRows.PartyLine, Cell(party, "Line"));
+        Assert.Equal(Jnv, Cell(party, "PaidTo"));
+        Assert.Equal("0.1", Cell(party, "AmountPerTransaction"));
+        Assert.Equal("1.0", Cell(party, "CommissionDue"));
+        Assert.Equal(string.Empty, Cell(party, "DataQuality"));
+    }
+
+    /// <summary>
+    /// A site paid only its own single agreement exports exactly what it always did: the site total
+    /// names "Site" and states that agreement's own type, rate and basis, because for one party the
+    /// name and the terms already come from the same agreement.
+    /// </summary>
+    [Fact]
+    public async Task The_export_of_a_site_paid_one_agreement_states_that_agreements_terms()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.Add(Percentage(0.10m, null));
+            seed.NayaxSales.AddRange(Sales(1, 10, MondayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var table = await new GetSiteCommissionExportRows(SiteCommissions(db))
+            .Handle(Monday, Monday, null, CancellationToken.None);
+
+        var header = table.Rows[0].ToList();
+        string Cell(IReadOnlyList<string> row, string column) => row[header.IndexOf(column)];
+
+        var site = table.Rows[1];
+        Assert.Equal("Site", Cell(site, "PaidTo"));
+        Assert.Equal("Percentage", Cell(site, "CommissionType"));
+        Assert.Equal("0.1", Cell(site, "CommissionRate"));
+        Assert.Equal("GrossSales", Cell(site, "CommissionBasis"));
+        Assert.Equal(string.Empty, Cell(site, "AmountPerTransaction"));
+        Assert.Equal(string.Empty, Cell(site, "DataQuality"));
     }
 
     /// <summary>

@@ -124,7 +124,15 @@ public sealed class SiteCommissionsController : ControllerBase
                     party.AmountPerTransaction,
                     party.EligibleSales,
                     party.ChargedTransactionCount,
-                    party.CommissionDue)).ToList()
+                    party.CommissionDue)
+                {
+                    // Whose subtotal is partial travels with the subtotal (issue #1421): the site
+                    // row's own flags describe the combined figure, which stays provisional.
+                    IsComplete = party.IsComplete,
+                    HasConfigurationGap = party.HasConfigurationGap,
+                    HasOverlap = party.HasOverlap,
+                    DataQuality = party.DataQuality
+                }).ToList()
             }).ToList())
         {
             // An unusable provider is this business's state, not a failed call (issue #731): the

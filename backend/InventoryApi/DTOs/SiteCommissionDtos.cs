@@ -59,7 +59,25 @@ public record SiteCommissionPartyDto(
     decimal? AmountPerTransaction,
     decimal EligibleSales,
     int ChargedTransactionCount,
-    decimal CommissionDue);
+    decimal CommissionDue)
+{
+    /// <summary>
+    /// Whether every one of the period's sales resolved for <em>this</em> party (issue #1421), which
+    /// is what makes <c>commissionDue</c> the amount owed rather than the amount so far. Another
+    /// party's gap or overlap never clears this flag, and the site row's own
+    /// <c>hasConfigurationGap</c>/<c>hasOverlap</c> keep describing the combined figure.
+    /// </summary>
+    public bool IsComplete { get; init; } = true;
+
+    /// <summary>Whether this party's own agreements leave one or more of the period's sales uncovered.</summary>
+    public bool HasConfigurationGap { get; init; }
+
+    /// <summary>Whether two of this party's agreements covered one or more of the period's sales.</summary>
+    public bool HasOverlap { get; init; }
+
+    /// <summary>Why this party's amount is partial; null when it is complete.</summary>
+    public string? DataQuality { get; init; }
+}
 public record SiteCommissionRowDto(long SiteId, string SiteName, DateTime PeriodStart, DateTime PeriodEnd, CommissionFrequency Frequency,
     CommissionBasis? Basis, decimal GrossSales, decimal CardSales, decimal CashSales, decimal EligibleSales, decimal? CommissionRate,
     decimal CommissionDue, IReadOnlyList<SiteCommissionMachineDto> Machines,

@@ -68,6 +68,46 @@ public class MultiPartyCommissionResolutionTests
         Assert.Empty(january.Agreements);
         Assert.False(january.HasConfigurationGap);
         Assert.False(january.HasOverlap);
+        // A valid zero is nobody's configuration problem, so it names no party either.
+        Assert.Empty(january.UnresolvedParties);
+    }
+
+    /// <summary>
+    /// A gap is recorded against the party whose agreements leave the date uncovered, so a report can
+    /// say whose subtotal is partial rather than only that something about the site is unresolved.
+    /// </summary>
+    [Fact]
+    public void A_gap_names_the_party_it_belongs_to()
+    {
+        var site = Percentage(0.10m, new DateTime(2026, 1, 1), null, null);
+        var before = PerTransaction(0.10m, new DateTime(2026, 1, 1), new DateTime(2026, 2, 28), "JNV Vending");
+        var after = PerTransaction(0.15m, new DateTime(2026, 4, 1), null, "JNV Vending");
+
+        var coverage = EffectiveFinancialConfiguration.ResolveCoverage([site, before, after], SiteId, March);
+
+        Assert.Equal([site], coverage.Agreements);
+        Assert.Equal(
+            [new SiteCommissionPartyCoverageProblem("JNV Vending", SiteCommissionCoverageProblem.ConfigurationGap)],
+            coverage.UnresolvedParties);
+    }
+
+    /// <summary>
+    /// An overlap names its party too, under the display name the per-party breakdown uses - "Site"
+    /// for the site itself, however the overlapping agreements spelled it.
+    /// </summary>
+    [Fact]
+    public void An_overlap_names_the_party_it_belongs_to()
+    {
+        var site = Percentage(0.10m, new DateTime(2026, 1, 1), null, null);
+        var siteAgain = Percentage(0.12m, new DateTime(2026, 2, 1), null, "SITE");
+        var jnv = PerTransaction(0.10m, new DateTime(2026, 1, 1), null, "JNV Vending");
+
+        var coverage = EffectiveFinancialConfiguration.ResolveCoverage([site, siteAgain, jnv], SiteId, March);
+
+        Assert.Equal([jnv], coverage.Agreements);
+        Assert.Equal(
+            [new SiteCommissionPartyCoverageProblem("Site", SiteCommissionCoverageProblem.Overlap)],
+            coverage.UnresolvedParties);
     }
 
     [Fact]
