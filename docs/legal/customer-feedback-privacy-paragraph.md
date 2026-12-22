@@ -36,9 +36,8 @@ one machine, so three of its sections need the following addition.
   as part of the business's own records, the same as any other business data.
 - **No email about feedback (owner's decision, 17 December 2026, issue #1433):** Restockroo sends
   no email about feedback to anyone - not to the business and not to the sender - and uses no email
-  provider for it. Issue #1427 (the email foundation, which had chosen Azure Communication Services
-  Email) is closed as not planned, and issue #1414 is a Dashboard alert instead. The business sees
-  new feedback when it signs in.
+  provider for it. Issue #1427 (the email foundation) is closed as not planned, and issue #1414 is
+  a Dashboard alert instead. The business sees new feedback when it signs in.
 - **The reply email address is kept (same day's decision on issue #1425):** where a sender gives
   one, it is shown to the business so the business can reply by hand from its own mailbox if it
   chooses. Restockroo does not use it to send anything. There is no "reply on the sender's behalf"
