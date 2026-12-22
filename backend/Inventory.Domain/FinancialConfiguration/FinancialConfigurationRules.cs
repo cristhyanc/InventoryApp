@@ -92,6 +92,40 @@ public sealed record CommissionAgreement(
     string PaidTo = "");
 
 /// <summary>
+/// What is unresolved about one party's coverage of a business date (issue #1421). A party has at
+/// most one of these per date: either two of its agreements cover the date, or none does and its own
+/// gap rule calls that a mistake.
+/// </summary>
+public enum SiteCommissionCoverageProblem
+{
+    /// <summary>
+    /// A date the party should have been covered on and is not - for the site party any date its
+    /// agreements do not cover, for a named party only an uncovered date between two of its own.
+    /// </summary>
+    ConfigurationGap = 1,
+
+    /// <summary>
+    /// Two of the party's agreements cover the date, so neither of them is charged: picking one
+    /// silently is what the rule exists to prevent.
+    /// </summary>
+    Overlap = 2
+}
+
+/// <summary>
+/// Which party a date's coverage problem belongs to (issue #1421), so a report can say <em>whose</em>
+/// subtotal is partial rather than only that something about the site is unresolved.
+/// </summary>
+/// <param name="PaidTo">
+/// The party as it is shown - "Site" for the site itself - so a reader meets the same name the
+/// per-party breakdown uses, and <see cref="SiteCommissionParty.Key"/> still matches it to the
+/// party's own figures.
+/// </param>
+/// <param name="Problem">Which of the two problems it is.</param>
+public readonly record struct SiteCommissionPartyCoverageProblem(
+    string PaidTo,
+    SiteCommissionCoverageProblem Problem);
+
+/// <summary>
 /// What a site's commission configuration says about one business date (issue #1421).
 ///
 /// <para><see cref="Agreements"/> holds every agreement that covers the date - at most one per party
@@ -99,25 +133,33 @@ public sealed record CommissionAgreement(
 /// representative terms a row displays are chosen the same way every time. Commission due for a sale
 /// is the sum of what each of them charges.</para>
 ///
-/// <para>The two flags are configuration problems rather than amounts, and they are judged per party:
-/// <see cref="HasOverlap"/> when two agreements of one party cover the date (those two charge
-/// nothing, as an ambiguous agreement always has), and <see cref="HasConfigurationGap"/> when a party
-/// that should be covered is not. Either makes the affected report provisional rather than letting it
-/// silently pick one agreement.</para>
+/// <para><see cref="UnresolvedParties"/> holds the configuration problems rather than amounts, and
+/// <strong>each one names the party it belongs to</strong>, so a report can flag that one party's
+/// subtotal is partial while another party's is complete. <see cref="HasOverlap"/>,
+/// <see cref="HasConfigurationGap"/> and <see cref="IsIncomplete"/> are answered from that one list,
+/// so a flag and the party behind it can never disagree. Any of them makes the affected
+/// <em>combined</em> figure provisional rather than letting a report silently pick one agreement.</para>
 /// </summary>
 public readonly record struct SiteCommissionCoverage(
     IReadOnlyList<CommissionAgreement> Agreements,
-    bool HasConfigurationGap,
-    bool HasOverlap)
+    IReadOnlyList<SiteCommissionPartyCoverageProblem> UnresolvedParties)
 {
     /// <summary>A site with no agreement at all: a valid zero, with nothing to explain.</summary>
-    public static SiteCommissionCoverage None { get; } = new([], false, false);
+    public static SiteCommissionCoverage None { get; } = new([], []);
+
+    /// <summary>Whether any party that should be covered on this date is not.</summary>
+    public bool HasConfigurationGap =>
+        UnresolvedParties.Any(party => party.Problem == SiteCommissionCoverageProblem.ConfigurationGap);
+
+    /// <summary>Whether two agreements of one party cover this date.</summary>
+    public bool HasOverlap =>
+        UnresolvedParties.Any(party => party.Problem == SiteCommissionCoverageProblem.Overlap);
 
     /// <summary>
     /// Whether anything about this date's coverage is unresolved, which is what makes a figure
     /// derived from it provisional.
     /// </summary>
-    public bool IsIncomplete => HasConfigurationGap || HasOverlap;
+    public bool IsIncomplete => UnresolvedParties.Count > 0;
 }
 
 public readonly record struct EffectiveNayaxFeeRate(DateTime EffectiveFrom, decimal FeeExGst);
@@ -142,6 +184,10 @@ public static class EffectiveFinancialConfiguration
     /// that starts in March was owed nothing in January, and a party whose agreement has ended is
     /// owed nothing after it - neither is a configuration mistake, and neither may make another
     /// party's figures provisional.</para>
+    ///
+    /// <para><strong>A problem is recorded against the party it belongs to</strong>, not as a flag
+    /// about the site, so a report can say that JNV Vending's subtotal is partial while the site's
+    /// own is complete, and can name a party whose coverage resolved on no date at all.</para>
     /// </summary>
     public static SiteCommissionCoverage ResolveCoverage(
         IEnumerable<CommissionAgreement> agreements,
@@ -152,8 +198,7 @@ public static class EffectiveFinancialConfiguration
 
         var date = effectiveAt.Date;
         var covering = new List<CommissionAgreement>();
-        var hasGap = false;
-        var hasOverlap = false;
+        var unresolved = new List<SiteCommissionPartyCoverageProblem>();
 
         foreach (var party in agreements
             .Where(agreement => agreement.SiteId == siteId)
@@ -169,7 +214,9 @@ public static class EffectiveFinancialConfiguration
 
             if (matches.Count > 1)
             {
-                hasOverlap = true;
+                unresolved.Add(new(
+                    SiteCommissionParty.DisplayName(party.First().PaidTo),
+                    SiteCommissionCoverageProblem.Overlap));
                 continue;
             }
 
@@ -179,12 +226,16 @@ public static class EffectiveFinancialConfiguration
                 continue;
             }
 
-            hasGap |= party.Key.Length == 0 ||
+            var hasGap = party.Key.Length == 0 ||
                 (party.Any(agreement => agreement.EffectiveTo.HasValue && agreement.EffectiveTo.Value.Date < date) &&
                  party.Any(agreement => agreement.EffectiveFrom.Date > date));
+            if (hasGap)
+                unresolved.Add(new(
+                    SiteCommissionParty.DisplayName(party.First().PaidTo),
+                    SiteCommissionCoverageProblem.ConfigurationGap));
         }
 
-        return new SiteCommissionCoverage(covering, hasGap, hasOverlap);
+        return new SiteCommissionCoverage(covering, unresolved);
     }
 
     public static EffectiveNayaxFeeRate? ResolveNayaxFeeRate(

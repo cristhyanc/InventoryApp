@@ -16391,7 +16391,12 @@ display name is "Site" for the site party and the stored text for a named one.
 **Resolution answers with every covering agreement.** `EffectiveFinancialConfiguration.ResolveCoverage`
 replaced `ResolveAgreement`: for a site and a business date it groups the site's agreements by party
 and returns `SiteCommissionCoverage` - the covering agreements (at most one per party, the site's own
-first and the named parties after it by name), a configuration-gap flag and an overlap flag. Both
+first and the named parties after it by name) and `UnresolvedParties`, one
+`SiteCommissionPartyCoverageProblem` per party whose coverage did not resolve, carrying that party's
+display name and which of the two problems it is. `HasConfigurationGap`, `HasOverlap` and
+`IsIncomplete` are answered from that one list, so a flag can never disagree with the party behind it
+and a report can say *whose* subtotal is partial instead of only that something about the site is
+unresolved. Both
 boundary dates stay inclusive and the date is still the sale's **business** date (issue #1252).
 **Commission due for a sale is the sum of what each covering agreement charges**, through the
 `SiteCommissionCalculator.CommissionAmount` overload that takes the set;
@@ -16427,7 +16432,18 @@ bookkeeping, machine profitability and the reports dashboard).
 string being the site itself. A Commission report site row gains `parties`: per party the Paid to as
 it is shown, the commission type, the rate or the amount per transaction, the basis, the eligible
 sales, the charged transactions and the commission due - and the site's `commissionDue` is the sum of
-those rows. The site row's own rate, basis, type and amount describe one **representative** agreement,
+those rows. **Each party row also says whether that party's own coverage was complete**: `isComplete`,
+`hasConfigurationGap`, `hasOverlap` and a `dataQuality` sentence that explains a partial amount, so a
+subtotal measured over sales its party was not covered for is never read as a settled amount, while
+the parties beside it stay complete - a gap for one party never flags another's row. A party whose
+coverage resolved on *no* date of the period has no breakdown row to be flagged on at all, so the
+site's own `dataQuality` names the affected parties ("Incomplete commission coverage affects JNV
+Vending."), which identifies an affected party even when it charged nothing. The site row's own
+`hasConfigurationGap`/`hasOverlap` keep describing the **combined** figure, and nothing here relaxes a
+guard on a combined one: `TransactionRowPolicy`, `EfMachineDashboardFactsStore` and
+`EfSiteFactsStore` still withhold a figure on `coverage.IsIncomplete` exactly as they did, because a
+single number with no per-party channel can only be honest by being unavailable.
+The site row's own rate, basis, type and amount describe one **representative** agreement,
 preferring the site's own, so a site that has always been paid a percentage shows what it always
 showed; two parties are two sets of terms, so the existing "multiple rates or amounts" note applies to
 them as it applies to a rate that changed mid-period. A Transactions report row covered by more than
@@ -16443,7 +16459,15 @@ not `Reports.View` - and its rows come from the report use case itself, so the f
 with the screen. It writes one `Site total` line per site, carrying the figures the site row always
 had, and one `Party` line per site and party carrying that party's terms, eligible sales, charged
 transactions and commission due; a party line deliberately carries no transaction, gross, card or cash
-figure, because those are the site's sales and are counted once. An unavailable report (issue #731) is
+figure, because those are the site's sales and are counted once. A party line carries the report's own
+per-party warning in its `DataQuality` column, so the file and the screen say the same thing about a
+partial subtotal. **A `Site total` line names a party and states terms only when both come from the
+one party that was paid** - it took the name from the sole contributing party and the terms from the
+site's representative agreement, which labelled JNV Vending at the site's own $0.20 when the site's
+agreement started after the period, so `PaidTo`, `CommissionType`, `CommissionRate`,
+`AmountPerTransaction` and `CommissionBasis` are now filled from that one party's row or left blank
+together. A site paid one agreement is unchanged, because for one party the name and the terms already
+come from the same agreement. An unavailable report (issue #731) is
 one `Unavailable` line carrying the reason, never an empty file that reads as a site owing nothing.
 
 **Ending an agreement ends only that agreement**, and `SiteCommissionAgreementEndedAuditEntry` carries
@@ -16475,13 +16499,19 @@ changing an existing agreement's Paid to, and splitting commission between bookk
 categories.
 
 **What proves it.** `SiteCommissionPartyTests` and `MultiPartyCommissionResolutionTests` (the party
-rule, per-party resolution, same-party overlap, each per-party gap case, and the issue's $2.10 and $50
+rule, per-party resolution, same-party overlap, each per-party gap case, that a gap and an overlap
+each name the party they belong to while a valid zero names nobody, and the issue's $2.10 and $50
 arithmetic), `MultiPartySiteCommissionTests` (relational SQLite with the Sydney calendar: 1,000 sales
 counted once with $300 of commission, the 7-sale $2.10 split, 100 x ($0.10 + $0.20) = $30, 10% + $0.10
 = $50, $20 after a party's agreement ended, a named party starting later, a per-party gap, a
 same-party overlap, the Transactions row with one and with two agreements and its export column,
-bookkeeping, the reports dashboard, the machine dashboard, the site products estimate, and the export's
-site and party lines), `SiteCommissionPaidToApiTests` (the real API pipeline: two parties accepted, the
+bookkeeping, the reports dashboard, the machine dashboard, the site products estimate, the export's
+site and party lines, the owner's three-day reproduction - the site's $0.60 complete, JNV's $0.20
+partial and the $0.80 total provisional, in the response and in the file - the same for an overlap over
+a partly covered period, a site total that never states one party's name beside another agreement's
+terms, and a one-agreement site's unchanged site total), `SiteCommissionsControllerTests` (the response
+publishes each party's own completeness), `SiteCommissionPaidToApiTests` (the real API pipeline: two
+parties accepted, the
 same party refused with the party named, every spelling of the site party, trimming, the 100-character
 limit, and ending one party's agreement), `FinancialAdapterTenancyTests` (a different party is not an
 overlap) and `AddSiteCommissionAgreementPaidToMigrationTests`.

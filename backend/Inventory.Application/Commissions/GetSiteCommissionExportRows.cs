@@ -15,6 +15,11 @@ namespace Inventory.Application.Commissions;
 /// deliberately carries no transaction, gross, card or cash figure: those belong to the site's sales
 /// and are counted once, however many parties are paid for them.</para>
 ///
+/// <para><strong>A party line warns when that party's own coverage is incomplete</strong>, and
+/// <strong>a site total names a party and its terms only when both are derived from the one party
+/// that was paid</strong> - otherwise those fields are blank, because a name from one agreement
+/// beside a rate from another describes a party that is paid neither.</para>
+///
 /// <para>An unavailable report (issue #731) is one marked line carrying the reason, never an empty
 /// file that reads as a site owing nothing.</para>
 /// </summary>
@@ -68,14 +73,22 @@ public sealed class GetSiteCommissionExportRows
 
         foreach (var site in report.Rows)
         {
+            // A site total names a party and states terms only when both come from the one party
+            // that was actually paid, and is blank otherwise. Taking the name from the sole
+            // contributing party while taking the terms from the site's representative agreement
+            // could label JNV Vending with the site's own $0.20 when the site's agreement starts
+            // after the period - a party shown at a rate that is not its own.
+            var sole = site.Parties.Count == 1 && site.Parties[0].CommissionType is not null
+                ? site.Parties[0]
+                : null;
             rows.Add(Line(SiteTotalLine, cells =>
             {
                 SiteCells(cells, site);
-                cells[Index("PaidTo")] = site.Parties.Count == 1 ? site.Parties[0].PaidTo : string.Empty;
-                cells[Index("CommissionType")] = site.CommissionType.ToString();
-                cells[Index("CommissionRate")] = Number(site.CommissionRate);
-                cells[Index("AmountPerTransaction")] = Number(site.AmountPerTransaction);
-                cells[Index("CommissionBasis")] = site.Basis?.ToString() ?? string.Empty;
+                cells[Index("PaidTo")] = sole?.PaidTo ?? string.Empty;
+                cells[Index("CommissionType")] = sole?.CommissionType?.ToString() ?? string.Empty;
+                cells[Index("CommissionRate")] = Number(sole?.CommissionRate);
+                cells[Index("AmountPerTransaction")] = Number(sole?.AmountPerTransaction);
+                cells[Index("CommissionBasis")] = sole?.Basis?.ToString() ?? string.Empty;
                 cells[Index("Transactions")] = site.Machines.Sum(machine => machine.TransactionCount)
                     .ToString(CultureInfo.InvariantCulture);
                 cells[Index("GrossSales")] = Number(site.GrossSales);
@@ -100,6 +113,10 @@ public sealed class GetSiteCommissionExportRows
                     cells[Index("EligibleSales")] = Number(party.EligibleSales);
                     cells[Index("ChargedTransactions")] = party.ChargedTransactionCount.ToString(CultureInfo.InvariantCulture);
                     cells[Index("CommissionDue")] = Number(party.CommissionDue);
+                    // A party whose own coverage is incomplete warns on its own line, so a partial
+                    // subtotal is not read as a settled amount in a file either; the wording is the
+                    // report's own, so the file and the screen say the same thing.
+                    cells[Index("DataQuality")] = party.DataQuality ?? string.Empty;
                 }));
             }
         }

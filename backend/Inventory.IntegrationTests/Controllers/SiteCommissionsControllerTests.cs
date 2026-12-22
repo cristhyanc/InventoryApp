@@ -33,10 +33,12 @@ public class SiteCommissionsControllerTests
         return TestAppDbContext.For(options, businessId);
     }
 
-    private static SiteCommissionsController CreateController(AppDbContext db)
+    private static SiteCommissionsController CreateController(AppDbContext db) =>
+        Controller(db, new Mock<IGetSiteCommissionReport>().Object);
+
+    private static SiteCommissionsController Controller(AppDbContext db, IGetSiteCommissionReport report)
     {
         var store = new EfSiteCommissionStore(db);
-        var report = new Mock<IGetSiteCommissionReport>().Object;
         return new(
             report,
             new GetSiteCommissionAgreements(store),
@@ -104,4 +106,59 @@ public class SiteCommissionsControllerTests
         var badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
         Assert.Equal("Commission agreement values are invalid.", badRequest.Value);
     }
+
+    /// <summary>
+    /// Issue #1421: whose subtotal is partial travels with the subtotal into the response. The party
+    /// with a gap is published as incomplete with its own warning while the party beside it stays
+    /// complete, and the site row's own flags keep describing the combined figure.
+    /// </summary>
+    [Fact]
+    public async Task Get_publishes_each_partys_own_completeness()
+    {
+        using var db = CreateDbContext(1);
+        var report = new Mock<IGetSiteCommissionReport>();
+        report.Setup(x => x.Handle(
+                It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SiteCommissionReport(Period, Period, [PartlyCoveredSite]));
+        var controller = Controller(db, report.Object);
+
+        var response = await controller.Get(Period, Period, null, CancellationToken.None);
+
+        var row = Assert.Single(response.Rows);
+        Assert.True(row.HasConfigurationGap);
+        var site = Assert.Single(row.Parties, party => party.PaidTo == "Site");
+        Assert.True(site.IsComplete);
+        Assert.False(site.HasConfigurationGap);
+        Assert.Null(site.DataQuality);
+        var jnv = Assert.Single(row.Parties, party => party.PaidTo == "JNV Vending");
+        Assert.False(jnv.IsComplete);
+        Assert.True(jnv.HasConfigurationGap);
+        Assert.False(jnv.HasOverlap);
+        Assert.Equal(SiteCommissionPartyReportRow.ConfigurationGapWarning, jnv.DataQuality);
+    }
+
+    private static readonly DateTime Period = new(2026, 10, 5);
+
+    /// <summary>
+    /// The site paid $0.20 throughout and JNV Vending $0.10 with one day uncovered: $0.60 complete,
+    /// $0.20 partial, $0.80 provisional in total.
+    /// </summary>
+    private static SiteCommissionReportRow PartlyCoveredSite =>
+        new(91, "Rebel", Period, Period, CommissionFrequency.Monthly, null,
+            6m, 6m, 0m, 6m, null, 0.80m, [], [],
+            "Commission agreements exist but do not cover one or more sales. Incomplete commission coverage affects JNV Vending.")
+        {
+            HasConfigurationGap = true,
+            CommissionType = CommissionType.PerTransaction,
+            AmountPerTransaction = 0.20m,
+            ChargedTransactionCount = 3,
+            Parties =
+            [
+                new("Site", CommissionType.PerTransaction, null, null, 0.20m, 6m, 3, 0.60m),
+                new("JNV Vending", CommissionType.PerTransaction, null, null, 0.10m, 4m, 2, 0.20m)
+                {
+                    HasConfigurationGap = true,
+                },
+            ],
+        };
 }

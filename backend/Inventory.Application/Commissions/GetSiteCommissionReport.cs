@@ -131,6 +131,10 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
             // What each party is owed (issue #1421), keyed by SiteCommissionParty.Key so one party
             // typed two ways stays one party. The site total is the sum of these.
             var parties = new Dictionary<string, SiteCommissionPartyAccumulator>(StringComparer.Ordinal);
+            // Which party each gap or overlap belongs to, keyed the same way. A party is in here
+            // whether or not anything of its own resolved, which is what lets the site's diagnostics
+            // name a party that was never charged at all while the parties beside it stay complete.
+            var partyProblems = new Dictionary<string, PartyCoverageProblems>(StringComparer.Ordinal);
             var hasConfigurationGap = false;
             var hasOverlap = false;
             decimal gross = 0, card = 0, cash = 0, eligible = 0, due = 0;
@@ -159,17 +163,28 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                         siteAgreements, site.Key,
                         _businessCalendar.ToBusinessDate(sale.MachineAuthorizationTime));
 
-                    if (coverage.HasOverlap)
+                    // Each unresolved party is recorded against its own name (issue #1421), so the
+                    // site's combined figure stays provisional exactly as it was while the party
+                    // whose subtotal is partial can be flagged on its own row and named below.
+                    foreach (var unresolved in coverage.UnresolvedParties)
                     {
-                        dataQuality.Add("Overlapping commission agreements cover one or more sales.");
-                        hasOverlap = true;
-                        machineHasOverlap = true;
-                    }
-                    if (coverage.HasConfigurationGap)
-                    {
-                        dataQuality.Add("Commission agreements exist but do not cover one or more sales.");
-                        hasConfigurationGap = true;
-                        machineHasConfigurationGap = true;
+                        var problemKey = SiteCommissionParty.Key(unresolved.PaidTo);
+                        if (!partyProblems.TryGetValue(problemKey, out var problems))
+                            partyProblems[problemKey] = problems = new PartyCoverageProblems(unresolved.PaidTo);
+                        if (unresolved.Problem == SiteCommissionCoverageProblem.Overlap)
+                        {
+                            problems.HasOverlap = true;
+                            dataQuality.Add("Overlapping commission agreements cover one or more sales.");
+                            hasOverlap = true;
+                            machineHasOverlap = true;
+                        }
+                        else
+                        {
+                            problems.HasConfigurationGap = true;
+                            dataQuality.Add("Commission agreements exist but do not cover one or more sales.");
+                            hasConfigurationGap = true;
+                            machineHasConfigurationGap = true;
+                        }
                     }
                     machineHasUncoveredSale |= coverage.IsIncomplete;
 
@@ -223,6 +238,17 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                 ?? representative.LastOrDefault();
             if (effectiveTerms.Count > 1)
                 dataQuality.Add("Multiple commission rates or amounts per transaction were used in this period; the displayed rate or amount is representative.");
+            // Which parties the gaps and overlaps above belong to (issue #1421). It is stated on the
+            // site row because a party whose coverage resolved on no date at all has no row of its
+            // own to be flagged on, and a reader otherwise cannot tell whose amount is partial.
+            if (partyProblems.Count > 0)
+            {
+                var affected = partyProblems.Values
+                    .OrderBy(problems => problems.IsSite ? 0 : 1)
+                    .ThenBy(problems => problems.PaidTo, StringComparer.OrdinalIgnoreCase)
+                    .Select(problems => problems.PaidTo);
+                dataQuality.Add($"Incomplete commission coverage affects {string.Join(", ", affected)}.");
+            }
             var productRows = siteSales
                 .GroupBy(sale => string.IsNullOrWhiteSpace(sale.ProductName)
                     ? "Unmapped product"
@@ -257,10 +283,10 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                 CommissionType = current?.CommissionType ?? CommissionType.Percentage,
                 AmountPerTransaction = currentIsPerTransaction ? current!.AmountPerTransaction : null,
                 ChargedTransactionCount = chargedTransactions,
-                Parties = parties.Values
-                    .OrderBy(party => party.IsSite ? 0 : 1)
-                    .ThenBy(party => party.PaidTo, StringComparer.OrdinalIgnoreCase)
-                    .Select(party => party.ToRow())
+                Parties = parties
+                    .OrderBy(party => party.Value.IsSite ? 0 : 1)
+                    .ThenBy(party => party.Value.PaidTo, StringComparer.OrdinalIgnoreCase)
+                    .Select(party => party.Value.ToRow(partyProblems.GetValueOrDefault(party.Key)))
                     .ToList(),
             };
             rows.Add(row);
@@ -316,7 +342,12 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                 ChargedTransactionCount++;
         }
 
-        public SiteCommissionPartyReportRow ToRow()
+        /// <param name="problems">
+        /// This party's own gaps and overlaps, or <see langword="null"/> when every one of the
+        /// period's sales resolved for it. Another party's problems are deliberately not passed
+        /// here: a gap for one party never makes another party's subtotal partial.
+        /// </param>
+        public SiteCommissionPartyReportRow ToRow(PartyCoverageProblems? problems)
         {
             var isOneSetOfTerms = _terms.Count == 1;
             var terms = _terms.FirstOrDefault();
@@ -328,7 +359,30 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                 isOneSetOfTerms ? terms.Amount : null,
                 EligibleSales,
                 ChargedTransactionCount,
-                CommissionDue);
+                CommissionDue)
+            {
+                HasConfigurationGap = problems?.HasConfigurationGap ?? false,
+                HasOverlap = problems?.HasOverlap ?? false,
+            };
         }
+    }
+
+    /// <summary>
+    /// What was unresolved for one party over a site's sales in the period (issue #1421). A party is
+    /// recorded here whether or not any of its own agreements resolved, so the site's diagnostics can
+    /// name a party that charged nothing at all - which has no breakdown row to be flagged on.
+    /// </summary>
+    private sealed class PartyCoverageProblems
+    {
+        public PartyCoverageProblems(string paidTo) => PaidTo = paidTo;
+
+        /// <summary>The party's name as it is shown - "Site" for the site itself.</summary>
+        public string PaidTo { get; }
+
+        public bool IsSite => string.Equals(PaidTo, SiteCommissionParty.SiteDisplayName, StringComparison.Ordinal);
+
+        public bool HasConfigurationGap { get; set; }
+
+        public bool HasOverlap { get; set; }
     }
 }

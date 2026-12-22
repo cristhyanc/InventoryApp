@@ -67,7 +67,51 @@ public sealed record SiteCommissionPartyReportRow(
     decimal? AmountPerTransaction,
     decimal EligibleSales,
     int ChargedTransactionCount,
-    decimal CommissionDue);
+    decimal CommissionDue)
+{
+    /// <summary>
+    /// The sentence a party whose own agreements leave a date uncovered carries, so a partial
+    /// subtotal says so wherever it is read.
+    /// </summary>
+    public const string ConfigurationGapWarning =
+        "This party's commission agreements do not cover one or more of the period's sales, so the amount shown for it is partial.";
+
+    /// <summary>The sentence a party with two agreements over one date carries.</summary>
+    public const string OverlapWarning =
+        "Overlapping commission agreements cover one or more of the period's sales for this party, so the amount shown for it is partial.";
+
+    /// <summary>
+    /// Whether one or more of the period's sales fell on a date this party's own agreements do not
+    /// cover (issue #1421). The amount above is then what resolved and not what is owed.
+    /// </summary>
+    public bool HasConfigurationGap { get; init; }
+
+    /// <summary>
+    /// Whether two of this party's agreements covered one or more of the period's sales, where it
+    /// charges nothing at all for those sales.
+    /// </summary>
+    public bool HasOverlap { get; init; }
+
+    /// <summary>
+    /// Whether every one of the period's sales resolved for this party, which is what makes
+    /// <see cref="CommissionDue"/> the amount owed rather than the amount so far. One party's
+    /// incomplete coverage never makes another party's row incomplete.
+    /// </summary>
+    public bool IsComplete => !HasConfigurationGap && !HasOverlap;
+
+    /// <summary>
+    /// Why this party's amount is partial, and <see langword="null"/> when it is complete - the one
+    /// wording the API response and the CSV/XLSX party line both carry, so the file and the screen
+    /// warn identically.
+    /// </summary>
+    public string? DataQuality => (HasOverlap, HasConfigurationGap) switch
+    {
+        (false, false) => null,
+        (true, false) => OverlapWarning,
+        (false, true) => ConfigurationGapWarning,
+        _ => $"{OverlapWarning} {ConfigurationGapWarning}"
+    };
+}
 
 public sealed record SiteCommissionReportRow(
     long SiteId,
@@ -122,6 +166,12 @@ public sealed record SiteCommissionReportRow(
     /// <see cref="CommissionRate"/>, <see cref="Basis"/>, <see cref="CommissionType"/> and
     /// <see cref="AmountPerTransaction"/> describe one representative agreement, so these rows are
     /// where a site paid more than one party is read.
+    ///
+    /// <para>Each row says whether that party's own coverage was complete, so a partial subtotal is
+    /// never read as a settled amount while the parties beside it stay complete. A party whose
+    /// coverage resolved on no date at all has no row here and is named in
+    /// <see cref="DataQuality"/> instead; <see cref="HasConfigurationGap"/> and
+    /// <see cref="HasOverlap"/> keep describing the site's combined figure.</para>
     /// </summary>
     public IReadOnlyList<SiteCommissionPartyReportRow> Parties { get; init; } = [];
 }
