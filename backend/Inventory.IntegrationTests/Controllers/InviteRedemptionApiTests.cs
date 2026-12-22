@@ -251,10 +251,10 @@ public sealed class InviteRedemptionApiTests : IClassFixture<InviteRedemptionApi
     /// <see cref="A_redemption_without_the_current_legal_version_is_refused_and_writes_nothing"/>.
     /// What is being pinned here is the token half, so the version half is held constant.</para>
     [Theory]
-    [InlineData("""{"token":null,"acceptedLegalVersion":"2026-12-16"}""")]
-    [InlineData("""{"token":"","acceptedLegalVersion":"2026-12-16"}""")]
-    [InlineData("""{"token":"   ","acceptedLegalVersion":"2026-12-16"}""")]
-    [InlineData("""{"acceptedLegalVersion":"2026-12-16"}""")]
+    [InlineData("""{"token":null,"acceptedLegalVersion":"2026-12-22"}""")]
+    [InlineData("""{"token":"","acceptedLegalVersion":"2026-12-22"}""")]
+    [InlineData("""{"token":"   ","acceptedLegalVersion":"2026-12-22"}""")]
+    [InlineData("""{"acceptedLegalVersion":"2026-12-22"}""")]
     public async Task A_missing_or_blank_token_gets_the_same_refusal(string body)
     {
         await _factory.ResetAsync();

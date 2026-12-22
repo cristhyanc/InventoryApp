@@ -25,7 +25,7 @@ public class LegalTermsTests
     [Fact]
     public void The_current_version_is_the_documents_effective_date_in_iso_form()
     {
-        Assert.Equal("2026-12-16", LegalTerms.CurrentVersion);
+        Assert.Equal("2026-12-22", LegalTerms.CurrentVersion);
     }
 
     [Fact]
@@ -33,7 +33,7 @@ public class LegalTermsTests
     {
         // Deliberately a separately built string: what the caller sent must not be what is stored,
         // so this asserts the returned value is the constant rather than the submitted instance.
-        var submitted = string.Join("-", "2026", "12", "16");
+        var submitted = string.Join("-", "2026", "12", "22");
 
         Assert.True(LegalTerms.IsCurrent(submitted));
         Assert.Same(LegalTerms.CurrentVersion, LegalTerms.RequireCurrent(submitted));
@@ -48,12 +48,12 @@ public class LegalTermsTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    [InlineData("2026-12-15")]
-    [InlineData("2026-12-17")]
-    [InlineData(" 2026-12-16")]
-    [InlineData("2026-12-16 ")]
-    [InlineData("16 December 2026")]
-    [InlineData("2026-12-16T00:00:00Z")]
+    [InlineData("2026-12-21")]
+    [InlineData("2026-12-23")]
+    [InlineData(" 2026-12-22")]
+    [InlineData("2026-12-22 ")]
+    [InlineData("22 December 2026")]
+    [InlineData("2026-12-22T00:00:00Z")]
     public void Anything_but_the_current_version_is_refused_with_the_refresh_sentence(string? submitted)
     {
         Assert.False(LegalTerms.IsCurrent(submitted));

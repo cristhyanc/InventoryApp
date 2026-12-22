@@ -90,16 +90,35 @@ describe('PrivacyPolicyPageComponent (issue #1214)', () => {
     expect(host.querySelector('#security-and-retention a[href="mailto:admin@restockroo.com.au"]')).not.toBeNull();
   });
 
-  it('describes feedback notifications as operator alerts with no sender email and no live sending (issue #1429)', () => {
+  it('says the business sees feedback by signing in and that Restockroo sends no feedback email (issue #1433)', () => {
     const section = text(render().querySelector('#who-receives-information'));
 
     expect(section).toContain(
-      'Where the business has asked to be told about new feedback, we notify that business’s own users by email. That notice does not contain the sender’s message, star rating, reply email address, product name or selection code, and we do not email the sender.'
+      'The business sees new feedback when it signs in to Restockroo. Restockroo does not send any email about feedback, to the business or to the sender.'
     );
     expect(section).toContain(
-      'Azure Communication Services Email is the provider we have chosen to deliver those notices; it is not yet in use, and we will record here when it is.'
+      'Where the sender gives a reply email address, it is shown to that business so it can reply directly from its own email if it chooses; Restockroo does not use that address to send anything.'
     );
+    expect(section).not.toContain('notify that business’s own users by email');
     expect(section).not.toContain('on the sender’s behalf');
+  });
+
+  it('no longer mentions Azure Communication Services anywhere in the policy (issue #1433)', () => {
+    const page = text(render());
+
+    expect(page).not.toContain('Azure Communication Services');
+    expect(page).not.toContain('Communication Services');
+  });
+
+  it('keeps the 90-day reply email erase and the deletion request sentence unchanged (issue #1433)', () => {
+    const section = text(render().querySelector('#security-and-retention'));
+
+    expect(section).toContain(
+      'A reply email address given with machine feedback is erased automatically 90 days after the business marks that feedback Resolved.'
+    );
+    expect(section).toContain(
+      'A feedback sender does not need an account to ask us to delete their feedback or reply email sooner: email admin@restockroo.com.au.'
+    );
   });
 
   it('links onward to the Terms of Use page', () => {
