@@ -228,8 +228,14 @@ function rebelRow(overrides: Partial<SiteCommissionRow> = {}): SiteCommissionRow
   });
 }
 
+/**
+ * The text of each cell, without the copy of a party's transactions or eligible sales that only a
+ * phone-width screen shows under its rate (its own column is hidden there).
+ */
 function cellsOf(element: Element): string[] {
-  return Array.from(element.querySelectorAll('td')).map(cell => cell.textContent?.trim() ?? '');
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll('.sm\\:hidden').forEach(node => node.remove());
+  return Array.from(copy.querySelectorAll('td')).map(cell => cell.textContent?.trim() ?? '');
 }
 
 /** The per-party breakdown of a site's commission (issue #1422, over the API of #1420 and #1421). */
@@ -310,6 +316,17 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
     expect(jnv[1]).toContain('$0.20 per transaction from 16/01/2026');
     expect(jnv[1]).not.toContain('$0.05');
     expect(jnv[3]).toBe('$6.00');
+  });
+
+  it('shows each party\'s transactions or eligible sales under its rate too, for the phone width where that column is hidden', async () => {
+    const { fixture, host } = await render(undefined, report([rebelRow()]));
+    fixture.componentInstance.selected = rebelRow();
+    fixture.detectChanges();
+
+    const breakdown = host.querySelector('[data-testid="commission-party-breakdown"]')!;
+    expect(breakdown.querySelector('th.hidden.sm\\:table-cell')?.textContent).toBe('Transactions or eligible sales');
+    expect(Array.from(breakdown.querySelectorAll('td .sm\\:hidden')).map(node => node.textContent?.trim()))
+      .toEqual(['40 transactions', '40 transactions']);
   });
 
   it('reads the stored agreements only when a party changed terms during the period', async () => {
