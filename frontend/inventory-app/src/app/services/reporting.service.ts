@@ -38,7 +38,39 @@ export interface SiteCommissionProduct { productName: string; totalVends: number
  * and nothing about payment (issue #1251): the application does not record commission payments, so
  * there is no paid, outstanding, status or due-date figure to be read as a settled balance.
  */
-export interface SiteCommissionRow { siteId: number; siteName: string; periodStart: string; periodEnd: string; frequency: string; basis: string; grossSales: number; cardSales: number; cashSales: number; eligibleSales: number; commissionRate: number; commissionDue: number; machines: SiteCommissionMachine[]; products: SiteCommissionProduct[]; dataQuality?: string; }
+export interface SiteCommissionRow {
+  siteId: number; siteName: string; periodStart: string; periodEnd: string; frequency: string; basis: string; grossSales: number; cardSales: number; cashSales: number; eligibleSales: number;
+  /** Null for a per-transaction agreement (issue #1420). */
+  commissionRate: number | null;
+  commissionDue: number; machines: SiteCommissionMachine[]; products: SiteCommissionProduct[]; dataQuality?: string;
+  /** The displayed agreement's type, `0` percentage or `1` per transaction (issue #1420). */
+  commissionType?: number;
+  amountPerTransaction?: number | null;
+  chargedTransactionCount?: number;
+  /**
+   * What each party is owed (issue #1421), the site itself first. `commissionDue` is their sum.
+   * Absent on an older response.
+   */
+  parties?: SiteCommissionParty[];
+}
+/**
+ * One party's share of a site's commission for the period (issue #1421). A party whose own terms
+ * changed during the period carries no type, rate or amount, because no single one describes it.
+ */
+export interface SiteCommissionParty {
+  paidTo: string;
+  commissionType?: number | null;
+  commissionRate?: number | null;
+  basis?: number | null;
+  amountPerTransaction?: number | null;
+  eligibleSales: number;
+  chargedTransactionCount: number;
+  commissionDue: number;
+  isComplete?: boolean;
+  hasConfigurationGap?: boolean;
+  hasOverlap?: boolean;
+  dataQuality?: string | null;
+}
 /**
  * The site commission report, which carries its own availability answer rather than a coverage
  * state (issue #731). A site is known only from the live Nayax machine fleet, so when the provider
@@ -54,7 +86,17 @@ export interface SiteCommissionReport {
   /** The one sentence that explains an unavailable report. */
   unavailableDetail?: string | null;
 }
-export interface SiteCommissionAgreement { id?: number; siteId: number; effectiveFrom: string; effectiveTo?: string | null; commissionRate: number; frequency: number; basis: number; paymentDueDaysAfterPeriodEnd?: number | null; }
+/**
+ * A site commission agreement as the API stores it. Since issue #1420 it is a percentage of sales
+ * (`commissionType` 0, with a rate and basis) or a fixed amount per transaction (`commissionType` 1,
+ * with `amountPerTransaction` and neither a rate nor a basis); a body that names no type is a
+ * percentage one. Since issue #1421 `paidTo` names the party it is paid to; blank is the site.
+ */
+export interface SiteCommissionAgreement {
+  id?: number; siteId: number; effectiveFrom: string; effectiveTo?: string | null;
+  commissionRate?: number | null; frequency: number; basis?: number | null; paymentDueDaysAfterPeriodEnd?: number | null;
+  commissionType?: number; amountPerTransaction?: number | null; paidTo?: string | null;
+}
 export interface SaleCostingBackfillResult {
   costedCount: number;
   legacyEstimatedCount: number;

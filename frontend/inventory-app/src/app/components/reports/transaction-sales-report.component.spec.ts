@@ -202,3 +202,32 @@ describe('TransactionSalesReportComponent table width (issue #452)', () => {
     expect(pageSizes).toBeDefined();
   });
 });
+
+/**
+ * The commission terms beside a row's commission amount (issue #1422, over the API of #1420 and
+ * #1421).
+ */
+describe('TransactionSalesReportComponent commission terms (issue #1422)', () => {
+  function commissionLine(host: HTMLElement): string {
+    const line = Array.from(host.querySelectorAll('tbody td div')).find(element => element.textContent?.includes('Commission'));
+    return line?.textContent?.trim() ?? '';
+  }
+
+  it('shows the amount per transaction for a row covered by one per-transaction agreement', async () => {
+    const { host } = await render([row({ commissionAmount: 0.2, commissionType: 'PerTransaction', amountPerTransaction: 0.2, commissionRate: null, commissionBasis: null })]);
+
+    expect(commissionLine(host)).toBe('Commission $0.20 · $0.20 per transaction');
+  });
+
+  it('shows the total and "Several agreements" for a row covered by several agreements', async () => {
+    const { host } = await render([row({ commissionAmount: 0.3, hasMultipleCommissionAgreements: true, commissionType: null, amountPerTransaction: null, commissionRate: null, commissionBasis: null })]);
+
+    expect(commissionLine(host)).toBe('Commission $0.30 · Several agreements');
+  });
+
+  it('keeps a row covered by one percentage agreement as before', async () => {
+    const { host } = await render([row({ commissionAmount: 0.25, commissionType: 'Percentage', commissionRate: 0.1, commissionBasis: 'GrossSales' })]);
+
+    expect(commissionLine(host)).toBe('Commission $0.25 · GrossSales');
+  });
+});

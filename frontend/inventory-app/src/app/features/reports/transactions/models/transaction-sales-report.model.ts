@@ -16,6 +16,15 @@ export interface TransactionSalesRow {
   feeGst?: number | null; feeIncGst?: number | null; feeSource: string; commissionRate?: number | null;
   commissionBasis?: string | null; commissionAmount?: number | null; transactionStatusId?: number | null;
   transactionStatus: string; isCompleted: boolean;
+  /** "Percentage" or "PerTransaction" for the covering agreement; null when none covers the row (issue #1420). */
+  commissionType?: string | null;
+  /** The covering per-transaction agreement's amount (issue #1420). */
+  amountPerTransaction?: number | null;
+  /**
+   * Whether several agreements cover the row (issue #1421). `commissionAmount` is then their total
+   * and the rate, basis, type and amount are all null.
+   */
+  hasMultipleCommissionAgreements?: boolean;
 }
 export interface TransactionSalesTotals {
   transactionCount: number; completedTransactionCount: number; sales: number; cardSales: number; cashSales: number;
