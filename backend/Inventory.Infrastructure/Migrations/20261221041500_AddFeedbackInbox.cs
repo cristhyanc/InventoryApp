@@ -1,6 +1,4 @@
 using System;
-using Inventory.Infrastructure.Data;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -9,24 +7,16 @@ namespace Inventory.Infrastructure.Migrations
 {
     /// <inheritdoc />
     /// <remarks>
-    /// <para><strong>Why this migration carries its attributes here rather than in a
-    /// <c>.Designer.cs</c> beside it.</strong> The agent invocation that wrote it could not run
-    /// <c>dotnet ef migrations add</c> - its permitted command set holds no .NET SDK at all - and
-    /// could not copy the 4,589-line generated model snapshot of the previous migration into a new
-    /// designer file either, so the <c>[DbContext]</c>/<c>[Migration]</c> pair EF Core discovers a
-    /// migration by is declared on the class and no target model is built.</para>
-    ///
-    /// <para>That is safe for <em>these</em> operations and is verified by
-    /// <c>AddFeedbackInboxMigrationTests</c>, which migrates a real database up, through from empty,
-    /// and back down again: <c>Up</c> is additive DDL (two column additions with constant defaults,
-    /// one new table, three indexes) that the SQLite generator resolves from the operations' own
-    /// declared types, and EF generates a <c>Down</c> from the <em>previous</em> migration's
-    /// recorded model, which is complete. A later migration regenerated with the SDK gets its
-    /// designer in the usual way; see the pull request for the suggested follow-up of regenerating
-    /// this one.</para>
+    /// <para>This migration was first written without a <c>.Designer.cs</c>: the agent invocation
+    /// that wrote it had no .NET SDK, so it declared its <c>[DbContext]</c>/<c>[Migration]</c>
+    /// attributes inline and built no target model. The attributes and target model now live in
+    /// <c>20261221041500_AddFeedbackInbox.Designer.cs</c>, taken from the model snapshot this
+    /// migration's own commit recorded. Rolling back needs a model: SQLite cannot drop a column in
+    /// place, so EF Core rebuilds <c>CustomerFeedback</c> from the previous migration's target
+    /// model, which <c>20261218090000_AddSiteCommissionAgreementPaidTo.Designer.cs</c> now supplies.
+    /// <c>AddFeedbackInboxMigrationTests</c> migrates a real database up, through from empty, and
+    /// back down again.</para>
     /// </remarks>
-    [DbContext(typeof(AppDbContext))]
-    [Migration("20261221041500_AddFeedbackInbox")]
     public partial class AddFeedbackInbox : Migration
     {
         /// <inheritdoc />
