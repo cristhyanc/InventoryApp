@@ -9,6 +9,7 @@ import { REPORT_MACHINE_FILTER_ERROR } from './report-page.base';
 import { availabilityBadge, moneyOrState } from './report-formatting';
 import { BusinessDateTimePipe } from '../../formatting/business-date-time.pipe';
 import { IconComponent } from '../shared/icon.component';
+import { commissionTermsLabel, isPerTransaction } from '../../features/reports/shared/commission-terms';
 import { ProviderAvailabilityService } from '../../provider/provider-availability.service';
 import { loadProviderList } from '../../provider/provider-list-load';
 
@@ -65,7 +66,7 @@ import { loadProviderList } from '../../provider/provider-list-load';
         <td class="table-cell px-2" [class.text-md-warning-text]="row.grossProfit == null">{{ moneyOrDash(row.grossProfit) }} @if (row.grossMarginPercent != null) {<div class="value-muted break-words">{{ row.grossMarginPercent | number:'1.1-1' }}%</div>}</td>
         <td class="table-cell px-2" [class.text-md-warning-text]="row.directProfit == null">{{ moneyOrDash(row.directProfit) }} @if (row.directMarginPercent != null) {<div class="value-muted break-words">{{ row.directMarginPercent | number:'1.1-1' }}%</div>}</td>
         <td class="table-cell px-2 break-words">{{ row.transactionStatus }}</td>
-        <td class="table-cell px-2">{{ row.feeSource }}@if (row.feeIncGst != null) {<div class="value-muted break-words">{{ money(row.feeIncGst) }} inc GST</div>}@if (row.commissionAmount != null) {<div class="value-muted break-words">Commission {{ money(row.commissionAmount) }}{{ row.commissionBasis ? ' · ' + row.commissionBasis : '' }}</div>}</td>
+        <td class="table-cell px-2">{{ row.feeSource }}@if (row.feeIncGst != null) {<div class="value-muted break-words">{{ money(row.feeIncGst) }} inc GST</div>}@if (row.commissionAmount != null) {<div class="value-muted break-words">Commission {{ money(row.commissionAmount) }}{{ commissionTerms(row) }}</div>}</td>
       </tr>}</tbody>
     </table></div>
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -104,6 +105,21 @@ export class TransactionSalesReportComponent implements OnInit {
   export(format: 'csv' | 'xlsx'): void { this.reports.export('transactions', format, this.filter).subscribe(blob => { const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `transactions.${format}`; link.click(); URL.revokeObjectURL(url); }); }
   money(value: number | null | undefined): string { return new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' }).format(value ?? 0); }
   moneyOrDash(value: number | null | undefined): string { return value == null ? '—' : this.money(value); }
+
+  /**
+   * What follows the commission amount (issues #1420 and #1421): "Several agreements" when more than
+   * one agreement charged the sale - the amount is then their total and no one rate describes it -
+   * the amount per transaction for a per-transaction agreement, and the basis for a percentage one,
+   * exactly as before.
+   */
+  commissionTerms(row: TransactionSalesRow): string {
+    if (row.hasMultipleCommissionAgreements) return ' · Several agreements';
+    if (isPerTransaction(row)) {
+      const terms = commissionTermsLabel(row);
+      return terms ? ` · ${terms}` : '';
+    }
+    return row.commissionBasis ? ` · ${row.commissionBasis}` : '';
+  }
 
   /**
    * A total, or the availability state in place of a zero nothing measured (issue #731). The one

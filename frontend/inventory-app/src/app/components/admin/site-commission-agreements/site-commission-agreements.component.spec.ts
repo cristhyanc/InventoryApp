@@ -55,7 +55,8 @@ describe('SiteCommissionAgreementsComponent (issue #388)', () => {
 
     expect(siteCommissionAgreements).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('Main Office');
-    expect(host.textContent).toContain('10.00%');
+    // Shown as "10%" since issue #1422, beside "$0.20 per transaction" for the other type.
+    expect(host.textContent).toContain('10%');
   });
 
   /**
@@ -333,5 +334,263 @@ describe('SiteCommissionAgreementsComponent "Effective from" default date (issue
     const pad = (value: number) => value.toString().padStart(2, '0');
     const expected = `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())}`;
     expect(fixture.componentInstance.commissionEffectiveFrom).toBe(expected);
+  });
+});
+
+/**
+ * Per-transaction and multi-party agreements on the add form and the list (issue #1422, over the API
+ * of #1420 and #1421).
+ */
+describe('SiteCommissionAgreementsComponent per-transaction and Paid to (issue #1422)', () => {
+  function select(host: HTMLElement, id: string, index: number) {
+    const element = host.querySelector(`#${id}`) as HTMLSelectElement;
+    element.selectedIndex = index;
+    element.dispatchEvent(new Event('change'));
+  }
+
+  async function renderForm(overrides: Partial<ReportingService> = {}, toast?: Partial<ToastService>) {
+    const saveSiteCommissionAgreement = jest.fn(() => of(agreement()));
+    const siteCommissionAgreements = jest.fn(() => of([] as SiteCommissionAgreement[]));
+    const rendered = await render({ siteCommissionAgreements, saveSiteCommissionAgreement, ...overrides }, undefined, toast);
+    return { ...rendered, saveSiteCommissionAgreement, component: rendered.fixture.componentInstance };
+  }
+
+  it('defaults to Percentage of sales with the rate and basis, and a labelled optional Paid to', async () => {
+    const { host } = await renderForm();
+
+    expect((host.querySelector('#commission-type') as HTMLSelectElement).selectedOptions[0].textContent).toBe('Percentage of sales');
+    expect(host.querySelector('#commission-rate')).not.toBeNull();
+    expect(host.querySelector('#commission-basis')).not.toBeNull();
+    expect(host.querySelector('#commission-amount')).toBeNull();
+    const paidTo = host.querySelector('#commission-paid-to') as HTMLInputElement;
+    expect(paidTo.placeholder).toBe('Site');
+    expect(paidTo.getAttribute('maxlength')).toBe('100');
+    expect(host.querySelector('label[for="commission-paid-to"]')?.textContent).toContain('Paid to');
+  });
+
+  it('hides the rate and basis and shows Amount per transaction when the type is switched', async () => {
+    const { fixture, host } = await renderForm();
+
+    select(host, 'commission-type', 1);
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.isPerTransactionForm).toBe(true);
+    expect(host.querySelector('#commission-rate')).toBeNull();
+    expect(host.querySelector('#commission-basis')).toBeNull();
+    expect(host.querySelector('label[for="commission-amount"]')?.textContent).toBe('Amount per transaction ($)');
+    expect(host.querySelector('#commission-paid-to')).not.toBeNull();
+  });
+
+  it.each([
+    [0, 'The amount per transaction must be more than $0.00 and no more than $10.00.'],
+    [-0.1, 'The amount per transaction must be more than $0.00 and no more than $10.00.'],
+    [10.01, 'The amount per transaction must be more than $0.00 and no more than $10.00.'],
+    [null, 'The amount per transaction must be more than $0.00 and no more than $10.00.'],
+    [0.125, 'The amount per transaction can have at most two decimal places.'],
+  ])('refuses an amount per transaction of %p before calling the API', async (amount, message) => {
+    const error = jest.fn();
+    const { component, saveSiteCommissionAgreement } = await renderForm({}, { error });
+    component.commissionSiteId = 1;
+    component.commissionType = 1;
+    component.commissionAmountPerTransaction = amount;
+
+    component.saveCommissionAgreement();
+
+    expect(saveSiteCommissionAgreement).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(message);
+  });
+
+  it('accepts $10.00 and $0.01, the two ends of the range', async () => {
+    const { component, saveSiteCommissionAgreement } = await renderForm();
+    component.commissionSiteId = 1;
+    component.commissionType = 1;
+
+    component.commissionAmountPerTransaction = 10;
+    component.saveCommissionAgreement();
+    component.commissionAmountPerTransaction = 0.01;
+    component.saveCommissionAgreement();
+
+    expect(saveSiteCommissionAgreement).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a Paid to longer than 100 characters for either type, measured after trimming', async () => {
+    const error = jest.fn();
+    const { component, saveSiteCommissionAgreement } = await renderForm({}, { error });
+    component.commissionSiteId = 1;
+    component.commissionRate = 10;
+    component.commissionPaidTo = 'x'.repeat(101);
+    component.saveCommissionAgreement();
+    component.commissionType = 1;
+    component.commissionAmountPerTransaction = 0.1;
+    component.saveCommissionAgreement();
+
+    expect(error).toHaveBeenNthCalledWith(1, 'Paid to must be 100 characters or fewer.');
+    expect(error).toHaveBeenNthCalledWith(2, 'Paid to must be 100 characters or fewer.');
+    expect(saveSiteCommissionAgreement).not.toHaveBeenCalled();
+
+    component.commissionPaidTo = `  ${'x'.repeat(100)}  `;
+    component.saveCommissionAgreement();
+    expect(saveSiteCommissionAgreement).toHaveBeenCalledWith(expect.objectContaining({ paidTo: 'x'.repeat(100) }));
+  });
+
+  it('refuses a per-transaction agreement without a site', async () => {
+    const error = jest.fn();
+    const { component, saveSiteCommissionAgreement } = await renderForm({}, { error });
+    component.commissionSiteId = null;
+    component.commissionType = 1;
+    component.commissionAmountPerTransaction = 0.2;
+
+    component.saveCommissionAgreement();
+
+    expect(saveSiteCommissionAgreement).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith('Enter a site, a valid amount per transaction, and effective date.');
+  });
+
+  it('posts a per-transaction agreement with its type and amount and neither a rate nor a basis', async () => {
+    const { component, saveSiteCommissionAgreement } = await renderForm();
+    component.commissionSiteId = 1;
+    component.commissionType = 1;
+    component.commissionAmountPerTransaction = 0.2;
+    component.commissionEffectiveFrom = '2026-12-01';
+    component.commissionFrequency = 1;
+
+    component.saveCommissionAgreement();
+
+    expect(saveSiteCommissionAgreement).toHaveBeenCalledWith({
+      siteId: 1, effectiveFrom: '2026-12-01', frequency: 1, paymentDueDaysAfterPeriodEnd: null,
+      commissionType: 1, amountPerTransaction: 0.2
+    });
+  });
+
+  it('posts a per-transaction agreement paid to a named party, trimmed', async () => {
+    const { component, saveSiteCommissionAgreement } = await renderForm();
+    component.commissionSiteId = 1;
+    component.commissionType = 1;
+    component.commissionAmountPerTransaction = 0.1;
+    component.commissionEffectiveFrom = '2026-12-01';
+    component.commissionPaidTo = '  JNV Vending ';
+
+    component.saveCommissionAgreement();
+
+    expect(saveSiteCommissionAgreement).toHaveBeenCalledWith({
+      siteId: 1, effectiveFrom: '2026-12-01', frequency: 0, paymentDueDaysAfterPeriodEnd: null,
+      commissionType: 1, amountPerTransaction: 0.1, paidTo: 'JNV Vending'
+    });
+  });
+
+  it('posts a percentage agreement paid to a named party with its rate and basis', async () => {
+    const { component, saveSiteCommissionAgreement } = await renderForm();
+    component.commissionSiteId = 1;
+    component.commissionRate = 5;
+    component.commissionBasis = 1;
+    component.commissionEffectiveFrom = '2026-12-01';
+    component.commissionPaidTo = 'Centre management';
+
+    component.saveCommissionAgreement();
+
+    expect(saveSiteCommissionAgreement).toHaveBeenCalledWith({
+      siteId: 1, effectiveFrom: '2026-12-01', frequency: 0, paymentDueDaysAfterPeriodEnd: null,
+      commissionRate: 0.05, basis: 1, paidTo: 'Centre management'
+    });
+  });
+
+  it("shows the server's refusal sentence for a same-party overlap (409)", async () => {
+    const error = jest.fn();
+    const conflict = { status: 409, error: { title: 'The request conflicts with the current state', detail: 'JNV Vending already has an agreement for this site covering these dates.', message: 'JNV Vending already has an agreement for this site covering these dates.' } };
+    const { component } = await renderForm({ saveSiteCommissionAgreement: jest.fn(() => throwError(() => conflict)) }, { error });
+    component.commissionSiteId = 1;
+    component.commissionType = 1;
+    component.commissionAmountPerTransaction = 0.1;
+    component.commissionPaidTo = 'JNV Vending';
+
+    component.saveCommissionAgreement();
+
+    expect(error).toHaveBeenCalledWith('JNV Vending already has an agreement for this site covering these dates.');
+  });
+
+  it("shows the server's 400 detail sentence when it carries no message", async () => {
+    const error = jest.fn();
+    const refusal = { status: 400, error: { title: 'Request validation failed', detail: 'The amount per transaction can have at most two decimal places.' } };
+    const { component } = await renderForm({ saveSiteCommissionAgreement: jest.fn(() => throwError(() => refusal)) }, { error });
+    component.commissionSiteId = 1;
+    component.commissionRate = 10;
+
+    component.saveCommissionAgreement();
+
+    expect(error).toHaveBeenCalledWith('The amount per transaction can have at most two decimal places.');
+  });
+
+  it('lists Paid to, the type, and the rate or amount for both types', async () => {
+    const { host } = await render({
+      siteCommissionAgreements: jest.fn(() => of([
+        agreement({ id: 1, paidTo: '' }),
+        agreement({ id: 2, paidTo: 'JNV Vending', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2 })
+      ])),
+      saveSiteCommissionAgreement: jest.fn()
+    });
+
+    const headers = Array.from(host.querySelectorAll('thead th')).map(cell => cell.textContent?.trim());
+    expect(headers).toEqual(['Site', 'Paid to', 'Type', 'Effective', 'Rate or amount', 'Frequency', 'Basis', 'Due days', 'Actions']);
+    const rows = Array.from(host.querySelectorAll('tbody tr')).map(tr => Array.from(tr.querySelectorAll('td')).slice(0, 8).map(td => td.textContent?.trim()));
+    expect(rows[0]).toEqual(['Main Office', 'Site', 'Percentage of sales', '01/01/2026', '10%', 'Monthly', 'Gross Sales', '—']);
+    expect(rows[1]).toEqual(['Main Office', 'JNV Vending', 'Fixed amount per transaction', '01/01/2026', '$0.20 per transaction', 'Monthly', '—', '—']);
+    expect(host.querySelectorAll('app-end-commission-agreement')).toHaveLength(2);
+  });
+
+  it('ends a per-transaction agreement the same way as a percentage one', async () => {
+    const perTransaction = agreement({ id: 9, commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, paidTo: 'JNV Vending' });
+    const endSiteCommissionAgreement = jest.fn(() => of(perTransaction));
+    const { fixture } = await render({ siteCommissionAgreements: jest.fn(() => of([perTransaction])), saveSiteCommissionAgreement: jest.fn(), endSiteCommissionAgreement });
+
+    fixture.componentInstance.endAgreement(perTransaction, '2026-12-31');
+
+    expect(endSiteCommissionAgreement).toHaveBeenCalledWith(9, '2026-12-31');
+  });
+
+  it('shows the agreements that will run together on the start date, and flags the same party', async () => {
+    const stored = [
+      agreement({ id: 1, siteId: 1, effectiveFrom: '2026-01-01T00:00:00', paidTo: '', commissionRate: 0.1 }),
+      agreement({ id: 2, siteId: 1, effectiveFrom: '2026-01-01T00:00:00', paidTo: 'JNV Vending', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1 }),
+      agreement({ id: 3, siteId: 1, effectiveFrom: '2025-01-01T00:00:00', effectiveTo: '2025-12-31T00:00:00', paidTo: 'Old landlord' }),
+      agreement({ id: 4, siteId: 2, effectiveFrom: '2026-01-01T00:00:00', paidTo: 'Other site' })
+    ];
+    const { fixture, host } = await render({ siteCommissionAgreements: jest.fn(() => of(stored)), saveSiteCommissionAgreement: jest.fn() });
+    const component = fixture.componentInstance;
+
+    component.commissionSiteId = 1;
+    component.commissionEffectiveFrom = '2026-06-01';
+    component.commissionType = 1;
+    component.commissionAmountPerTransaction = 0.2;
+    component.commissionPaidTo = ' site ';
+    fixture.detectChanges();
+
+    const preview = host.querySelector('[data-testid="commission-run-together"]')!;
+    const items = Array.from(preview.querySelectorAll('li')).map(li => li.textContent?.trim());
+    expect(items).toHaveLength(3);
+    expect(items[0]).toContain('Site: 10%');
+    expect(items[0]).toContain('same party as this agreement');
+    expect(items[1]).toBe('JNV Vending: $0.10 per transaction');
+    expect(items[2]).toBe('Site: $0.20 per transaction (this agreement)');
+    expect(preview.textContent).not.toContain('Old landlord');
+    expect(preview.textContent).not.toContain('Other site');
+  });
+
+  it('shows no run-together notice when nothing covers the start date', async () => {
+    const stored = [agreement({ id: 3, siteId: 1, effectiveFrom: '2025-01-01T00:00:00', effectiveTo: '2025-12-31T00:00:00' })];
+    const { fixture, host } = await render({ siteCommissionAgreements: jest.fn(() => of(stored)), saveSiteCommissionAgreement: jest.fn() });
+    fixture.componentInstance.commissionSiteId = 1;
+    fixture.componentInstance.commissionEffectiveFrom = '2026-06-01';
+    fixture.detectChanges();
+
+    expect(host.querySelector('[data-testid="commission-run-together"]')).toBeNull();
+  });
+
+  it('explains per-transaction commission and several parties in the help text', async () => {
+    const { host } = await renderForm();
+
+    const help = host.querySelector('[data-testid="commission-help"]')!.textContent!;
+    expect(help).toContain('every completed sale counts once');
+    expect(help).toContain('Refunded and cancelled sales do not count');
+    expect(help).toContain('Several parties can be paid at one site');
   });
 });
