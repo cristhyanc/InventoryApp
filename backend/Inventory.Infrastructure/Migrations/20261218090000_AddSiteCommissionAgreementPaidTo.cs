@@ -1,5 +1,3 @@
-using Inventory.Infrastructure.Data;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -18,9 +16,14 @@ namespace Inventory.Infrastructure.Migrations
     /// start date are the duplicate the index refuses. The party is stored <c>NOT NULL</c> with an
     /// empty default precisely so that key keeps working - a nullable column would make SQLite treat
     /// every site-party row as distinct and stop refusing that duplicate.</para>
+    ///
+    /// <para>Its <c>[DbContext]</c>/<c>[Migration]</c> attributes and target model are in
+    /// <c>20261218090000_AddSiteCommissionAgreementPaidTo.Designer.cs</c>, added after the fact
+    /// from the model snapshot this migration's own commit recorded. The next migration's
+    /// <c>Down</c> needs that model: SQLite cannot drop a column in place, and EF Core rebuilds the
+    /// table from the previous migration's target model, so without it rolling back
+    /// <c>AddFeedbackInbox</c> failed.</para>
     /// </summary>
-    [DbContext(typeof(AppDbContext))]
-    [Migration("20261218090000_AddSiteCommissionAgreementPaidTo")]
     public partial class AddSiteCommissionAgreementPaidTo : Migration
     {
         /// <inheritdoc />

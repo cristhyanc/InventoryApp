@@ -13,14 +13,13 @@ namespace InventoryApi.Tests.Adapters.Persistence;
 /// routes already stored preserved and backfilled at revision 1, a fresh database migrating straight
 /// through, and a rollback that removes only what this migration added.
 ///
-/// <para>It also stands in for the designer file this migration does not have: the migration carries
-/// its <c>[DbContext]</c>/<c>[Migration]</c> attributes inline and builds no target model (see the
-/// migration's own remarks), so these tests are what prove the generated <c>Up</c> and <c>Down</c>
-/// SQL is right against a real SQLite database rather than a model snapshot.</para>
+/// <para>These tests prove the generated <c>Up</c> and <c>Down</c> SQL against a real SQLite
+/// database. The rollback depends on the previous migration's target model, because SQLite drops a
+/// column by rebuilding the table (see the migration's own remarks).</para>
 /// </summary>
 public class AddFeedbackInboxMigrationTests
 {
-    private const string PreviousMigration = "20261217013352_AddCustomerFeedback";
+    private const string PreviousMigration = "20261218090000_AddSiteCommissionAgreementPaidTo";
     private const string TargetMigration = "20261221041500_AddFeedbackInbox";
 
     private const string FeedbackTable = "CustomerFeedback";
