@@ -207,10 +207,19 @@ export class SiteCommissionsReportComponent implements OnInit {
     return isPerTransaction(party) || party.commissionType == null ? '—' : basisLabel(party.basis);
   }
 
-  /** Transactions for a per-transaction party, eligible sales for a percentage one. */
+  /**
+   * Charged transactions for a per-transaction party and eligible sales for a percentage one. A
+   * party whose terms changed during the period (no type from the API) shows every measure the API
+   * gave it, each labelled: the charged transactions when any sale was charged a fixed amount, and
+   * the eligible sales - which for a fixed amount are the charged sales' value - so neither is lost.
+   */
   partyMeasure(party: SiteCommissionParty): string {
-    if (isPerTransaction(party)) return `${party.chargedTransactionCount} transaction${party.chargedTransactionCount === 1 ? '' : 's'}`;
-    if (party.commissionType == null && party.chargedTransactionCount > 0 && party.eligibleSales === 0) return `${party.chargedTransactionCount} transactions`;
+    const transactions = `${party.chargedTransactionCount} transaction${party.chargedTransactionCount === 1 ? '' : 's'}`;
+    if (isPerTransaction(party)) return transactions;
+    if (party.commissionType == null) {
+      const eligible = `${this.money(party.eligibleSales)} eligible sales`;
+      return party.chargedTransactionCount > 0 ? `${transactions} charged · ${eligible}` : eligible;
+    }
     return this.money(party.eligibleSales);
   }
 

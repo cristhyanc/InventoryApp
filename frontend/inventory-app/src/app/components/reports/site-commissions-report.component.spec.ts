@@ -215,14 +215,17 @@ function party(overrides: Partial<SiteCommissionParty> = {}): SiteCommissionPart
   };
 }
 
-/** A Rebel-style site: the site paid $0.20 and JNV Vending $0.10 for each of 40 completed sales. */
+/**
+ * A Rebel-style site: the site paid $0.20 and JNV Vending $0.10 for each of 40 completed sales worth
+ * $160.00 - the API counts a charged sale's value as a per-transaction party's eligible sales.
+ */
 function rebelRow(overrides: Partial<SiteCommissionRow> = {}): SiteCommissionRow {
   return row({
     siteId: 2, siteName: 'Rebel', commissionType: 1, commissionRate: null, amountPerTransaction: 0.2,
     commissionDue: 12, chargedTransactionCount: 40,
     parties: [
-      party({ paidTo: 'Site', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, eligibleSales: 0, chargedTransactionCount: 40, commissionDue: 8 }),
-      party({ paidTo: 'JNV Vending', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, eligibleSales: 0, chargedTransactionCount: 40, commissionDue: 4 })
+      party({ paidTo: 'Site', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 8 }),
+      party({ paidTo: 'JNV Vending', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 4 })
     ],
     ...overrides
   });
@@ -267,7 +270,7 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
       commissionDue: 104,
       parties: [
         party({ paidTo: 'Site', commissionDue: 100 }),
-        party({ paidTo: 'JNV Vending', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, eligibleSales: 0, chargedTransactionCount: 40, commissionDue: 4 })
+        party({ paidTo: 'JNV Vending', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 4 })
       ]
     });
     const { fixture, host } = await render(undefined, report([mixed]));
@@ -289,22 +292,28 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
   /**
    * A party whose own amount changed during the period: the API reports one total and no single
    * amount, so the page names the amounts from the stored agreements and shows no per-amount figure.
+   * Realistic API figures: 20 sales at $0.10 and 20 at $0.20, worth $160.00, give 40 charged
+   * transactions, $160.00 eligible sales and $6.00 due - and the 40 must not be lost.
    */
+  const changedParty = () => party({ paidTo: 'JNV Vending', commissionType: null, commissionRate: null, basis: null, amountPerTransaction: null, eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 6 });
+  const changedRow = () => rebelRow({
+    parties: [
+      party({ paidTo: 'Site', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 8 }),
+      changedParty()
+    ],
+    commissionDue: 14
+  });
+  const changedAgreements: SiteCommissionAgreement[] = [
+    { id: 1, siteId: 2, effectiveFrom: '2026-01-01T00:00:00', effectiveTo: '2026-01-15T00:00:00', frequency: 1, commissionType: 1, amountPerTransaction: 0.1, paidTo: 'JNV Vending' },
+    { id: 2, siteId: 2, effectiveFrom: '2026-01-16T00:00:00', frequency: 1, commissionType: 1, amountPerTransaction: 0.2, paidTo: 'JNV Vending' },
+    { id: 3, siteId: 2, effectiveFrom: '2026-01-01T00:00:00', frequency: 1, commissionType: 1, amountPerTransaction: 0.2, paidTo: '' },
+    { id: 4, siteId: 2, effectiveFrom: '2025-01-01T00:00:00', effectiveTo: '2025-12-31T00:00:00', frequency: 1, commissionType: 1, amountPerTransaction: 0.05, paidTo: 'JNV Vending' }
+  ];
+  const changedMeasure = '40 transactions charged · $160.00 eligible sales';
+
   it('lists both amounts of a party whose amount changed during the period, with its commission', async () => {
-    const changed = rebelRow({
-      parties: [
-        party({ paidTo: 'Site', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, eligibleSales: 0, chargedTransactionCount: 40, commissionDue: 8 }),
-        party({ paidTo: 'JNV Vending', commissionType: null, commissionRate: null, basis: null, amountPerTransaction: null, eligibleSales: 0, chargedTransactionCount: 40, commissionDue: 6 })
-      ],
-      commissionDue: 14
-    });
-    const agreements: SiteCommissionAgreement[] = [
-      { id: 1, siteId: 2, effectiveFrom: '2026-01-01T00:00:00', effectiveTo: '2026-01-15T00:00:00', frequency: 1, commissionType: 1, amountPerTransaction: 0.1, paidTo: 'JNV Vending' },
-      { id: 2, siteId: 2, effectiveFrom: '2026-01-16T00:00:00', frequency: 1, commissionType: 1, amountPerTransaction: 0.2, paidTo: 'JNV Vending' },
-      { id: 3, siteId: 2, effectiveFrom: '2026-01-01T00:00:00', frequency: 1, commissionType: 1, amountPerTransaction: 0.2, paidTo: '' },
-      { id: 4, siteId: 2, effectiveFrom: '2025-01-01T00:00:00', effectiveTo: '2025-12-31T00:00:00', frequency: 1, commissionType: 1, amountPerTransaction: 0.05, paidTo: 'JNV Vending' }
-    ];
-    const { fixture, host } = await render(undefined, report([changed]), agreements);
+    const changed = changedRow();
+    const { fixture, host } = await render(undefined, report([changed]), changedAgreements);
     fixture.componentInstance.selected = changed;
     fixture.detectChanges();
 
@@ -318,15 +327,47 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
     expect(jnv[3]).toBe('$6.00');
   });
 
-  it('shows each party\'s transactions or eligible sales under its rate too, for the phone width where that column is hidden', async () => {
-    const { fixture, host } = await render(undefined, report([rebelRow()]));
-    fixture.componentInstance.selected = rebelRow();
-    fixture.detectChanges();
+  it('keeps the 40 charged transactions of a party whose amount changed in the summary, details, phone width and print', async () => {
+    const changed = changedRow();
+    const { fixture, host, component } = await render(undefined, report([changed]), changedAgreements);
 
+    const summary = Array.from(host.querySelectorAll('[data-testid="commission-party-row"]')).map(cellsOf)[1];
+    expect(summary[1]).toBe('JNV Vending');
+    expect(summary[4]).toBe(changedMeasure);
+    expect(summary[6]).toBe('$6.00');
+
+    component.selected = changed;
+    fixture.detectChanges();
     const breakdown = host.querySelector('[data-testid="commission-party-breakdown"]')!;
-    expect(breakdown.querySelector('th.hidden.sm\\:table-cell')?.textContent).toBe('Transactions or eligible sales');
-    expect(Array.from(breakdown.querySelectorAll('td .sm\\:hidden')).map(node => node.textContent?.trim()))
-      .toEqual(['40 transactions', '40 transactions']);
+    expect(cellsOf(breakdown.querySelectorAll('tbody tr')[1])[2]).toBe(changedMeasure);
+    expect(breakdown.querySelectorAll('tbody tr')[1].querySelector('.sm\\:hidden')?.textContent?.trim()).toBe(changedMeasure);
+
+    let printed = '';
+    const popup = { document: { write: (html: string) => (printed += html), close: () => undefined }, focus: () => undefined, print: () => undefined };
+    const open = jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+    component.printDetails();
+    open.mockRestore();
+    expect(printed).toContain(`<td>${changedMeasure}</td><td>$6.00</td>`);
+  });
+
+  it('shows both labelled measures for a party that moved from a percentage to a fixed amount', async () => {
+    // 10% of $100.00 eligible sales, then $0.20 on 20 charged sales worth $80.00: $14.00 in all.
+    const mixed = row({
+      commissionDue: 14,
+      parties: [party({ paidTo: 'Site', commissionType: null, commissionRate: null, basis: null, amountPerTransaction: null, eligibleSales: 180, chargedTransactionCount: 20, commissionDue: 14 })]
+    });
+    const { host } = await render(undefined, report([mixed]));
+
+    const cells = cellsOf(host.querySelector('tbody tr')!);
+    expect(cells[4]).toBe('20 transactions charged · $180.00 eligible sales');
+    expect(cells[5]).toBe('Changed during the period');
+  });
+
+  it('shows only labelled eligible sales for a party whose percentage rate changed', async () => {
+    const rateChanged = row({ parties: [party({ commissionType: null, commissionRate: null, basis: null, eligibleSales: 1000, chargedTransactionCount: 0 })] });
+    const { host } = await render(undefined, report([rateChanged]));
+
+    expect(cellsOf(host.querySelector('tbody tr')!)[4]).toBe('$1,000.00 eligible sales');
   });
 
   it('reads the stored agreements only when a party changed terms during the period', async () => {
@@ -337,7 +378,7 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
 
   it('shows a party whose subtotal is partial with the reason the API gave', async () => {
     const partial = rebelRow({
-      parties: [party({ paidTo: 'Site', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, chargedTransactionCount: 40, eligibleSales: 0, commissionDue: 8, isComplete: false, dataQuality: 'Site: some sales have no agreement.' })]
+      parties: [party({ paidTo: 'Site', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, chargedTransactionCount: 40, eligibleSales: 160, commissionDue: 8, isComplete: false, dataQuality: 'Site: some sales have no agreement.' })]
     });
     const { fixture, host } = await render(undefined, report([partial]));
     fixture.componentInstance.selected = partial;

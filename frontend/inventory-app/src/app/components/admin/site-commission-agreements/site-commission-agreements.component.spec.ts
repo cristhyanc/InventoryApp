@@ -589,8 +589,10 @@ describe('SiteCommissionAgreementsComponent per-transaction and Paid to (issue #
     const { host } = await renderForm();
 
     const help = host.querySelector('[data-testid="commission-help"]')!.textContent!;
-    expect(help).toContain('every completed sale counts once');
-    expect(help).toContain('Refunded and cancelled sales do not count');
+    // SiteCommissionCalculator.ChargesTransaction charges only a completed sale above $0.00.
+    expect(help).toContain('once for each completed card or cash sale worth more than $0.00');
+    expect(help).toContain('Sales of $0.00 or less, refunds and cancelled sales do not count');
+    expect(help).not.toContain('every completed sale');
     expect(help).toContain('Several parties can be paid at one site');
   });
 });

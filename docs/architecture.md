@@ -9000,7 +9000,7 @@ Nayax fee data is effective-dated and has two sources:
 
 The sources must not overlap for the same day. Ex-GST, GST, and GST-inclusive amounts remain separate.
 
-Site commissions use effective-dated agreements of one of two types (issue #1420): a **percentage** of sales on one of three bases - gross sales, card sales, or sales excluding GST - or a **fixed amount per transaction**, owed once for every completed sale the agreement covers, card and cash alike, except a completed sale worth $0.00. Missing coverage and overlaps remain visible quality/configuration failures. The absence of any agreement for a site is a valid zero-commission state. See [Per-transaction site commission agreements](#per-transaction-site-commission-agreements-issue-1420).
+Site commissions use effective-dated agreements of one of two types (issue #1420): a **percentage** of sales on one of three bases - gross sales, card sales, or sales excluding GST - or a **fixed amount per transaction**, owed once for every completed sale the agreement covers, card and cash alike, except a completed sale worth $0.00 or less (`SiteCommissionCalculator.ChargesTransaction` requires a sale above $0.00). Missing coverage and overlaps remain visible quality/configuration failures. The absence of any agreement for a site is a valid zero-commission state. See [Per-transaction site commission agreements](#per-transaction-site-commission-agreements-issue-1420).
 
 ### Bookkeeping data-quality diagnostics and calculation help (issue #476)
 

@@ -52,7 +52,7 @@ function dateOnly(value: string): string {
         <div class="card-body text-sm">
           <h2 id="commission-help-title" class="card-title">How site commission works</h2>
           <p class="mt-2"><strong>Percentage of sales</strong> pays a rate of the site's gross sales, card sales or sales ex GST.</p>
-          <p class="mt-2"><strong>Fixed amount per transaction</strong> pays the same amount for every completed sale, card or cash, and every completed sale counts once. Refunded and cancelled sales do not count, and no GST is added to the amount.</p>
+          <p class="mt-2"><strong>Fixed amount per transaction</strong> pays the same amount once for each completed card or cash sale worth more than $0.00. Sales of $0.00 or less, refunds and cancelled sales do not count, and no GST is added to the amount.</p>
           <p class="mt-2">Several parties can be paid at one site: add one agreement for each and name who it is paid to in <strong>Paid to</strong>. Leave Paid to blank for the site itself. The site's commission is the sum of every party's, and one party can have only one agreement covering a date.</p>
         </div>
       </section>
