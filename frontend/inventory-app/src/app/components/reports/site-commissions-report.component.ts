@@ -101,7 +101,7 @@ export class SiteCommissionsReportComponent implements OnInit {
    * and shows a site name, so it reads the endpoint that returns exactly those instead of the site
    * summaries, whose stock and revenue figures cost one Nayax read per machine in the fleet.
    */
-  sites: SiteListItem[] = []; agreements: SiteCommissionAgreement[] = []; report: SiteCommissionReport | null = null; selected: SiteCommissionRow | null = null;
+  sites: SiteListItem[] = []; agreements: SiteCommissionAgreement[] = []; private agreementsRequested = false; report: SiteCommissionReport | null = null; selected: SiteCommissionRow | null = null;
   /**
    * Set when the site list could not be read for a reason that is not an availability answer
    * (issue #728). Sites come from the live Nayax fleet, so a business with no provider has no site
@@ -162,11 +162,8 @@ export class SiteCommissionsReportComponent implements OnInit {
         : '';
     });
     this.load();
-    // The stored agreements only name the amounts of a party whose terms changed during the period
-    // (issue #1422); the report itself is complete without them, so a failed read changes nothing.
-    this.reports.siteCommissionAgreements().subscribe({ next: agreements => this.agreements = agreements, error: () => this.agreements = [] });
   }
-  load(): void { this.loading = true; this.error = ''; this.selected = null; this.reports.siteCommissions({ from: this.from, to: this.to }, this.siteId).subscribe({ next: report => { this.report = report; this.loading = false; }, error: () => { this.error = 'Unable to load site commissions.'; this.loading = false; } }); }
+  load(): void { this.loading = true; this.error = ''; this.selected = null; this.reports.siteCommissions({ from: this.from, to: this.to }, this.siteId).subscribe({ next: report => { this.report = report; this.loading = false; this.loadAgreementsForChangedTerms(report); }, error: () => { this.error = 'Unable to load site commissions.'; this.loading = false; } }); }
   selectPeriod(period: string): void { this.period = period; const now = this.businessToday(); const month = now.getMonth(); const year = now.getFullYear(); if (period === 'thisMonth') { this.from = this.date(new Date(year, month, 1)); this.to = this.date(now); } else if (period === 'lastMonth') { this.from = this.date(new Date(year, month - 1, 1)); this.to = this.date(new Date(year, month, 0)); } else if (period.includes('Quarter')) { const quarter = Math.floor(month / 3) + (period === 'lastQuarter' ? -1 : 0); this.from = this.date(new Date(year, quarter * 3, 1)); this.to = this.date(period === 'thisQuarter' ? now : new Date(year, quarter * 3 + 3, 0)); } else if (period === 'currentFy' || period === 'previousFy') { const startYear = year - (month < 6 ? 1 : 0) - (period === 'previousFy' ? 1 : 0); this.from = this.date(new Date(startYear, 6, 1)); this.to = this.date(period === 'currentFy' ? now : new Date(startYear + 1, 5, 30)); } }
   printDetails(): void {
     if (!this.selected) return;
@@ -186,6 +183,18 @@ export class SiteCommissionsReportComponent implements OnInit {
     popup.focus();
     popup.print();
   }
+  /**
+   * Reads the stored agreements only when a party's terms changed during the period (issue #1422):
+   * they are what names that party's amounts, and nothing else on this page needs them. The report
+   * is complete without them, so a failed read only leaves those amounts unnamed.
+   */
+  private loadAgreementsForChangedTerms(report: SiteCommissionReport): void {
+    const changed = report.rows.some(row => this.partiesOf(row).some(party => commissionTermsLabel(party) == null));
+    if (!changed || this.agreementsRequested) return;
+    this.agreementsRequested = true;
+    this.reports.siteCommissionAgreements().subscribe({ next: agreements => this.agreements = agreements, error: () => this.agreements = [] });
+  }
+
   /** Every party the API broke the site's commission down to (issue #1421); empty on an older API. */
   partiesOf(row: SiteCommissionRow): SiteCommissionParty[] { return row.parties ?? []; }
   hasSeveralParties(row: SiteCommissionRow): boolean { return this.partiesOf(row).length > 1; }
