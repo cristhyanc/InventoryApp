@@ -34,7 +34,8 @@ function report(rows: SiteCommissionRow[] = [row()]): SiteCommissionReport {
 
 /**
  * `SupportSessionService` is deliberately **not** provided here, and `ReportingService` is a stub
- * that answers the report and the agreements list (a read, issue #1422) and nothing else: the page
+ * that answers the report and the agreements list (a read the page makes only for a party whose terms
+ * changed, issue #1422) and nothing else: the page
  * makes no write call, so every test below would fail to construct the component if either came back.
  */
 async function render(
@@ -309,6 +310,12 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
     expect(jnv[1]).toContain('$0.20 per transaction from 16/01/2026');
     expect(jnv[1]).not.toContain('$0.05');
     expect(jnv[3]).toBe('$6.00');
+  });
+
+  it('reads the stored agreements only when a party changed terms during the period', async () => {
+    const { reporting } = await render(undefined, report([rebelRow()]));
+
+    expect(reporting.siteCommissionAgreements).not.toHaveBeenCalled();
   });
 
   it('shows a party whose subtotal is partial with the reason the API gave', async () => {
