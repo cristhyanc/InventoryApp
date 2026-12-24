@@ -1,0 +1,50 @@
+<div class="flex min-h-screen flex-col bg-rr-canvas font-rr text-rr-navy">
+  <!-- The offline indicator of issue #1391, reused as it is. -->
+  <app-offline-banner />
+
+  <header class="border-b border-rr-line bg-white">
+    <!-- The logo is not a link: leaving the page would lose a half-written draft. -->
+    <div class="mx-auto flex h-16 max-w-2xl items-center px-4 sm:px-6" data-testid="feedback-brand">
+      <app-brand-logo variant="full" [height]="32" />
+    </div>
+  </header>
+
+  <main class="flex-1 px-4 py-6 sm:px-6 sm:py-10">
+    <div class="mx-auto flex max-w-2xl flex-col gap-6">
+      <div>
+        <h1 class="m-0 text-2xl font-bold tracking-tight text-rr-navy sm:text-3xl" data-testid="feedback-title">Send feedback</h1>
+        @if (state === 'ready') {
+          <p class="m-0 mt-2 text-base text-rr-muted" data-testid="feedback-public-label">
+            About: <span class="font-semibold text-rr-navy">{{ publicLabel }}</span>
+          </p>
+        }
+      </div>
+
+      @switch (state) {
+        @case ('loading') {
+          <p class="m-0 text-sm text-rr-muted" role="status" aria-live="polite" data-testid="feedback-loading">{{ loadingMessage }}</p>
+        }
+        @case ('unavailable') {
+          <section class="rounded-2xl border border-rr-line bg-white p-5 sm:p-6" role="alert" data-testid="feedback-unavailable">
+            <h2 class="m-0 text-lg font-bold text-rr-navy">{{ unavailableMessage }}</h2>
+            <p class="m-0 mt-2 text-sm text-rr-muted">{{ unavailableHint }}</p>
+          </section>
+        }
+        @case ('error') {
+          <section class="rounded-2xl border border-rr-line bg-white p-5 sm:p-6" role="alert" data-testid="feedback-lookup-error">
+            <p class="m-0 text-sm text-rr-navy">{{ errorMessage }}</p>
+            <button type="button" class="rr-button-secondary mt-4" data-testid="feedback-lookup-retry" (click)="retry()">Try again</button>
+          </section>
+        }
+        @case ('offline') {
+          <p class="m-0 rounded-2xl border border-rr-line bg-white p-5 text-sm text-rr-navy" role="status" aria-live="polite" data-testid="feedback-lookup-offline">
+            {{ offlineMessage }}
+          </p>
+        }
+        @case ('ready') {
+          <app-feedback-form [token]="token" (unavailable)="onUnavailable()" />
+        }
+      }
+    </div>
+  </main>
+</div>

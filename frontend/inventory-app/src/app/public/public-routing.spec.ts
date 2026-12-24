@@ -101,9 +101,10 @@ describe('public root route (issue #954)', () => {
       // `auth`, `invite` and the design-system showcase were public before issue #954 (`sign-in`
       // carries only `signInPageGuard`, which is not an authentication guard); `home` is this
       // issue's. `privacy-policy` and `terms-of-use` are the public legal pages (issues #1190 and
-      // #1214), reachable by the same signed-out visitor `/home` already is.
+      // #1214), reachable by the same signed-out visitor `/home` already is. `feedback/:token` is the
+      // public customer feedback page a machine sticker opens (issue #1412).
       expect(unguardedPaths.sort()).toEqual(
-        ['__design-system/widgets', 'auth', 'home', 'invite', 'privacy-policy', 'terms-of-use'].sort()
+        ['__design-system/widgets', 'auth', 'feedback/:token', 'home', 'invite', 'privacy-policy', 'terms-of-use'].sort()
       );
     });
   });

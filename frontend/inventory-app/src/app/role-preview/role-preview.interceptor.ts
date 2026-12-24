@@ -30,7 +30,8 @@ function codeOf(error: HttpErrorResponse): string | undefined {
  * control surface are authorized by the configured Entra pair and by no business role, so
  * narrowing them to a business role could only refuse the very surface the preview is started
  * from - and a `non-api` request (a static asset, MSAL's own traffic, another origin) never did
- * either.
+ * either. Nor does a `public` one (issue #1412): the anonymous customer feedback routes name no
+ * business and read no role.
  *
  * **What comes back.** `read_only_role_preview` is the expected answer to pressing a write control
  * the previewed role is offered - they stay visible on purpose, so the preview is honest about
@@ -52,7 +53,7 @@ export const rolePreviewInterceptor: HttpInterceptorFn = (req, next) => {
   const toast = inject(ToastService);
 
   const kind = classifyMemberRequest(req.url, config.apiBaseUrl);
-  if (kind === 'non-api' || kind === 'platform-admin') {
+  if (kind === 'non-api' || kind === 'platform-admin' || kind === 'public') {
     return next(req);
   }
 

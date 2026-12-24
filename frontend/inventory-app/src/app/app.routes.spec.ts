@@ -1,4 +1,7 @@
-import { MsalGuard } from '@azure/msal-angular';
+import { MsalGuard, MsalService } from '@azure/msal-angular';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { CanActivateFn, Route, Router, provideRouter } from '@angular/router';
@@ -16,6 +19,9 @@ import { WelcomeComponent } from './access/welcome.component';
 import { ApplicationPendingComponent } from './access/application-pending.component';
 import { ApplicationRejectedComponent } from './access/application-rejected.component';
 import { routes } from './app.routes';
+import { FeedbackPageComponent } from './public/feedback/feedback-page.component';
+import { PUBLIC_LAYOUT_DATA } from './public/public-layout';
+import { ConfigService } from './services/config.service';
 import { signInPageGuard } from './auth/sign-in-page.guard';
 import { SignInComponent } from './auth/sign-in.component';
 import { PLAN_LOCKED_PATH } from './access/plan-lock';
@@ -896,5 +902,64 @@ describe('sign-in routing (issue #711)', () => {
 
     expect(routes.findIndex((candidate) => candidate.path === 'sign-in')).toBeLessThan(wildcard);
     expect(routes.findIndex((candidate) => candidate.path === 'auth')).toBeLessThan(wildcard);
+  });
+});
+
+describe('Public customer feedback route (issue #1412)', () => {
+  const FEEDBACK_PATH = 'feedback/:token';
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('carries no guard of any kind and asks for the public layout', () => {
+    const feedback = route(FEEDBACK_PATH);
+
+    expect(feedback.canActivate).toBeUndefined();
+    expect(feedback.canActivateChild).toBeUndefined();
+    expect(feedback.canMatch).toBeUndefined();
+    expect(feedback.canDeactivate).toBeUndefined();
+    expect(feedback.redirectTo).toBeUndefined();
+    expect(feedback.data).toEqual(PUBLIC_LAYOUT_DATA);
+    expect(feedback.title).toBe('Send feedback · Restockroo');
+  });
+
+  it('loads the feedback page and is declared above the wildcard', async () => {
+    await expect(loadedComponent(FEEDBACK_PATH)).resolves.toBe(FeedbackPageComponent);
+    expect(routes.indexOf(route(FEEDBACK_PATH))).toBeLessThan(routes.findIndex((candidate) => candidate.path === '**'));
+  });
+
+  /**
+   * Over the real route declarations: whoever is signed in - nobody, or a member - the address stays
+   * on the page, so nothing sends them to sign-in, onboarding or the dashboard, and a refresh (the
+   * same navigation from scratch) lands there again.
+   */
+  it.each([
+    ['signed out', []],
+    ['signed in', [{ homeAccountId: 'dana', username: 'dana@example.invalid' }]]
+  ])('opens %s, and again after a refresh, without redirecting anywhere', async (_name, accounts) => {
+    for (let load = 0; load < 2; load++) {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter(routes),
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          { provide: ConfigService, useValue: { apiBaseUrl: '/api' } },
+          {
+            provide: MsalService,
+            useValue: {
+              instance: { getAllAccounts: () => accounts, getActiveAccount: () => accounts[0] ?? null },
+              handleRedirectObservable: () => of(null)
+            }
+          }
+        ]
+      });
+
+      const harness = await RouterTestingHarness.create();
+      const page = await harness.navigateByUrl('/feedback/synthetic-token', FeedbackPageComponent);
+
+      expect(page).toBeInstanceOf(FeedbackPageComponent);
+      expect(TestBed.inject(Router).url).toBe('/feedback/synthetic-token');
+      TestBed.inject(HttpTestingController).expectOne('/api/public/feedback/lookup').flush({ publicLabel: 'Level 3' });
+    }
   });
 });

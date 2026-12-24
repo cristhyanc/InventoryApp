@@ -18,9 +18,24 @@
  *   the Super Admin support-session control surface (`/api/super-admin/support-sessions/*`, issue
  *   #550), all authorized by the configured Entra `(tid, oid)` pair and by no business role. A
  *   `403` is their expected answer for every ordinary member.
+ * - `public` - the API's anonymous surface, `/api/public/*` (issue #1412): today the two customer
+ *   feedback routes of issue #1425, which a member of the public calls from a machine sticker. They
+ *   name no business and read no identity, so they carry no support-session or role-preview header
+ *   (both interceptors pass them through untouched, exactly like `non-api`), and a refusal from them
+ *   says nothing about anybody's membership or role. MSAL attaches no token to them either; that is
+ *   the protected-resource map's own exclusion (`auth-config.ts`'s `buildProtectedResourceMap`).
  * - `non-api` - a static asset, another origin, or anything else outside the configured API base.
  */
-export type MemberRequestKind = 'member' | 'access-probe' | 'account-state-probe' | 'platform-admin' | 'non-api';
+export type MemberRequestKind =
+  | 'member'
+  | 'access-probe'
+  | 'account-state-probe'
+  | 'platform-admin'
+  | 'public'
+  | 'non-api';
+
+/** The anonymous surface's first segment, relative to the configured API base URL (issue #1412). */
+const PUBLIC_SEGMENT = 'public';
 
 /** `GET /api/me/access`, relative to the configured API base URL. */
 const ACCESS_PROBE_PATH = 'me/access';
@@ -152,6 +167,10 @@ export function classifyMemberRequest(url: string, apiBaseUrl: string): MemberRe
   const endpoint = requestSegments.slice(baseSegments.length);
   if (endpoint[0] === ASSETS_SEGMENT) {
     return 'non-api';
+  }
+
+  if (endpoint[0] === PUBLIC_SEGMENT) {
+    return 'public';
   }
 
   const endpointPath = endpoint.join('/');
