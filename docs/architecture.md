@@ -8747,8 +8747,9 @@ after an uncertain outcome (a dropped connection or a `5xx`), every field is dis
 **Send the same feedback again**, which resends that identical body, id included (waiting for the
 connection when offline). Editing comes back only after a definite refusal - a `400`, or a `429` to a
 body that never had an uncertain outcome (after one, a `429` proves nothing, because the API forgets
-earlier acceptances on restart) - and is never taken away when the device was offline before
-anything was sent. Send is disabled while sending and a second tap is ignored. A `429` says when to
+earlier acceptances on restart, so the form stays locked and says the first try may already have
+been saved and when to send the same feedback again, never that it was not sent) - and is never
+taken away when the device was offline before anything was sent. Send is disabled while sending and a second tap is ignored. A `429` says when to
 try again from `Retry-After` when the browser can read it; the API does not list that header in
 `Access-Control-Expose-Headers`, so a cross-origin deployment falls back to "try again in an hour",
 the longest the API's rolling-hour limits can make anybody wait.
