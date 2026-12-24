@@ -56,11 +56,39 @@ public sealed class GetSiteCommissionExportRows
 
     private const string DateFormat = "yyyy-MM-dd";
 
+    /// <summary>
+    /// The file's column headings, named once so that the heading a reader sees and the cell a line
+    /// fills are the same name and cannot drift apart as line kinds are added.
+    /// </summary>
+    private static class Column
+    {
+        public const string Line = "Line";
+        public const string SiteId = "SiteId";
+        public const string Site = "Site";
+        public const string PeriodStart = "PeriodStart";
+        public const string PeriodEnd = "PeriodEnd";
+        public const string PaidTo = "PaidTo";
+        public const string CommissionType = "CommissionType";
+        public const string CommissionRate = "CommissionRate";
+        public const string AmountPerTransaction = "AmountPerTransaction";
+        public const string CommissionBasis = "CommissionBasis";
+        public const string Transactions = "Transactions";
+        public const string GrossSales = "GrossSales";
+        public const string CardSales = "CardSales";
+        public const string CashSales = "CashSales";
+        public const string EligibleSales = "EligibleSales";
+        public const string ChargedTransactions = "ChargedTransactions";
+        public const string CommissionDue = "CommissionDue";
+        public const string DataQuality = "DataQuality";
+    }
+
     private static readonly string[] Header =
     [
-        "Line", "SiteId", "Site", "PeriodStart", "PeriodEnd", "PaidTo", "CommissionType",
-        "CommissionRate", "AmountPerTransaction", "CommissionBasis", "Transactions", "GrossSales",
-        "CardSales", "CashSales", "EligibleSales", "ChargedTransactions", "CommissionDue", "DataQuality"
+        Column.Line, Column.SiteId, Column.Site, Column.PeriodStart, Column.PeriodEnd, Column.PaidTo,
+        Column.CommissionType, Column.CommissionRate, Column.AmountPerTransaction,
+        Column.CommissionBasis, Column.Transactions, Column.GrossSales, Column.CardSales,
+        Column.CashSales, Column.EligibleSales, Column.ChargedTransactions, Column.CommissionDue,
+        Column.DataQuality
     ];
 
     public async Task<ReportExportTable> Handle(
@@ -77,9 +105,9 @@ public sealed class GetSiteCommissionExportRows
                 : string.Empty;
             rows.Add(Line(UnavailableLine, cells =>
             {
-                cells[Index("PeriodStart")] = report.From.ToString(DateFormat, CultureInfo.InvariantCulture);
-                cells[Index("PeriodEnd")] = report.To.ToString(DateFormat, CultureInfo.InvariantCulture);
-                cells[Index("DataQuality")] = reason;
+                cells[Index(Column.PeriodStart)] = report.From.ToString(DateFormat, CultureInfo.InvariantCulture);
+                cells[Index(Column.PeriodEnd)] = report.To.ToString(DateFormat, CultureInfo.InvariantCulture);
+                cells[Index(Column.DataQuality)] = reason;
             }));
             return new ReportExportTable(rows, "Commission");
         }
@@ -97,20 +125,21 @@ public sealed class GetSiteCommissionExportRows
             rows.Add(Line(SiteTotalLine, cells =>
             {
                 SiteCells(cells, site);
-                cells[Index("PaidTo")] = sole?.PaidTo ?? string.Empty;
-                cells[Index("CommissionType")] = sole?.CommissionType?.ToString() ?? string.Empty;
-                cells[Index("CommissionRate")] = Number(sole?.CommissionRate);
-                cells[Index("AmountPerTransaction")] = Number(sole?.AmountPerTransaction);
-                cells[Index("CommissionBasis")] = sole?.Basis?.ToString() ?? string.Empty;
-                cells[Index("Transactions")] = site.Machines.Sum(machine => machine.TransactionCount)
+                cells[Index(Column.PaidTo)] = sole?.PaidTo ?? string.Empty;
+                cells[Index(Column.CommissionType)] = sole?.CommissionType?.ToString() ?? string.Empty;
+                cells[Index(Column.CommissionRate)] = Number(sole?.CommissionRate);
+                cells[Index(Column.AmountPerTransaction)] = Number(sole?.AmountPerTransaction);
+                cells[Index(Column.CommissionBasis)] = sole?.Basis?.ToString() ?? string.Empty;
+                cells[Index(Column.Transactions)] = site.Machines.Sum(machine => machine.TransactionCount)
                     .ToString(CultureInfo.InvariantCulture);
-                cells[Index("GrossSales")] = Number(site.GrossSales);
-                cells[Index("CardSales")] = Number(site.CardSales);
-                cells[Index("CashSales")] = Number(site.CashSales);
-                cells[Index("EligibleSales")] = Number(site.EligibleSales);
-                cells[Index("ChargedTransactions")] = site.ChargedTransactionCount.ToString(CultureInfo.InvariantCulture);
-                cells[Index("CommissionDue")] = Number(site.CommissionDue);
-                cells[Index("DataQuality")] = site.DataQuality ?? string.Empty;
+                cells[Index(Column.GrossSales)] = Number(site.GrossSales);
+                cells[Index(Column.CardSales)] = Number(site.CardSales);
+                cells[Index(Column.CashSales)] = Number(site.CashSales);
+                cells[Index(Column.EligibleSales)] = Number(site.EligibleSales);
+                cells[Index(Column.ChargedTransactions)] =
+                    site.ChargedTransactionCount.ToString(CultureInfo.InvariantCulture);
+                cells[Index(Column.CommissionDue)] = Number(site.CommissionDue);
+                cells[Index(Column.DataQuality)] = site.DataQuality ?? string.Empty;
             }));
 
             foreach (var party in site.Parties)
@@ -118,18 +147,19 @@ public sealed class GetSiteCommissionExportRows
                 rows.Add(Line(PartyLine, cells =>
                 {
                     SiteCells(cells, site);
-                    cells[Index("PaidTo")] = party.PaidTo;
-                    cells[Index("CommissionType")] = party.CommissionType?.ToString() ?? string.Empty;
-                    cells[Index("CommissionRate")] = Number(party.CommissionRate);
-                    cells[Index("AmountPerTransaction")] = Number(party.AmountPerTransaction);
-                    cells[Index("CommissionBasis")] = party.Basis?.ToString() ?? string.Empty;
-                    cells[Index("EligibleSales")] = Number(party.EligibleSales);
-                    cells[Index("ChargedTransactions")] = party.ChargedTransactionCount.ToString(CultureInfo.InvariantCulture);
-                    cells[Index("CommissionDue")] = Number(party.CommissionDue);
+                    cells[Index(Column.PaidTo)] = party.PaidTo;
+                    cells[Index(Column.CommissionType)] = party.CommissionType?.ToString() ?? string.Empty;
+                    cells[Index(Column.CommissionRate)] = Number(party.CommissionRate);
+                    cells[Index(Column.AmountPerTransaction)] = Number(party.AmountPerTransaction);
+                    cells[Index(Column.CommissionBasis)] = party.Basis?.ToString() ?? string.Empty;
+                    cells[Index(Column.EligibleSales)] = Number(party.EligibleSales);
+                    cells[Index(Column.ChargedTransactions)] =
+                        party.ChargedTransactionCount.ToString(CultureInfo.InvariantCulture);
+                    cells[Index(Column.CommissionDue)] = Number(party.CommissionDue);
                     // A party whose own coverage is incomplete warns on its own line, so a partial
                     // subtotal is not read as a settled amount in a file either; the wording is the
                     // report's own, so the file and the screen say the same thing.
-                    cells[Index("DataQuality")] = party.DataQuality ?? string.Empty;
+                    cells[Index(Column.DataQuality)] = party.DataQuality ?? string.Empty;
                 }));
 
                 // One line per segment of that party (issue #1443): the terms, the dates of the
@@ -142,17 +172,19 @@ public sealed class GetSiteCommissionExportRows
                     rows.Add(Line(SegmentLine, cells =>
                     {
                         SiteCells(cells, site);
-                        cells[Index("PeriodStart")] = segment.From.ToString(DateFormat, CultureInfo.InvariantCulture);
-                        cells[Index("PeriodEnd")] = segment.To.ToString(DateFormat, CultureInfo.InvariantCulture);
-                        cells[Index("PaidTo")] = party.PaidTo;
-                        cells[Index("CommissionType")] = segment.CommissionType.ToString();
-                        cells[Index("CommissionRate")] = Number(segment.CommissionRate);
-                        cells[Index("AmountPerTransaction")] = Number(segment.AmountPerTransaction);
-                        cells[Index("CommissionBasis")] = segment.Basis?.ToString() ?? string.Empty;
-                        cells[Index("EligibleSales")] = Number(segment.EligibleSales);
-                        cells[Index("ChargedTransactions")] =
+                        cells[Index(Column.PeriodStart)] =
+                            segment.From.ToString(DateFormat, CultureInfo.InvariantCulture);
+                        cells[Index(Column.PeriodEnd)] =
+                            segment.To.ToString(DateFormat, CultureInfo.InvariantCulture);
+                        cells[Index(Column.PaidTo)] = party.PaidTo;
+                        cells[Index(Column.CommissionType)] = segment.CommissionType.ToString();
+                        cells[Index(Column.CommissionRate)] = Number(segment.CommissionRate);
+                        cells[Index(Column.AmountPerTransaction)] = Number(segment.AmountPerTransaction);
+                        cells[Index(Column.CommissionBasis)] = segment.Basis?.ToString() ?? string.Empty;
+                        cells[Index(Column.EligibleSales)] = Number(segment.EligibleSales);
+                        cells[Index(Column.ChargedTransactions)] =
                             segment.ChargedTransactionCount.ToString(CultureInfo.InvariantCulture);
-                        cells[Index("CommissionDue")] = Number(segment.CommissionDue);
+                        cells[Index(Column.CommissionDue)] = Number(segment.CommissionDue);
                     }));
                 }
             }
@@ -163,10 +195,10 @@ public sealed class GetSiteCommissionExportRows
 
     private static void SiteCells(string[] cells, SiteCommissionReportRow site)
     {
-        cells[Index("SiteId")] = site.SiteId.ToString(CultureInfo.InvariantCulture);
-        cells[Index("Site")] = site.SiteName;
-        cells[Index("PeriodStart")] = site.PeriodStart.ToString(DateFormat, CultureInfo.InvariantCulture);
-        cells[Index("PeriodEnd")] = site.PeriodEnd.ToString(DateFormat, CultureInfo.InvariantCulture);
+        cells[Index(Column.SiteId)] = site.SiteId.ToString(CultureInfo.InvariantCulture);
+        cells[Index(Column.Site)] = site.SiteName;
+        cells[Index(Column.PeriodStart)] = site.PeriodStart.ToString(DateFormat, CultureInfo.InvariantCulture);
+        cells[Index(Column.PeriodEnd)] = site.PeriodEnd.ToString(DateFormat, CultureInfo.InvariantCulture);
     }
 
     private static List<string> Line(string line, Action<string[]> fill)
