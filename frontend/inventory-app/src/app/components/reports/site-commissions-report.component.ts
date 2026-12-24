@@ -3,10 +3,10 @@ import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SiteListItem } from '../../models/models';
 import {
-  ReportingService, SiteCommissionAgreement, SiteCommissionParty, SiteCommissionReport, SiteCommissionRow
+  ReportingService, SiteCommissionParty, SiteCommissionReport, SiteCommissionRow, SiteCommissionTermSegment
 } from '../../services/reporting.service';
 import {
-  SITE_PARTY_NAME, basisLabel, commissionTermsLabel, isPerTransaction, isSameParty
+  SITE_PARTY_NAME, basisLabel, commissionTermsLabel, isPerTransaction
 } from '../../features/reports/shared/commission-terms';
 
 /** `2026-12-01T00:00:00` -> `01/12/2026`, read off the calendar date the API stores. */
@@ -53,10 +53,10 @@ import { todaysBusinessDate } from '../../formatting/business-time-zone';
       @if (hasSeveralParties(row)) {
         <tr class="table-row" data-testid="commission-site-total"><td class="table-cell">{{ row.siteName }}</td><td class="table-cell">{{ partiesOf(row).length }} parties</td><td class="table-cell">{{ row.frequency }}</td><td class="table-cell">—</td><td class="table-cell">—</td><td class="table-cell">Several agreements</td><td class="table-cell"><strong>{{ money(row.commissionDue) }}</strong><span class="sr-only"> site total</span></td><td class="table-cell"><button type="button" class="btn btn-link" (click)="selected = row">Details</button></td></tr>
         @for (party of partiesOf(row); track party.paidTo) {
-          <tr class="table-row" data-testid="commission-party-row"><td class="table-cell"><span class="sr-only">{{ row.siteName }}, </span></td><td class="table-cell pl-6">{{ party.paidTo }}</td><td class="table-cell"></td><td class="table-cell">{{ partyBasis(party) }}</td><td class="table-cell">{{ partyMeasure(party) }}</td><td class="table-cell">{{ partyTerms(party) }}</td><td class="table-cell">{{ money(party.commissionDue) }}</td><td class="table-cell"></td></tr>
+          <tr class="table-row" data-testid="commission-party-row"><td class="table-cell"><span class="sr-only">{{ row.siteName }}, </span></td><td class="table-cell pl-6">{{ party.paidTo }}</td><td class="table-cell"></td><td class="table-cell">{{ partyBasis(party) }}</td><td class="table-cell">{{ partyMeasure(party) }}</td><td class="table-cell">{{ partyTerms(party) }}@for (line of termSegmentLines(party); track $index) {<div class="value-muted">{{ line }}</div>}</td><td class="table-cell">{{ money(party.commissionDue) }}</td><td class="table-cell"></td></tr>
         }
       } @else {
-        <tr class="table-row"><td class="table-cell">{{ row.siteName }}</td><td class="table-cell">{{ singlePaidTo(row) }}</td><td class="table-cell">{{ row.frequency }}</td><td class="table-cell">{{ singleBasis(row) }}</td><td class="table-cell">{{ singleMeasure(row) }}</td><td class="table-cell">{{ singleTerms(row) }}</td><td class="table-cell">{{ money(row.commissionDue) }}</td><td class="table-cell"><button type="button" class="btn btn-link" (click)="selected = row">Details</button></td></tr>
+        <tr class="table-row"><td class="table-cell">{{ row.siteName }}</td><td class="table-cell">{{ singlePaidTo(row) }}</td><td class="table-cell">{{ row.frequency }}</td><td class="table-cell">{{ singleBasis(row) }}</td><td class="table-cell">{{ singleMeasure(row) }}</td><td class="table-cell">{{ singleTerms(row) }}@for (line of singleTermSegmentLines(row); track $index) {<div class="value-muted">{{ line }}</div>}</td><td class="table-cell">{{ money(row.commissionDue) }}</td><td class="table-cell"><button type="button" class="btn btn-link" (click)="selected = row">Details</button></td></tr>
       }
     }</tbody></table></div>
     @if (selected) {
@@ -71,7 +71,7 @@ import { todaysBusinessDate } from '../../formatting/business-time-zone';
             <h3 class="card-title mt-5">Commission by party</h3>
             <div class="overflow-x-auto"><table class="table mt-2" data-testid="commission-party-breakdown"><thead class="table-head"><tr><th scope="col" class="table-cell">Paid to</th><th scope="col" class="table-cell">Rate or amount</th><th scope="col" class="table-cell table-num hidden sm:table-cell">Transactions or eligible sales</th><th scope="col" class="table-cell table-num">Commission Due</th></tr></thead><tbody>
               @for (party of partiesOf(selected); track party.paidTo) {
-                <tr class="table-row"><td class="table-cell">{{ party.paidTo }}</td><td class="table-cell">{{ partyTerms(party) }}@for (change of termChanges(selected, party); track $index) {<div class="value-muted">{{ change }}</div>}<div class="value-muted sm:hidden">{{ partyMeasure(party) }}</div></td><td class="table-cell table-num hidden sm:table-cell">{{ partyMeasure(party) }}</td><td class="table-cell table-num">{{ money(party.commissionDue) }}@if (party.dataQuality) {<div class="text-md-warning-text">{{ party.dataQuality }}</div>}</td></tr>
+                <tr class="table-row"><td class="table-cell">{{ party.paidTo }}</td><td class="table-cell">{{ partyTerms(party) }}@for (line of termSegmentLines(party); track $index) {<div class="value-muted">{{ line }}</div>}<div class="value-muted sm:hidden">{{ partyMeasure(party) }}</div></td><td class="table-cell table-num hidden sm:table-cell">{{ partyMeasure(party) }}</td><td class="table-cell table-num">{{ money(party.commissionDue) }}@if (party.dataQuality) {<div class="text-md-warning-text">{{ party.dataQuality }}</div>}</td></tr>
               }
               <tr class="table-row font-semibold"><td class="table-cell">Site total</td><td class="table-cell"></td><td class="table-cell hidden sm:table-cell"></td><td class="table-cell table-num">{{ money(selected.commissionDue) }}</td></tr>
             </tbody></table></div>
@@ -101,7 +101,7 @@ export class SiteCommissionsReportComponent implements OnInit {
    * and shows a site name, so it reads the endpoint that returns exactly those instead of the site
    * summaries, whose stock and revenue figures cost one Nayax read per machine in the fleet.
    */
-  sites: SiteListItem[] = []; agreements: SiteCommissionAgreement[] = []; private agreementsRequested = false; report: SiteCommissionReport | null = null; selected: SiteCommissionRow | null = null;
+  sites: SiteListItem[] = []; report: SiteCommissionReport | null = null; selected: SiteCommissionRow | null = null;
   /**
    * Set when the site list could not be read for a reason that is not an availability answer
    * (issue #728). Sites come from the live Nayax fleet, so a business with no provider has no site
@@ -163,7 +163,7 @@ export class SiteCommissionsReportComponent implements OnInit {
     });
     this.load();
   }
-  load(): void { this.loading = true; this.error = ''; this.selected = null; this.reports.siteCommissions({ from: this.from, to: this.to }, this.siteId).subscribe({ next: report => { this.report = report; this.loading = false; this.loadAgreementsForChangedTerms(report); }, error: () => { this.error = 'Unable to load site commissions.'; this.loading = false; } }); }
+  load(): void { this.loading = true; this.error = ''; this.selected = null; this.reports.siteCommissions({ from: this.from, to: this.to }, this.siteId).subscribe({ next: report => { this.report = report; this.loading = false; }, error: () => { this.error = 'Unable to load site commissions.'; this.loading = false; } }); }
   selectPeriod(period: string): void { this.period = period; const now = this.businessToday(); const month = now.getMonth(); const year = now.getFullYear(); if (period === 'thisMonth') { this.from = this.date(new Date(year, month, 1)); this.to = this.date(now); } else if (period === 'lastMonth') { this.from = this.date(new Date(year, month - 1, 1)); this.to = this.date(new Date(year, month, 0)); } else if (period.includes('Quarter')) { const quarter = Math.floor(month / 3) + (period === 'lastQuarter' ? -1 : 0); this.from = this.date(new Date(year, quarter * 3, 1)); this.to = this.date(period === 'thisQuarter' ? now : new Date(year, quarter * 3 + 3, 0)); } else if (period === 'currentFy' || period === 'previousFy') { const startYear = year - (month < 6 ? 1 : 0) - (period === 'previousFy' ? 1 : 0); this.from = this.date(new Date(startYear, 6, 1)); this.to = this.date(period === 'currentFy' ? now : new Date(startYear + 1, 5, 30)); } }
   printDetails(): void {
     if (!this.selected) return;
@@ -171,7 +171,7 @@ export class SiteCommissionsReportComponent implements OnInit {
     const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]!));
     const money = (value: number) => this.money(value);
     const machines = row.machines.map(machine => `<tr><td>${escape(machine.machineName)}</td><td>${machine.transactionCount}</td><td>${money(machine.grossSales)}</td><td>${money(machine.commissionDue)}</td></tr>`).join('');
-    const parties = this.partiesOf(row).map(party => `<tr><td>${escape(party.paidTo)}</td><td>${escape([this.partyTerms(party), ...this.termChanges(row, party)].join('; '))}</td><td>${escape(this.partyMeasure(party))}</td><td>${money(party.commissionDue)}</td></tr>`).join('');
+    const parties = this.partiesOf(row).map(party => `<tr><td>${escape(party.paidTo)}</td><td>${escape([this.partyTerms(party), ...this.termSegmentLines(party)].join('; '))}</td><td>${escape(this.partyMeasure(party))}</td><td>${money(party.commissionDue)}</td></tr>`).join('');
     const partySection = parties
       ? `<h2>Commission by party</h2><table><thead><tr><th>Paid to</th><th>Rate or amount</th><th>Transactions or eligible sales</th><th>Commission Due</th></tr></thead><tbody>${parties}<tr><td><strong>Site total</strong></td><td></td><td></td><td><strong>${money(row.commissionDue)}</strong></td></tr></tbody></table>`
       : '';
@@ -182,17 +182,6 @@ export class SiteCommissionsReportComponent implements OnInit {
     popup.document.close();
     popup.focus();
     popup.print();
-  }
-  /**
-   * Reads the stored agreements only when a party's terms changed during the period (issue #1422):
-   * they are what names that party's amounts, and nothing else on this page needs them. The report
-   * is complete without them, so a failed read only leaves those amounts unnamed.
-   */
-  private loadAgreementsForChangedTerms(report: SiteCommissionReport): void {
-    const changed = report.rows.some(row => this.partiesOf(row).some(party => commissionTermsLabel(party) == null));
-    if (!changed || this.agreementsRequested) return;
-    this.agreementsRequested = true;
-    this.reports.siteCommissionAgreements().subscribe({ next: agreements => this.agreements = agreements, error: () => this.agreements = [] });
   }
 
   /** Every party the API broke the site's commission down to (issue #1421); empty on an older API. */
@@ -239,25 +228,30 @@ export class SiteCommissionsReportComponent implements OnInit {
   }
 
   /**
-   * For a party whose terms changed during the period, each of its stored agreements that covered
-   * part of it - "$0.10 per transaction from 01/12/2026 to 14/12/2026" - read from the agreements
-   * list (issue #1422). The API reports that party's commission as one total, so no per-amount
-   * figure is shown or calculated here.
+   * Each set of terms a party was charged on, when it was charged on more than one (issue #1443):
+   * "$0.10 per transaction from 01/12/2026 to 15/12/2026 · $1.00" - the amount, the dates of the
+   * period it covered and **its own commission**, all from the API's own segments. The page no
+   * longer reads the stored agreements to name them, and calculates nothing: each figure here is a
+   * figure the report published.
+   *
+   * <para>A party charged on one set of terms returns nothing, because its single amount is already
+   * shown beside it and its commission is the party's own total - so a site paid one agreement reads
+   * exactly as it did.</para>
    */
-  termChanges(row: SiteCommissionRow, party: SiteCommissionParty): string[] {
-    if (commissionTermsLabel(party) != null) return [];
-    const periodStart = row.periodStart.slice(0, 10);
-    const periodEnd = row.periodEnd.slice(0, 10);
-    return this.agreements
-      .filter(agreement => agreement.siteId === row.siteId && isSameParty(agreement.paidTo, party.paidTo)
-        && agreement.effectiveFrom.slice(0, 10) <= periodEnd
-        && (!agreement.effectiveTo || agreement.effectiveTo.slice(0, 10) >= periodStart))
-      .sort((first, second) => first.effectiveFrom.localeCompare(second.effectiveFrom))
-      .map(agreement => {
-        const terms = commissionTermsLabel(agreement) ?? '—';
-        const to = agreement.effectiveTo ? ` to ${displayDate(agreement.effectiveTo)}` : '';
-        return `${terms} from ${displayDate(agreement.effectiveFrom)}${to}`;
-      });
+  termSegmentLines(party: SiteCommissionParty | undefined): string[] {
+    const segments = party?.segments ?? [];
+    if (segments.length < 2) return [];
+    return segments.map(segment => this.segmentLine(segment));
+  }
+
+  /** The same lines for the single-party row of the summary table. */
+  singleTermSegmentLines(row: SiteCommissionRow): string[] {
+    return this.termSegmentLines(this.partiesOf(row)[0]);
+  }
+
+  private segmentLine(segment: SiteCommissionTermSegment): string {
+    const terms = commissionTermsLabel(segment, 2) ?? '—';
+    return `${terms} from ${displayDate(segment.from)} to ${displayDate(segment.to)} · ${this.money(segment.commissionDue)}`;
   }
 
   money(value: number): string { return new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' }).format(value); }

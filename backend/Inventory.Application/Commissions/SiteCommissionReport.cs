@@ -37,6 +37,50 @@ public sealed record SiteCommissionProductReportRow(
     decimal TotalSales);
 
 /// <summary>
+/// One stretch of a party's own terms within the period, with what those terms charged (issue #1443).
+///
+/// <para>A party whose amount per transaction (or rate) changed during the period is owed commission
+/// under each of them - JNV Vending at $0.10 until 15 December and $0.20 from 16 December - and
+/// <see cref="SiteCommissionPartyReportRow.CommissionDue"/> alone cannot say which part is which. One
+/// segment is one set of terms: a party with one set of terms has exactly one segment, and its
+/// figures are the party's own.</para>
+///
+/// <para>Segments are keyed by the <em>terms</em> rather than by the agreement that carried them, so
+/// the party's own type, rate, basis and amount are reportable exactly when there is one segment. Two
+/// agreements with identical terms - the same amount restarted after a break - are therefore one
+/// segment spanning both, and the party's own gap warning is what says its coverage was not
+/// continuous.</para>
+/// </summary>
+/// <param name="CommissionType">How this segment's terms charge: a percentage or a fixed amount.</param>
+/// <param name="CommissionRate">The rate of a percentage segment; <see langword="null"/> otherwise.</param>
+/// <param name="Basis">The basis of a percentage segment; <see langword="null"/> otherwise.</param>
+/// <param name="AmountPerTransaction">
+/// The amount a per-transaction segment is paid for every charged sale; <see langword="null"/>
+/// otherwise.
+/// </param>
+/// <param name="From">
+/// The first date of the period these terms cover, clamped to the report's own period: a segment never
+/// names a date outside the report.
+/// </param>
+/// <param name="To">The last date of the period these terms cover, clamped the same way.</param>
+/// <param name="EligibleSales">The sales this segment's commission is measured on.</param>
+/// <param name="ChargedTransactionCount">
+/// How many sales this segment was paid a per-transaction amount for; <c>0</c> for a percentage
+/// segment.
+/// </param>
+/// <param name="CommissionDue">What these terms owe for the dates they covered.</param>
+public sealed record SiteCommissionTermSegmentReportRow(
+    CommissionType CommissionType,
+    decimal? CommissionRate,
+    CommissionBasis? Basis,
+    decimal? AmountPerTransaction,
+    DateTime From,
+    DateTime To,
+    decimal EligibleSales,
+    int ChargedTransactionCount,
+    decimal CommissionDue);
+
+/// <summary>
 /// What one party is owed for a site's sales in the period (issue #1421). A site may be paid several
 /// parties at once - $0.10 per transaction to JNV Vending and $0.20 to the site itself - and the
 /// site's <see cref="SiteCommissionReportRow.CommissionDue"/> is the sum of these rows.
@@ -98,6 +142,16 @@ public sealed record SiteCommissionPartyReportRow(
     /// incomplete coverage never makes another party's row incomplete.
     /// </summary>
     public bool IsComplete => !HasConfigurationGap && !HasOverlap;
+
+    /// <summary>
+    /// This party's commission split by the terms it was charged on (issue #1443), earliest dates
+    /// first. <see cref="CommissionDue"/>, <see cref="EligibleSales"/> and
+    /// <see cref="ChargedTransactionCount"/> are the sums of these segments, and a party with one set
+    /// of terms has exactly one segment carrying the party's own figures - so
+    /// <see cref="CommissionType"/>, <see cref="CommissionRate"/>, <see cref="Basis"/> and
+    /// <see cref="AmountPerTransaction"/> are reportable exactly when there is one segment here.
+    /// </summary>
+    public IReadOnlyList<SiteCommissionTermSegmentReportRow> Segments { get; init; } = [];
 
     /// <summary>
     /// Why this party's amount is partial, and <see langword="null"/> when it is complete - the one
@@ -172,6 +226,11 @@ public sealed record SiteCommissionReportRow(
     /// coverage resolved on no date at all has no row here and is named in
     /// <see cref="DataQuality"/> instead; <see cref="HasConfigurationGap"/> and
     /// <see cref="HasOverlap"/> keep describing the site's combined figure.</para>
+    ///
+    /// <para>Each row is itself split into
+    /// <see cref="SiteCommissionPartyReportRow.Segments"/> (issue #1443), one per set of terms that
+    /// party was charged on, so a party whose amount per transaction changed during the period is
+    /// read under each amount rather than as one figure with no terms.</para>
     /// </summary>
     public IReadOnlyList<SiteCommissionPartyReportRow> Parties { get; init; } = [];
 }
