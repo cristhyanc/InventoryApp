@@ -131,7 +131,20 @@ public sealed class SiteCommissionsController : ControllerBase
                     IsComplete = party.IsComplete,
                     HasConfigurationGap = party.HasConfigurationGap,
                     HasOverlap = party.HasOverlap,
-                    DataQuality = party.DataQuality
+                    DataQuality = party.DataQuality,
+                    // What each set of this party's terms charged, and over which dates (issue
+                    // #1443): a party whose amount changed mid-period is owed under each amount, and
+                    // its own figures are the sum of these.
+                    Segments = party.Segments.Select(segment => new SiteCommissionTermSegmentDto(
+                        segment.CommissionType,
+                        segment.CommissionRate,
+                        segment.Basis,
+                        segment.AmountPerTransaction,
+                        segment.From,
+                        segment.To,
+                        segment.EligibleSales,
+                        segment.ChargedTransactionCount,
+                        segment.CommissionDue)).ToList()
                 }).ToList()
             }).ToList())
         {

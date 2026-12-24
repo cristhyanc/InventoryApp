@@ -194,7 +194,7 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
                         effectiveTerms.Add((agreement.CommissionType, agreement.CommissionRate, agreement.AmountPerTransaction));
                         var partyKey = SiteCommissionParty.Key(agreement.PaidTo);
                         if (!parties.TryGetValue(partyKey, out var party))
-                            parties[partyKey] = party = new SiteCommissionPartyAccumulator(agreement.PaidTo);
+                            parties[partyKey] = party = new SiteCommissionPartyAccumulator(agreement.PaidTo, from, to);
                         party.Add(agreement, sale.SettlementValue, paymentType);
                         machineDue += SiteCommissionCalculator.CommissionAmount(
                             agreement, sale.SettlementValue, paymentType);
@@ -311,35 +311,44 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
     }
 
     /// <summary>
-    /// One party's running total while a site's sales are walked (issue #1421). It carries the terms
-    /// it was charged on only while they are one set of terms: a party whose own agreement changed
-    /// mid-period has no single rate or amount to report, and reports none rather than one of the
-    /// two.
+    /// One party's running total while a site's sales are walked (issue #1421), kept as one
+    /// <see cref="TermSegmentAccumulator"/> per set of terms it was charged on (issue #1443). It
+    /// carries the terms themselves only while they are one set: a party whose own agreement changed
+    /// mid-period has no single rate or amount to report, and reports none rather than one of the two
+    /// - the segments below are where each amount and its own commission are read.
+    ///
+    /// <para>Every figure the party reports is the sum of its segments, by construction: one sale
+    /// charged by one agreement is added to exactly one segment, so the subtotal and the breakdown
+    /// cannot drift apart.</para>
     /// </summary>
     private sealed class SiteCommissionPartyAccumulator
     {
-        private readonly HashSet<(CommissionType Type, decimal? Rate, CommissionBasis? Basis, decimal? Amount)> _terms = [];
+        private readonly Dictionary<CommissionTerms, TermSegmentAccumulator> _segments = [];
+        private readonly DateTime _from;
+        private readonly DateTime _to;
 
-        public SiteCommissionPartyAccumulator(string paidTo) => PaidTo = SiteCommissionParty.DisplayName(paidTo);
+        /// <param name="paidTo">The party's stored Paid to.</param>
+        /// <param name="from">The period's first business date, which a segment is clamped to.</param>
+        /// <param name="to">The period's last business date, which a segment is clamped to.</param>
+        public SiteCommissionPartyAccumulator(string paidTo, DateTime from, DateTime to)
+        {
+            PaidTo = SiteCommissionParty.DisplayName(paidTo);
+            _from = from;
+            _to = to;
+        }
 
         /// <summary>The party's name as it is shown - "Site" for the site itself.</summary>
         public string PaidTo { get; }
 
         public bool IsSite => string.Equals(PaidTo, SiteCommissionParty.SiteDisplayName, StringComparison.Ordinal);
 
-        private decimal EligibleSales { get; set; }
-
-        private int ChargedTransactionCount { get; set; }
-
-        private decimal CommissionDue { get; set; }
-
         public void Add(CommissionAgreement agreement, decimal sale, NayaxPaymentType paymentType)
         {
-            _terms.Add((agreement.CommissionType, agreement.CommissionRate, agreement.Basis, agreement.AmountPerTransaction));
-            EligibleSales += SiteCommissionCalculator.EligibleSales(agreement, sale, paymentType);
-            CommissionDue += SiteCommissionCalculator.CommissionAmount(agreement, sale, paymentType);
-            if (SiteCommissionCalculator.ChargesTransaction(agreement, sale))
-                ChargedTransactionCount++;
+            var terms = new CommissionTerms(
+                agreement.CommissionType, agreement.CommissionRate, agreement.Basis, agreement.AmountPerTransaction);
+            if (!_segments.TryGetValue(terms, out var segment))
+                _segments[terms] = segment = new TermSegmentAccumulator(terms);
+            segment.Add(agreement, sale, paymentType, _from, _to);
         }
 
         /// <param name="problems">
@@ -349,22 +358,81 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
         /// </param>
         public SiteCommissionPartyReportRow ToRow(PartyCoverageProblems? problems)
         {
-            var isOneSetOfTerms = _terms.Count == 1;
-            var terms = _terms.FirstOrDefault();
+            var segments = _segments.Values
+                .OrderBy(segment => segment.From)
+                .ThenBy(segment => segment.To)
+                .Select(segment => segment.ToRow())
+                .ToList();
+            var isOneSetOfTerms = segments.Count == 1;
             return new SiteCommissionPartyReportRow(
                 PaidTo,
-                isOneSetOfTerms ? terms.Type : null,
-                isOneSetOfTerms ? terms.Rate : null,
-                isOneSetOfTerms ? terms.Basis : null,
-                isOneSetOfTerms ? terms.Amount : null,
-                EligibleSales,
-                ChargedTransactionCount,
-                CommissionDue)
+                isOneSetOfTerms ? segments[0].CommissionType : null,
+                isOneSetOfTerms ? segments[0].CommissionRate : null,
+                isOneSetOfTerms ? segments[0].Basis : null,
+                isOneSetOfTerms ? segments[0].AmountPerTransaction : null,
+                segments.Sum(segment => segment.EligibleSales),
+                segments.Sum(segment => segment.ChargedTransactionCount),
+                segments.Sum(segment => segment.CommissionDue))
             {
                 HasConfigurationGap = problems?.HasConfigurationGap ?? false,
                 HasOverlap = problems?.HasOverlap ?? false,
+                Segments = segments,
             };
         }
+    }
+
+    /// <summary>
+    /// One set of commission terms (issue #1443): the type, the rate, the basis and the amount per
+    /// transaction, which is what makes two agreements one segment or two.
+    /// </summary>
+    private readonly record struct CommissionTerms(
+        CommissionType Type,
+        decimal? Rate,
+        CommissionBasis? Basis,
+        decimal? Amount);
+
+    /// <summary>
+    /// One party's running total for one set of terms (issue #1443), with the dates of the period
+    /// those terms covered - the covering agreements' own effective dates clamped to the report's
+    /// period, so a segment never names a date outside the report and never depends on which of those
+    /// dates happened to have a sale.
+    /// </summary>
+    private sealed class TermSegmentAccumulator
+    {
+        private readonly CommissionTerms _terms;
+
+        public TermSegmentAccumulator(CommissionTerms terms) => _terms = terms;
+
+        public DateTime From { get; private set; } = DateTime.MaxValue;
+
+        public DateTime To { get; private set; } = DateTime.MinValue;
+
+        private decimal EligibleSales { get; set; }
+
+        private int ChargedTransactionCount { get; set; }
+
+        private decimal CommissionDue { get; set; }
+
+        public void Add(
+            CommissionAgreement agreement,
+            decimal sale,
+            NayaxPaymentType paymentType,
+            DateTime periodFrom,
+            DateTime periodTo)
+        {
+            var from = agreement.EffectiveFrom.Date > periodFrom ? agreement.EffectiveFrom.Date : periodFrom;
+            var to = agreement.EffectiveTo?.Date is { } end && end < periodTo ? end : periodTo;
+            if (from < From) From = from;
+            if (to > To) To = to;
+            EligibleSales += SiteCommissionCalculator.EligibleSales(agreement, sale, paymentType);
+            CommissionDue += SiteCommissionCalculator.CommissionAmount(agreement, sale, paymentType);
+            if (SiteCommissionCalculator.ChargesTransaction(agreement, sale))
+                ChargedTransactionCount++;
+        }
+
+        public SiteCommissionTermSegmentReportRow ToRow() =>
+            new(_terms.Type, _terms.Rate, _terms.Basis, _terms.Amount, From, To,
+                EligibleSales, ChargedTransactionCount, CommissionDue);
     }
 
     /// <summary>

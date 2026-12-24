@@ -327,12 +327,16 @@ public class MultiPartySiteCommissionTests
         string Cell(IReadOnlyList<string> exported, string column) => exported[header.IndexOf(column)];
 
         var sitePartyLine = Assert.Single(
-            table.Rows.Skip(1), exported => Cell(exported, "PaidTo") == "Site");
+            table.Rows.Skip(1),
+            exported => Cell(exported, "Line") == GetSiteCommissionExportRows.PartyLine
+                && Cell(exported, "PaidTo") == "Site");
         Assert.Equal(string.Empty, Cell(sitePartyLine, "DataQuality"));
         Assert.Equal("0.6", Cell(sitePartyLine, "CommissionDue"));
 
         var jnvPartyLine = Assert.Single(
-            table.Rows.Skip(1), exported => Cell(exported, "PaidTo") == Jnv);
+            table.Rows.Skip(1),
+            exported => Cell(exported, "Line") == GetSiteCommissionExportRows.PartyLine
+                && Cell(exported, "PaidTo") == Jnv);
         Assert.Equal(SiteCommissionPartyReportRow.ConfigurationGapWarning, Cell(jnvPartyLine, "DataQuality"));
         Assert.Equal("0.2", Cell(jnvPartyLine, "CommissionDue"));
     }
@@ -558,7 +562,8 @@ public class MultiPartySiteCommissionTests
         var header = table.Rows[0].ToList();
         string Cell(IReadOnlyList<string> row, string column) => row[header.IndexOf(column)];
         Assert.Equal("Commission", table.SheetName);
-        Assert.Equal(4, table.Rows.Count);
+        // The site total, each party, and each party's one term segment (issue #1443).
+        Assert.Equal(6, table.Rows.Count);
 
         var site = table.Rows[1];
         Assert.Equal(GetSiteCommissionExportRows.SiteTotalLine, Cell(site, "Line"));
@@ -576,11 +581,24 @@ public class MultiPartySiteCommissionTests
         Assert.Equal(string.Empty, Cell(siteParty, "Transactions"));
         Assert.Equal(string.Empty, Cell(siteParty, "GrossSales"));
 
-        var jnvParty = table.Rows[3];
+        var siteSegment = table.Rows[3];
+        Assert.Equal(GetSiteCommissionExportRows.SegmentLine, Cell(siteSegment, "Line"));
+        Assert.Equal("Site", Cell(siteSegment, "PaidTo"));
+        Assert.Equal("1.4", Cell(siteSegment, "CommissionDue"));
+
+        var jnvParty = table.Rows[4];
         Assert.Equal(GetSiteCommissionExportRows.PartyLine, Cell(jnvParty, "Line"));
         Assert.Equal(Jnv, Cell(jnvParty, "PaidTo"));
         Assert.Equal("0.7", Cell(jnvParty, "CommissionDue"));
         Assert.Equal("0.1", Cell(jnvParty, "AmountPerTransaction"));
+
+        var jnvSegment = table.Rows[5];
+        Assert.Equal(GetSiteCommissionExportRows.SegmentLine, Cell(jnvSegment, "Line"));
+        Assert.Equal(Jnv, Cell(jnvSegment, "PaidTo"));
+        Assert.Equal("0.1", Cell(jnvSegment, "AmountPerTransaction"));
+        Assert.Equal("0.7", Cell(jnvSegment, "CommissionDue"));
+        Assert.Equal(string.Empty, Cell(jnvSegment, "Transactions"));
+        Assert.Equal(string.Empty, Cell(jnvSegment, "GrossSales"));
     }
 
     /// <summary>
@@ -657,6 +675,185 @@ public class MultiPartySiteCommissionTests
         Assert.Equal("GrossSales", Cell(site, "CommissionBasis"));
         Assert.Equal(string.Empty, Cell(site, "AmountPerTransaction"));
         Assert.Equal(string.Empty, Cell(site, "DataQuality"));
+    }
+
+    /// <summary>
+    /// Issue #1443, over the real <c>Australia/Sydney</c> calendar: JNV Vending is paid $0.10 per
+    /// transaction up to and including Monday and $0.20 from Tuesday, while the site's own $0.20 runs
+    /// throughout. One sale each Sydney morning - 00:30, which in Sydney falls on the previous UTC
+    /// date - is charged by the terms of its own business date, and JNV's row carries one segment per
+    /// amount with the dates each covered. The segments sum to the party, and the parties to the site.
+    /// </summary>
+    [Fact]
+    public async Task A_partys_amount_change_mid_period_is_reported_as_one_segment_per_amount()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.AddRange(
+                PerTransaction(0.20m, null),
+                PerTransaction(0.10m, Jnv, to: Monday),
+                PerTransaction(0.20m, Jnv, from: Tuesday));
+            seed.NayaxSales.AddRange(
+                Sale(1, MondayMorningUtc, 2m),
+                Sale(2, TuesdayMorningUtc, 2m),
+                Sale(3, WednesdayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var row = Assert.Single(
+            (await SiteCommissions(db).Handle(Monday, Wednesday, null, CancellationToken.None)).Rows);
+
+        // $0.60 to the site plus $0.10 + $0.40 to JNV, with nothing unresolved for either party.
+        Assert.Equal(1.10m, row.CommissionDue);
+        Assert.False(row.HasConfigurationGap);
+        Assert.False(row.HasOverlap);
+        Assert.Equal(row.CommissionDue, row.Parties.Sum(party => party.CommissionDue));
+
+        var jnv = Party(row, Jnv);
+        Assert.Equal(0.50m, jnv.CommissionDue);
+        // The party itself still reports no single amount - two of them charged it - and the segments
+        // are where each amount is read.
+        Assert.Null(jnv.CommissionType);
+        Assert.Null(jnv.AmountPerTransaction);
+        Assert.Equal(jnv.CommissionDue, jnv.Segments.Sum(segment => segment.CommissionDue));
+        Assert.Equal(jnv.ChargedTransactionCount, jnv.Segments.Sum(segment => segment.ChargedTransactionCount));
+
+        Assert.Equal(2, jnv.Segments.Count);
+        Assert.Equal(0.10m, jnv.Segments[0].AmountPerTransaction);
+        Assert.Equal(Monday, jnv.Segments[0].From);
+        Assert.Equal(Monday, jnv.Segments[0].To);
+        Assert.Equal(1, jnv.Segments[0].ChargedTransactionCount);
+        Assert.Equal(0.10m, jnv.Segments[0].CommissionDue);
+        Assert.Equal(0.20m, jnv.Segments[1].AmountPerTransaction);
+        Assert.Equal(Tuesday, jnv.Segments[1].From);
+        Assert.Equal(Wednesday, jnv.Segments[1].To);
+        Assert.Equal(2, jnv.Segments[1].ChargedTransactionCount);
+        Assert.Equal(0.40m, jnv.Segments[1].CommissionDue);
+
+        // The site's own unchanged agreement is exactly one segment covering the whole period.
+        var site = Party(row, "Site");
+        var only = Assert.Single(site.Segments);
+        Assert.Equal(0.20m, only.AmountPerTransaction);
+        Assert.Equal(Monday, only.From);
+        Assert.Equal(Wednesday, only.To);
+        Assert.Equal(site.CommissionDue, only.CommissionDue);
+
+        // The file carries the same split: one segment line per party and set of terms, each line
+        // carrying the dates its own terms covered.
+        var table = await new GetSiteCommissionExportRows(SiteCommissions(db))
+            .Handle(Monday, Wednesday, null, CancellationToken.None);
+        var header = table.Rows[0].ToList();
+        string Cell(IReadOnlyList<string> exported, string column) => exported[header.IndexOf(column)];
+
+        var segments = table.Rows
+            .Where(exported => Cell(exported, "Line") == GetSiteCommissionExportRows.SegmentLine)
+            .ToList();
+        Assert.Equal(3, segments.Count);
+        var jnvSegments = segments.Where(exported => Cell(exported, "PaidTo") == Jnv).ToList();
+        Assert.Equal(["0.1", "0.2"], jnvSegments.Select(exported => Cell(exported, "AmountPerTransaction")));
+        Assert.Equal(["0.1", "0.4"], jnvSegments.Select(exported => Cell(exported, "CommissionDue")));
+        Assert.Equal("2026-10-05", Cell(jnvSegments[0], "PeriodStart"));
+        Assert.Equal("2026-10-05", Cell(jnvSegments[0], "PeriodEnd"));
+        Assert.Equal("2026-10-06", Cell(jnvSegments[1], "PeriodStart"));
+        Assert.Equal("2026-10-07", Cell(jnvSegments[1], "PeriodEnd"));
+    }
+
+    /// <summary>
+    /// Issue #1443: one party that moved from 10% of gross sales to $0.20 per transaction reports one
+    /// segment of each kind - a rate and a basis on the first, an amount on the second - and the two
+    /// sum to the party and to the site.
+    /// </summary>
+    [Fact]
+    public async Task A_party_that_moved_from_a_percentage_to_an_amount_reports_a_segment_of_each_kind()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.AddRange(
+                Percentage(0.10m, null, to: Monday),
+                PerTransaction(0.20m, null, from: Tuesday));
+            seed.NayaxSales.AddRange(
+                Sale(1, MondayMorningUtc, 2m),
+                Sale(2, TuesdayMorningUtc, 2m),
+                Sale(3, WednesdayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var row = Assert.Single(
+            (await SiteCommissions(db).Handle(Monday, Wednesday, null, CancellationToken.None)).Rows);
+
+        // 10% of Monday's $2.00 plus $0.20 on each of the two later sales.
+        Assert.Equal(0.60m, row.CommissionDue);
+        Assert.False(row.HasConfigurationGap);
+
+        var site = Party(row, "Site");
+        Assert.Equal(0.60m, site.CommissionDue);
+        Assert.Equal(site.CommissionDue, site.Segments.Sum(segment => segment.CommissionDue));
+        Assert.Equal(site.EligibleSales, site.Segments.Sum(segment => segment.EligibleSales));
+
+        var percentage = site.Segments[0];
+        Assert.Equal(CommissionType.Percentage, percentage.CommissionType);
+        Assert.Equal(0.10m, percentage.CommissionRate);
+        Assert.Equal(CommissionBasis.GrossSales, percentage.Basis);
+        Assert.Null(percentage.AmountPerTransaction);
+        Assert.Equal(0, percentage.ChargedTransactionCount);
+        Assert.Equal(2m, percentage.EligibleSales);
+        Assert.Equal(0.20m, percentage.CommissionDue);
+        Assert.Equal(Monday, percentage.To);
+
+        var perTransaction = site.Segments[1];
+        Assert.Equal(CommissionType.PerTransaction, perTransaction.CommissionType);
+        Assert.Equal(0.20m, perTransaction.AmountPerTransaction);
+        Assert.Null(perTransaction.CommissionRate);
+        Assert.Equal(2, perTransaction.ChargedTransactionCount);
+        Assert.Equal(0.40m, perTransaction.CommissionDue);
+        Assert.Equal(Tuesday, perTransaction.From);
+    }
+
+    /// <summary>
+    /// The regression guard for issue #1443: a site paid one unchanged percentage agreement has one
+    /// party with exactly one segment carrying that party's own figures, and every field the row
+    /// always had is untouched.
+    /// </summary>
+    [Fact]
+    public async Task A_site_paid_one_unchanged_agreement_has_exactly_one_segment()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.Add(Percentage(0.10m, null));
+            seed.NayaxSales.AddRange(Sales(1, 10, MondayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var row = Assert.Single((await SiteCommissions(db).Handle(Monday, Monday, null, CancellationToken.None)).Rows);
+
+        Assert.Equal(2m, row.CommissionDue);
+        Assert.Equal(0.10m, row.CommissionRate);
+        Assert.Equal(CommissionBasis.GrossSales, row.Basis);
+        Assert.False(row.UsesMultipleRates);
+        Assert.Null(row.DataQuality);
+
+        var site = Assert.Single(row.Parties);
+        Assert.Equal(CommissionType.Percentage, site.CommissionType);
+        Assert.Equal(0.10m, site.CommissionRate);
+
+        var segment = Assert.Single(site.Segments);
+        Assert.Equal(CommissionType.Percentage, segment.CommissionType);
+        Assert.Equal(0.10m, segment.CommissionRate);
+        Assert.Equal(CommissionBasis.GrossSales, segment.Basis);
+        Assert.Null(segment.AmountPerTransaction);
+        Assert.Equal(0, segment.ChargedTransactionCount);
+        Assert.Equal(site.EligibleSales, segment.EligibleSales);
+        Assert.Equal(site.CommissionDue, segment.CommissionDue);
+        // The agreement started long before the period and has not ended, so its segment is the
+        // period itself.
+        Assert.Equal(Monday, segment.From);
+        Assert.Equal(Monday, segment.To);
     }
 
     /// <summary>
