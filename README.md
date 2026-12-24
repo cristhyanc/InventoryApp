@@ -4683,7 +4683,9 @@ of the live Nayax fleet — so a business with no provider had no machines.
   fields, the link's token and a request id, to the two customer feedback API calls above and nowhere
   else: no sign-in token or other header of yours goes with them, nothing is saved on the phone, and
   the page asks the browser not to pass its address on to other sites. If the connection drops or the
-  limits are reached, the message stays on the screen and sending it again cannot store it twice. A
+  limits are reached, the message stays on the screen and sending it again cannot store it twice; if
+  the page cannot tell whether it was saved, it is locked and can only be sent again exactly as it was,
+  so nobody is told "sent" for words that were not saved. A
   link that is off or replaced shows "This feedback link is not available."
 - **A machine from Nayax is renamed, deactivated and deleted in Nayax, not here.** The list offers no
   Rename, Deactivate or Delete on a row marked "From Nayax", and the API refuses all three with `400`

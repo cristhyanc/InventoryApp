@@ -4,6 +4,7 @@ import { generateIdempotencyKey } from '../../components/pick-list/idempotency-k
 import { ConnectionStatusService } from '../../pwa/connection-status.service';
 import { PRIVACY_POLICY_ROUTE } from '../legal/legal-routes';
 import {
+  FeedbackSubmissionBody,
   FEEDBACK_CATEGORIES,
   FEEDBACK_FIELD_ORDER,
   FeedbackCategory,
@@ -27,8 +28,10 @@ import {
   FEEDBACK_ERROR_SUMMARY_HEADING,
   FEEDBACK_SENDING_MESSAGE,
   FEEDBACK_SUBMIT_ERROR_MESSAGE,
-  FEEDBACK_SUBMIT_NETWORK_MESSAGE,
+  FEEDBACK_RETRY_SAME_LABEL,
   FEEDBACK_SUBMIT_OFFLINE_MESSAGE,
+  FEEDBACK_SUBMIT_UNCERTAIN_MESSAGE,
+  FEEDBACK_SUBMIT_UNCERTAIN_OFFLINE_MESSAGE,
   FEEDBACK_SUCCESS_HEADING,
   FEEDBACK_SUCCESS_MESSAGE,
   throttledMessage
@@ -58,9 +61,15 @@ const FIELD_LABELS: Record<FeedbackField, string> = {
  * The customer's feedback form on the public machine page (issue #1412): one draft, sent once.
  *
  * **One request id per draft.** `requestId` is made when the draft starts and is sent with every
- * attempt to send it - a retry after a network error, a `5xx`, a `429` or going offline, and a second
- * tap that somehow got past the disabled button - so the API's idempotency (issue #1425) stores it at
- * most once. It is replaced only after the API accepted the draft and the customer starts another.
+ * attempt to send it, so the API's idempotency (issue #1425) stores it at most once. It is replaced
+ * only after the API accepted the draft and the customer starts another.
+ *
+ * **What was sent cannot change until the outcome is known.** The API answers a repeated request id
+ * with what it saved first and stores nothing new. So from the moment a body leaves the device until
+ * a definite answer arrives - and after an uncertain one (a dropped connection or a server error) -
+ * every field is disabled and the button sends the identical body again, same id included. Editing
+ * comes back only after a definite refusal (a `400`, or a `429` to a body that never had an uncertain
+ * outcome), and stays available when the device was offline before anything was sent.
  *
  * **Nothing is kept anywhere but this component.** The draft is an ordinary field: no
  * `localStorage`, `sessionStorage`, IndexedDB or cookie, and the service worker caches no API
@@ -92,6 +101,7 @@ export class FeedbackFormComponent implements OnDestroy {
   readonly successHeading = FEEDBACK_SUCCESS_HEADING;
   readonly successMessage = FEEDBACK_SUCCESS_MESSAGE;
   readonly privacyPolicyLink = `/${PRIVACY_POLICY_ROUTE}`;
+  readonly retrySameLabel = FEEDBACK_RETRY_SAME_LABEL;
 
   draft: FeedbackDraft = emptyDraft();
   errors: FeedbackErrors = {};
@@ -107,10 +117,33 @@ export class FeedbackFormComponent implements OnDestroy {
   private requestId = generateIdempotencyKey();
   private inFlight: Subscription | null = null;
 
+  /**
+   * The exact body of a send that has left the device and not been definitely answered: the one in
+   * flight, or one whose outcome is uncertain (a dropped connection or a server error). While it is
+   * held the feedback is locked - every field is disabled and ignores input - and the only way on is
+   * to send this same body again, same request id included. The API answers a repeated request id
+   * with what it saved first and stores nothing new, so letting the customer edit it and resend
+   * would show success for words that were never saved.
+   */
+  private pending: FeedbackSubmissionBody | null = null;
+
+  /** Whether the held body has had an uncertain outcome at least once. */
+  private hadUncertainOutcome = false;
+
   private readonly feedback = inject(PublicFeedbackService);
   private readonly connection = inject(ConnectionStatusService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly changes = inject(ChangeDetectorRef);
+
+  /** Whether the feedback is locked: a send is in flight or its outcome is uncertain. */
+  get locked(): boolean {
+    return this.pending !== null;
+  }
+
+  /** Whether the last send's outcome is uncertain, so the button resends the identical feedback. */
+  get awaitingRetry(): boolean {
+    return this.pending !== null && !this.sending;
+  }
 
   /** The request id the next send will carry; exposed for tests and nothing else. */
   get currentRequestId(): string {
@@ -155,16 +188,28 @@ export class FeedbackFormComponent implements OnDestroy {
 
   /** One text field's new value, as the customer typed it. */
   setText(field: 'message' | 'selectionCode' | 'replyEmail' | 'productName' | 'website', event: Event): void {
+    if (this.locked) {
+      // The control is disabled while locked; this keeps a value that still arrives (an
+      // autofill, say) out of the draft, and puts the control back to what is being sent.
+      (event.target as HTMLInputElement | HTMLTextAreaElement).value = this.draft[field];
+      return;
+    }
     this.draft[field] = (event.target as HTMLInputElement | HTMLTextAreaElement).value;
     this.onDraftChanged();
   }
 
   selectCategory(category: FeedbackCategory): void {
+    if (this.locked) {
+      return;
+    }
     this.draft.category = category;
     this.onDraftChanged();
   }
 
   setRating(rating: number | null): void {
+    if (this.locked) {
+      return;
+    }
     this.draft.rating = rating;
     this.onDraftChanged();
   }
@@ -192,6 +237,11 @@ export class FeedbackFormComponent implements OnDestroy {
       return;
     }
 
+    if (this.pending !== null) {
+      this.resendPending();
+      return;
+    }
+
     this.errors = validateDraft(this.draft);
     this.showErrors = true;
     this.notice = null;
@@ -203,15 +253,12 @@ export class FeedbackFormComponent implements OnDestroy {
     }
 
     if (!this.connection.isOnline) {
+      // Nothing left the device, so the draft stays editable.
       this.showNotice(FEEDBACK_SUBMIT_OFFLINE_MESSAGE);
       return;
     }
 
-    this.sending = true;
-    this.status = FEEDBACK_SENDING_MESSAGE;
-    this.inFlight = this.feedback
-      .submit(toSubmissionBody(this.draft, this.token, this.requestId))
-      .subscribe((outcome) => this.onOutcome(outcome));
+    this.dispatch(toSubmissionBody(this.draft, this.token, this.requestId));
   }
 
   /** Starts a new, empty draft with a new request id; offered only after a draft was accepted. */
@@ -222,8 +269,36 @@ export class FeedbackFormComponent implements OnDestroy {
     this.notice = null;
     this.sent = false;
     this.status = '';
+    this.pending = null;
+    this.hadUncertainOutcome = false;
     this.requestId = generateIdempotencyKey();
     this.focusAfterRender(`#${FEEDBACK_FIELD_IDS.category}`);
+  }
+
+  /** Sends the held body again, byte for byte, once the device is online. */
+  private resendPending(): void {
+    const body = this.pending!;
+    if (!this.connection.isOnline) {
+      this.showNotice(FEEDBACK_SUBMIT_UNCERTAIN_OFFLINE_MESSAGE);
+      return;
+    }
+    this.notice = null;
+    this.dispatch(body);
+  }
+
+  private dispatch(body: FeedbackSubmissionBody): void {
+    this.pending = body;
+    this.sending = true;
+    this.status = FEEDBACK_SENDING_MESSAGE;
+    this.inFlight = this.feedback.submit(body).subscribe((outcome) => this.onOutcome(outcome));
+  }
+
+  /**
+   * A definite answer that nothing was stored for this request id (a `400`, or a `429` to a body
+   * that never had an uncertain outcome), so the customer may change the feedback again.
+   */
+  private release(): void {
+    this.pending = null;
   }
 
   ngOnDestroy(): void {
@@ -231,30 +306,42 @@ export class FeedbackFormComponent implements OnDestroy {
   }
 
   private onOutcome(outcome: FeedbackSubmitOutcome): void {
+    const wasUncertain = this.hadUncertainOutcome;
     this.sending = false;
     this.inFlight = null;
     this.status = '';
 
     switch (outcome.kind) {
       case 'accepted':
+        this.release();
+        this.hadUncertainOutcome = false;
         this.sent = true;
         this.status = `${FEEDBACK_SUCCESS_HEADING}. ${FEEDBACK_SUCCESS_MESSAGE}`;
         this.focusAfterRender('[data-testid="feedback-success-heading"]');
         return;
       case 'unavailable':
+        this.release();
         this.unavailable.emit();
         return;
       case 'invalid':
+        // The server refused this exact body, so nothing was stored under it: editable again.
+        this.release();
+        this.hadUncertainOutcome = false;
         this.showNotice(outcome.detail ?? FEEDBACK_SUBMIT_ERROR_MESSAGE);
         return;
       case 'throttled':
+        // A first attempt that is throttled stored nothing. After an uncertain outcome it proves
+        // nothing (the server forgets earlier acceptances when it restarts), so the lock stays.
+        if (!wasUncertain) {
+          this.release();
+        }
         this.showNotice(throttledMessage(outcome.retryAfterSeconds));
         return;
-      case 'network':
-        this.showNotice(this.connection.isOnline ? FEEDBACK_SUBMIT_NETWORK_MESSAGE : FEEDBACK_SUBMIT_OFFLINE_MESSAGE);
-        return;
       default:
-        this.showNotice(FEEDBACK_SUBMIT_ERROR_MESSAGE);
+        // A dropped connection or a server error after the body left the device: it may have been
+        // saved. Keep it locked and offer to send the identical body again.
+        this.hadUncertainOutcome = true;
+        this.showNotice(this.connection.isOnline ? FEEDBACK_SUBMIT_UNCERTAIN_MESSAGE : FEEDBACK_SUBMIT_UNCERTAIN_OFFLINE_MESSAGE);
     }
   }
 
