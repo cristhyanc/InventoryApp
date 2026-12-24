@@ -44,6 +44,11 @@
       </section>
     }
 
+    <!--
+      Everything the customer can change. While a send is in flight or its outcome is uncertain the
+      whole group is disabled, so what was sent is exactly what is shown and what a retry sends.
+    -->
+    <fieldset class="m-0 flex min-w-0 flex-col gap-6 border-0 p-0 disabled:cursor-default disabled:opacity-100" [disabled]="locked" data-testid="feedback-fields">
     <p
       class="m-0 flex gap-2 rounded-xl border border-rr-warn-text/30 bg-rr-warn-bg p-3 text-sm font-semibold text-rr-warn-text"
       data-testid="feedback-card-warning"
@@ -92,7 +97,7 @@
           type="text"
           name="productName"
           autocomplete="off"
-          class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal"
+          class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal disabled:bg-rr-canvas disabled:text-rr-muted disabled:opacity-100"
           [id]="fieldIds.productName"
           [attr.maxlength]="maxProductNameLength"
           [value]="draft.productName"
@@ -119,7 +124,7 @@
           name="selectionCode"
           inputmode="text"
           autocomplete="off"
-          class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal sm:max-w-xs"
+          class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal disabled:bg-rr-canvas disabled:text-rr-muted disabled:opacity-100 sm:max-w-xs"
           [id]="fieldIds.selectionCode"
           [attr.maxlength]="maxSelectionCodeLength"
           [value]="draft.selectionCode"
@@ -139,7 +144,7 @@
       <textarea
         name="message"
         rows="5"
-        class="rounded-lg border border-rr-line-strong bg-white p-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal"
+        class="rounded-lg border border-rr-line-strong bg-white p-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal disabled:bg-rr-canvas disabled:text-rr-muted disabled:opacity-100"
         [id]="fieldIds.message"
         [attr.maxlength]="maxMessageLength"
         [value]="draft.message"
@@ -208,7 +213,7 @@
         name="replyEmail"
         autocomplete="email"
         inputmode="email"
-        class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal"
+        class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal disabled:bg-rr-canvas disabled:text-rr-muted disabled:opacity-100"
         [id]="fieldIds.replyEmail"
         [attr.maxlength]="maxReplyEmailLength"
         [value]="draft.replyEmail"
@@ -240,6 +245,8 @@
       />
     </div>
 
+    </fieldset>
+
     @if (notice) {
       <p
         class="m-0 rounded-xl border border-rr-danger-text bg-rr-danger-bg p-3 text-sm font-semibold text-rr-danger-text outline-none"
@@ -251,7 +258,7 @@
 
     <div>
       <button type="submit" class="rr-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto" [disabled]="sending" data-testid="feedback-submit">
-        {{ sending ? 'Sending…' : 'Send feedback' }}
+        {{ sending ? 'Sending…' : awaitingRetry ? retrySameLabel : 'Send feedback' }}
       </button>
     </div>
   </form>

@@ -32,11 +32,26 @@ export const FEEDBACK_SUCCESS_MESSAGE = 'The operator of this machine will see i
 export const FEEDBACK_SUBMIT_OFFLINE_MESSAGE =
   "You're offline, so your feedback hasn't been sent. It's still here - send it again when you're back online.";
 
-export const FEEDBACK_SUBMIT_NETWORK_MESSAGE =
-  "We couldn't reach the server, so your feedback may not have been sent. It's still here - please try again.";
+/**
+ * A definite refusal with no sentence of the server's own (a `400` without a detail). Nothing was
+ * stored, so the customer may change the feedback and send it again.
+ */
+export const FEEDBACK_SUBMIT_ERROR_MESSAGE = "Your feedback couldn't be sent. Please check it and try again.";
 
-export const FEEDBACK_SUBMIT_ERROR_MESSAGE =
-  "Something went wrong and your feedback wasn't sent. It's still here - please try again.";
+/**
+ * An uncertain outcome: the request left the device but no definite answer came back (a dropped
+ * connection or a server error). The server may already have saved it, and a retry with the same
+ * request id is answered with that saved copy, so the feedback is locked and only the identical
+ * payload can be sent again.
+ */
+export const FEEDBACK_SUBMIT_UNCERTAIN_MESSAGE =
+  "We couldn't confirm whether your feedback was sent: it may already have been saved. So that it isn't saved twice or changed after saving, it can't be edited now. Please send the same feedback again.";
+
+/** The uncertain outcome while the device is offline: the retry waits for the connection. */
+export const FEEDBACK_SUBMIT_UNCERTAIN_OFFLINE_MESSAGE =
+  "You're offline, and we couldn't confirm whether your feedback was sent: it may already have been saved. It can't be edited now. When you're back online, send the same feedback again.";
+
+export const FEEDBACK_RETRY_SAME_LABEL = 'Send the same feedback again';
 
 export const FEEDBACK_ERROR_SUMMARY_HEADING = 'Please check your feedback';
 

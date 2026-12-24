@@ -8737,11 +8737,19 @@ hidden honeypot the API expects, and a visible "never enter card details" warnin
 it disagrees. Errors sit beside their fields and in a summary that receives focus; a polite live
 region announces sending and success.
 
-**One request id per draft.** The form makes a request id when a draft starts and sends it with every
-attempt - after a `5xx`, a `429`, a dropped connection or going offline - so the API's idempotency
-stores the draft at most once. It is replaced only after a success, when the customer starts another.
-Send is disabled while sending and a second tap is ignored. A `429` says when to try again from
-`Retry-After` when the browser can read it; the API does not list that header in
+**One request id per draft, and what was sent cannot change.** The form makes a request id when a
+draft starts and sends it with every attempt, so the API's idempotency stores the draft at most
+once; it is replaced only after a success, when the customer starts another. Because the API answers
+a repeated id with what it saved first and stores nothing new, the form holds the exact body of a
+send from the moment it leaves the device until a definite answer arrives: while it is in flight, and
+after an uncertain outcome (a dropped connection or a `5xx`), every field is disabled (one disabled
+`fieldset`) and ignores input, the page says delivery could not be confirmed, and the button becomes
+**Send the same feedback again**, which resends that identical body, id included (waiting for the
+connection when offline). Editing comes back only after a definite refusal - a `400`, or a `429` to a
+body that never had an uncertain outcome (after one, a `429` proves nothing, because the API forgets
+earlier acceptances on restart) - and is never taken away when the device was offline before
+anything was sent. Send is disabled while sending and a second tap is ignored. A `429` says when to
+try again from `Retry-After` when the browser can read it; the API does not list that header in
 `Access-Control-Expose-Headers`, so a cross-origin deployment falls back to "try again in an hour",
 the longest the API's rolling-hour limits can make anybody wait.
 

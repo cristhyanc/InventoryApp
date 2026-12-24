@@ -13,7 +13,9 @@ import {
   FEEDBACK_LOOKUP_ERROR_MESSAGE,
   FEEDBACK_LOOKUP_OFFLINE_MESSAGE,
   FEEDBACK_SUBMIT_ERROR_MESSAGE,
-  FEEDBACK_SUBMIT_NETWORK_MESSAGE,
+  FEEDBACK_RETRY_SAME_LABEL,
+  FEEDBACK_SUBMIT_UNCERTAIN_MESSAGE,
+  FEEDBACK_SUBMIT_UNCERTAIN_OFFLINE_MESSAGE,
   FEEDBACK_SUBMIT_OFFLINE_MESSAGE,
   FEEDBACK_SUCCESS_HEADING,
   FEEDBACK_UNAVAILABLE_MESSAGE,
@@ -325,33 +327,178 @@ describe('FeedbackPageComponent (issue #1412)', () => {
       requests[0].flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
     });
 
+    function fail(request: TestRequest, status: number): void {
+      if (status === 0) {
+        request.error(new ProgressEvent('error'), { status: 0, statusText: 'Unknown Error' });
+      } else {
+        request.flush(null, { status, statusText: 'Failed' });
+      }
+    }
+
+    function fieldsLocked(harness: Harness): boolean {
+      return el<HTMLFieldSetElement>(harness, 'feedback-fields')!.disabled;
+    }
+
+    const ORIGINAL = 'It took my coins and did not vend.';
+
+    /**
+     * The API answers a repeated request id with what it saved first, so after a send that may have
+     * been saved the feedback must not change: the customer could otherwise edit it, retry, and be
+     * told "sent" for words that were never stored.
+     */
     it.each([
-      ['a server error', { status: 500, statusText: 'Error' }, FEEDBACK_SUBMIT_ERROR_MESSAGE],
-      ['a 429', { status: 429, statusText: 'Too Many Requests' }, throttledMessage(null)],
-      ['a dropped connection', { status: 0, statusText: 'Unknown Error' }, FEEDBACK_SUBMIT_NETWORK_MESSAGE]
-    ])('keeps the draft and its request id after %s, and the retry reuses it', (_name, failure, message) => {
+      ['a server error', 500],
+      ['a lost response', 0]
+    ])('locks the feedback after %s and only resends the identical body with the same id', (_name, status) => {
       const harness = loaded();
       fillValid(harness);
+      type(harness, 'feedback-reply-email', 'sam@example.com');
       const requestId = form(harness).currentRequestId;
 
       const first = sendOnce(harness);
-      if (failure.status === 0) {
-        first.error(new ProgressEvent('error'), failure);
-      } else {
-        first.flush(null, failure);
-      }
+      const firstBody = JSON.parse(JSON.stringify(first.request.body));
+      fail(first, status);
       harness.fixture.detectChanges();
 
-      expect(text(harness, 'feedback-notice')).toBe(message);
+      expect(text(harness, 'feedback-notice')).toBe(FEEDBACK_SUBMIT_UNCERTAIN_MESSAGE);
       expect(document.activeElement).toBe(el(harness, 'feedback-notice'));
-      expect(el<HTMLTextAreaElement>(harness, 'feedback-message')!.value).toBe('It took my coins and did not vend.');
-      expect(el<HTMLButtonElement>(harness, 'feedback-submit')!.disabled).toBe(false);
+      expect(fieldsLocked(harness)).toBe(true);
+      const button = el<HTMLButtonElement>(harness, 'feedback-submit')!;
+      expect(button.disabled).toBe(false);
+      expect(button.textContent?.trim()).toBe(FEEDBACK_RETRY_SAME_LABEL);
+
+      // An attempted edit changes nothing: not the control, not what is sent.
+      type(harness, 'feedback-message', 'Something completely different');
+      type(harness, 'feedback-reply-email', 'other@example.com');
+      chooseCategory(harness, 'General');
+      expect(el<HTMLTextAreaElement>(harness, 'feedback-message')!.value).toBe(ORIGINAL);
+      expect(el<HTMLInputElement>(harness, 'feedback-reply-email')!.value).toBe('sam@example.com');
 
       const retry = sendOnce(harness);
+      expect(retry.request.body).toEqual(firstBody);
       expect(retry.request.body.clientRequestId).toBe(requestId);
       retry.flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
       harness.fixture.detectChanges();
       expect(el(harness, 'feedback-success')).not.toBeNull();
+
+      // After the success: a fresh, editable draft with a new id.
+      el<HTMLButtonElement>(harness, 'feedback-send-another')!.click();
+      harness.fixture.detectChanges();
+      expect(fieldsLocked(harness)).toBe(false);
+      expect(el<HTMLTextAreaElement>(harness, 'feedback-message')!.value).toBe('');
+      expect(form(harness).currentRequestId).not.toBe(requestId);
+      type(harness, 'feedback-message', 'New feedback');
+      expect(el<HTMLTextAreaElement>(harness, 'feedback-message')!.value).toBe('New feedback');
+    });
+
+    it('ignores an edit made while the first send is in flight, and a retry sends what was sent', () => {
+      const harness = loaded();
+      fillValid(harness);
+
+      const first = sendOnce(harness);
+      const firstBody = JSON.parse(JSON.stringify(first.request.body));
+      harness.fixture.detectChanges();
+      expect(fieldsLocked(harness)).toBe(true);
+
+      type(harness, 'feedback-message', 'Edited while sending');
+      type(harness, 'feedback-selection-code', 'Z9');
+      (harness.fixture.nativeElement.querySelector('#feedback-rating-5') as HTMLInputElement).click();
+      harness.fixture.detectChanges();
+      expect(el<HTMLTextAreaElement>(harness, 'feedback-message')!.value).toBe(ORIGINAL);
+      expect(el(harness, 'feedback-rating-value')).toBeNull();
+
+      fail(first, 503);
+      harness.fixture.detectChanges();
+      const retry = sendOnce(harness);
+      expect(retry.request.body).toEqual(firstBody);
+      retry.flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
+    });
+
+    it('waits for the connection to resend a body whose response was lost while offline', () => {
+      const harness = loaded();
+      fillValid(harness);
+
+      const first = sendOnce(harness);
+      const firstBody = JSON.parse(JSON.stringify(first.request.body));
+      harness.connection.goOffline();
+      fail(first, 0);
+      harness.fixture.detectChanges();
+
+      expect(text(harness, 'feedback-notice')).toBe(FEEDBACK_SUBMIT_UNCERTAIN_OFFLINE_MESSAGE);
+      expect(fieldsLocked(harness)).toBe(true);
+      pressSend(harness);
+      harness.httpMock.expectNone(SUBMIT);
+      expect(text(harness, 'feedback-notice')).toBe(FEEDBACK_SUBMIT_UNCERTAIN_OFFLINE_MESSAGE);
+
+      harness.connection.goOnline();
+      harness.fixture.detectChanges();
+      const retry = sendOnce(harness);
+      expect(retry.request.body).toEqual(firstBody);
+      retry.flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
+    });
+
+    it('lets the customer edit again after a definite refusal, keeping the request id', () => {
+      const harness = loaded();
+      fillValid(harness);
+      const requestId = form(harness).currentRequestId;
+
+      sendOnce(harness).flush(
+        { status: 400, title: 'The feedback could not be sent.', detail: 'The selection code must be 20 characters or fewer.' },
+        { status: 400, statusText: 'Bad Request' }
+      );
+      harness.fixture.detectChanges();
+      expect(fieldsLocked(harness)).toBe(false);
+      expect(el<HTMLButtonElement>(harness, 'feedback-submit')!.textContent?.trim()).toBe('Send feedback');
+
+      type(harness, 'feedback-message', 'Corrected message');
+      const retry = sendOnce(harness);
+      expect(retry.request.body.message).toBe('Corrected message');
+      expect(retry.request.body.clientRequestId).toBe(requestId);
+      retry.flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
+    });
+
+    it('falls back to a fixed sentence for a 400 that carries no detail, and stays editable', () => {
+      const harness = loaded();
+      fillValid(harness);
+
+      sendOnce(harness).flush({ title: 'The feedback could not be sent.' }, { status: 400, statusText: 'Bad Request' });
+      harness.fixture.detectChanges();
+
+      expect(text(harness, 'feedback-notice')).toBe(FEEDBACK_SUBMIT_ERROR_MESSAGE);
+      expect(fieldsLocked(harness)).toBe(false);
+    });
+
+    it('keeps the draft editable after a first send is throttled, and the retry reuses the id', () => {
+      const harness = loaded();
+      fillValid(harness);
+      const requestId = form(harness).currentRequestId;
+
+      sendOnce(harness).flush(null, { status: 429, statusText: 'Too Many Requests' });
+      harness.fixture.detectChanges();
+      expect(text(harness, 'feedback-notice')).toBe(throttledMessage(null));
+      expect(fieldsLocked(harness)).toBe(false);
+
+      const retry = sendOnce(harness);
+      expect(retry.request.body.clientRequestId).toBe(requestId);
+      retry.flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
+    });
+
+    it('stays locked when a retry after an uncertain outcome is throttled', () => {
+      const harness = loaded();
+      fillValid(harness);
+
+      const first = sendOnce(harness);
+      const firstBody = JSON.parse(JSON.stringify(first.request.body));
+      fail(first, 0);
+      harness.fixture.detectChanges();
+      sendOnce(harness).flush(null, { status: 429, statusText: 'Too Many Requests' });
+      harness.fixture.detectChanges();
+
+      expect(text(harness, 'feedback-notice')).toBe(throttledMessage(null));
+      expect(fieldsLocked(harness)).toBe(true);
+      const retry = sendOnce(harness);
+      expect(retry.request.body).toEqual(firstBody);
+      retry.flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
     });
 
     it('replaces the request id only after a success, when another draft is started', () => {
