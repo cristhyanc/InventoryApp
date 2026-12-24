@@ -21,6 +21,7 @@ import { signInPageGuard } from './auth/sign-in-page.guard';
 import { SignInComponent } from './auth/sign-in.component';
 import { designSystemRoutes } from './design-system/design-system.routes';
 import { legalRoutes } from './public/legal/legal-routes';
+import { feedbackRoutes } from './public/feedback/feedback-routes';
 import { PLAN_LOCKED_PATH } from './access/plan-lock';
 import { requirePlan } from './access/plan-lock.guard';
 import { PROVIDER_LOCKED_PATH } from './provider/provider-lock';
@@ -823,5 +824,7 @@ export const routes: Routes = [
   // The public Privacy Policy and Terms of Use pages (issues #1190 and #1214), in every build and
   // linked from the homepage footer. Must stay above the wildcard, which would otherwise swallow them.
   ...legalRoutes,
+  // The public customer feedback page a machine sticker opens (issue #1412): no guard at all.
+  ...feedbackRoutes,
   { path: '**', redirectTo: '' }
 ];

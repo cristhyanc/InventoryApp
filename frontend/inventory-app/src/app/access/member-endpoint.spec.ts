@@ -180,6 +180,31 @@ describe('classifyMemberRequest (issue #602)', () => {
     });
   });
 
+  /**
+   * The anonymous surface (issue #1412): the two customer feedback routes. Not a member endpoint,
+   * so no `403` interceptor reacts to them, and neither header interceptor decorates them.
+   */
+  describe('the public customer feedback routes (issue #1412)', () => {
+    it.each([
+      '/api/public/feedback/lookup',
+      '/api/public/feedback/submissions',
+      '/api/Public/Feedback/Lookup',
+      '/api/public/feedback/lookup/',
+      '/api//public/feedback/submissions?x=1'
+    ])('classifies %s as public', (url) => {
+      expect(classifyMemberRequest(url, '/api')).toBe('public');
+    });
+
+    it('classifies them on a deployed API origin too', () => {
+      expect(classifyMemberRequest(`${DEPLOYED}/public/feedback/lookup`, DEPLOYED)).toBe('public');
+    });
+
+    it('does not mistake an endpoint that merely starts with the same letters for one', () => {
+      expect(classifyMemberRequest('/api/publications', '/api')).toBe('member');
+      expect(classifyMemberRequest('/api/feedback/public', '/api')).toBe('member');
+    });
+  });
+
   describe('with a deployed API base URL', () => {
     it('classifies an endpoint on the configured origin', () => {
       expect(classifyMemberRequest(`${DEPLOYED}/reports/bookkeeping`, DEPLOYED)).toBe('member');

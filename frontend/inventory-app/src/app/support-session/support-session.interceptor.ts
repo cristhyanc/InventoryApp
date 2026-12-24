@@ -23,7 +23,8 @@ function isSessionEndedRefusal(error: HttpErrorResponse): boolean {
  * never inside a session - docs/architecture.md § Support sessions: the store and the control
  * endpoints), the diagnostics probe beside it and, since issue #673, the Super Admin businesses
  * surface, so none of them carries the header, and `non-api` requests - static assets, MSAL's own
- * traffic - never did either. The API reaches the same conclusion for all three on its own:
+ * traffic - never did either, and since issue #1412 neither does a `public` request (the anonymous
+ * customer feedback routes, `/api/public/*`), which names no business at all. The API reaches the same conclusion for all three on its own:
  * `BusinessScopeMiddleware` decides a `PlatformDiagnosticsEndpointAttribute` endpoint before it
  * resolves a session at all, so the header was never read on one.
  *
@@ -49,7 +50,7 @@ export const supportSessionInterceptor: HttpInterceptorFn = (req, next) => {
   const config = inject(ConfigService);
 
   const kind = classifyMemberRequest(req.url, config.apiBaseUrl);
-  if (kind === 'non-api' || kind === 'platform-admin') {
+  if (kind === 'non-api' || kind === 'platform-admin' || kind === 'public') {
     return next(req);
   }
 

@@ -1,0 +1,259 @@
+<!--
+  The polite live region is always on the page and only its text changes, so a screen reader
+  announces "Sending…" and the success sentence; a region inserted together with its text is often
+  not announced at all.
+-->
+<p class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="feedback-status">{{ status }}</p>
+
+@if (sent) {
+  <section class="rounded-2xl border border-rr-line bg-white p-5 sm:p-6" data-testid="feedback-success">
+    <h2
+      class="m-0 text-xl font-bold text-rr-navy outline-none"
+      tabindex="-1"
+      data-testid="feedback-success-heading"
+    >{{ successHeading }}</h2>
+    <p class="m-0 mt-2 text-sm text-rr-muted">{{ successMessage }}</p>
+    <button type="button" class="rr-button-secondary mt-5" data-testid="feedback-send-another" (click)="startAnother()">
+      Send more feedback
+    </button>
+  </section>
+} @else {
+  <form class="flex flex-col gap-6" novalidate (submit)="$event.preventDefault(); submit()" data-testid="feedback-form">
+    @if (summaryErrors.length > 0) {
+      <div
+        class="rounded-xl border border-rr-danger-text bg-rr-danger-bg p-4 outline-none focus-visible:ring-2 focus-visible:ring-rr-danger-text"
+        tabindex="-1"
+        role="group"
+        aria-labelledby="feedback-error-summary-heading"
+        data-testid="feedback-error-summary"
+      >
+        <h2 id="feedback-error-summary-heading" class="m-0 text-base font-semibold text-rr-danger-text">
+          {{ errorSummaryHeading }}
+        </h2>
+        <ul class="m-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-sm text-rr-danger-text">
+          @for (error of summaryErrors; track error.field) {
+            <li>
+              <button
+                type="button"
+                class="cursor-pointer border-0 bg-transparent p-0 text-left text-sm font-semibold text-rr-danger-text underline"
+                [attr.data-testid]="'feedback-error-summary-' + error.field"
+                (click)="focusField(error.field)"
+              >{{ error.label }}: {{ error.message }}</button>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+
+    <p
+      class="m-0 flex gap-2 rounded-xl border border-rr-warn-text/30 bg-rr-warn-bg p-3 text-sm font-semibold text-rr-warn-text"
+      data-testid="feedback-card-warning"
+    >
+      <span aria-hidden="true">⚠</span>
+      <span>{{ cardWarning }}</span>
+    </p>
+
+    <fieldset class="m-0 border-0 p-0" [attr.aria-describedby]="describedBy('category')">
+      <legend class="mb-2 p-0 text-sm font-semibold text-rr-navy">What is your feedback about?</legend>
+      <div class="grid gap-2 sm:grid-cols-2">
+        @for (option of categories; track option.value) {
+          <label
+            class="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border bg-white p-3 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-rr-teal"
+            [class.border-rr-teal]="draft.category === option.value"
+            [class.bg-rr-teal-tint]="draft.category === option.value"
+            [class.border-rr-line]="draft.category !== option.value"
+            [attr.data-testid]="'feedback-category-option-' + option.value"
+          >
+            <input
+              type="radio"
+              name="category"
+              class="mt-1 h-4 w-4 shrink-0 accent-rr-teal"
+              [id]="'feedback-category-' + option.value"
+              [value]="option.value"
+              [checked]="draft.category === option.value"
+              [attr.aria-invalid]="errorFor('category') ? 'true' : null"
+              (change)="selectCategory(option.value)"
+            />
+            <span class="flex flex-col">
+              <span class="text-sm font-semibold text-rr-navy">{{ option.label }}</span>
+              <span class="text-xs text-rr-muted">{{ option.hint }}</span>
+            </span>
+          </label>
+        }
+      </div>
+      @if (errorFor('category'); as error) {
+        <p id="feedback-category-ProductSuggestion-error" class="m-0 mt-2 text-sm font-semibold text-rr-danger-text" data-testid="feedback-error-category">{{ error }}</p>
+      }
+    </fieldset>
+
+    @if (asksForProductName) {
+      <div class="flex flex-col gap-1">
+        <label [for]="fieldIds.productName" class="text-sm font-semibold text-rr-navy">Which product would you like to see?</label>
+        <input
+          type="text"
+          name="productName"
+          autocomplete="off"
+          class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal"
+          [id]="fieldIds.productName"
+          [attr.maxlength]="maxProductNameLength"
+          [value]="draft.productName"
+          (input)="setText('productName', $event)"
+          [attr.aria-invalid]="errorFor('productName') ? 'true' : null"
+          [attr.aria-describedby]="describedBy('productName')"
+          aria-required="true"
+          data-testid="feedback-product-name"
+        />
+        @if (errorFor('productName'); as error) {
+          <p [id]="fieldIds.productName + '-error'" class="m-0 text-sm font-semibold text-rr-danger-text" data-testid="feedback-error-productName">{{ error }}</p>
+        }
+      </div>
+    }
+
+    @if (asksForSelectionCode) {
+      <div class="flex flex-col gap-1">
+        <label [for]="fieldIds.selectionCode" class="text-sm font-semibold text-rr-navy">
+          Selection number <span class="font-normal text-rr-muted">(optional)</span>
+        </label>
+        <p id="feedback-selection-code-hint" class="m-0 text-xs text-rr-muted">The number you pressed on the machine, if you know it.</p>
+        <input
+          type="text"
+          name="selectionCode"
+          inputmode="text"
+          autocomplete="off"
+          class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal sm:max-w-xs"
+          [id]="fieldIds.selectionCode"
+          [attr.maxlength]="maxSelectionCodeLength"
+          [value]="draft.selectionCode"
+          (input)="setText('selectionCode', $event)"
+          [attr.aria-invalid]="errorFor('selectionCode') ? 'true' : null"
+          [attr.aria-describedby]="describedBy('selectionCode', 'feedback-selection-code-hint')"
+          data-testid="feedback-selection-code"
+        />
+        @if (errorFor('selectionCode'); as error) {
+          <p [id]="fieldIds.selectionCode + '-error'" class="m-0 text-sm font-semibold text-rr-danger-text" data-testid="feedback-error-selectionCode">{{ error }}</p>
+        }
+      </div>
+    }
+
+    <div class="flex flex-col gap-1">
+      <label [for]="fieldIds.message" class="text-sm font-semibold text-rr-navy">Your feedback</label>
+      <textarea
+        name="message"
+        rows="5"
+        class="rounded-lg border border-rr-line-strong bg-white p-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal"
+        [id]="fieldIds.message"
+        [attr.maxlength]="maxMessageLength"
+        [value]="draft.message"
+        (input)="setText('message', $event)"
+        [attr.aria-invalid]="errorFor('message') ? 'true' : null"
+        [attr.aria-describedby]="describedBy('message', 'feedback-message-count')"
+        aria-required="true"
+        data-testid="feedback-message"
+      ></textarea>
+      <p id="feedback-message-count" class="m-0 text-xs text-rr-muted" data-testid="feedback-message-count">
+        {{ remainingMessageCharacters }} characters left
+      </p>
+      @if (errorFor('message'); as error) {
+        <p [id]="fieldIds.message + '-error'" class="m-0 text-sm font-semibold text-rr-danger-text" data-testid="feedback-error-message">{{ error }}</p>
+      }
+    </div>
+
+    <fieldset class="m-0 border-0 p-0" [attr.aria-describedby]="describedBy('rating')">
+      <legend class="mb-2 p-0 text-sm font-semibold text-rr-navy">
+        How would you rate this machine? <span class="font-normal text-rr-muted">(optional)</span>
+      </legend>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex gap-1" data-testid="feedback-rating">
+          @for (value of ratings; track value) {
+            <label
+              class="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg text-3xl leading-none has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-rr-teal"
+              [class.text-rr-warn-text]="draft.rating !== null && value <= draft.rating"
+              [class.text-rr-line-strong]="draft.rating === null || value > draft.rating"
+              [attr.data-testid]="'feedback-rating-option-' + value"
+            >
+              <input
+                type="radio"
+                name="rating"
+                class="sr-only"
+                [id]="'feedback-rating-' + value"
+                [value]="value"
+                [checked]="draft.rating === value"
+                (change)="setRating(value)"
+              />
+              <span aria-hidden="true">★</span>
+              <span class="sr-only">{{ value }} {{ value === 1 ? 'star' : 'stars' }}</span>
+            </label>
+          }
+        </div>
+        @if (draft.rating !== null) {
+          <span class="text-sm text-rr-muted" data-testid="feedback-rating-value">{{ draft.rating }} of 5</span>
+          <button type="button" class="rr-button-ghost" data-testid="feedback-rating-clear" (click)="clearRating()">Clear rating</button>
+        }
+      </div>
+      @if (errorFor('rating'); as error) {
+        <p id="feedback-rating-1-error" class="m-0 mt-2 text-sm font-semibold text-rr-danger-text" data-testid="feedback-error-rating">{{ error }}</p>
+      }
+    </fieldset>
+
+    <div class="flex flex-col gap-1">
+      <label [for]="fieldIds.replyEmail" class="text-sm font-semibold text-rr-navy">
+        Email for a reply <span class="font-normal text-rr-muted">(optional)</span>
+      </label>
+      <p id="feedback-reply-email-note" class="m-0 text-xs text-rr-muted" data-testid="feedback-email-privacy-note">
+        {{ emailPrivacyNote }}
+        <!-- A new tab, so the draft on this page is not lost; noreferrer so the link's token is not sent with it. -->
+        See the <a [href]="privacyPolicyLink" target="_blank" rel="noopener noreferrer" class="font-semibold text-rr-teal" data-testid="feedback-privacy-link">Privacy Policy</a>.
+      </p>
+      <input
+        type="email"
+        name="replyEmail"
+        autocomplete="email"
+        inputmode="email"
+        class="min-h-11 rounded-lg border border-rr-line-strong bg-white px-3 text-base text-rr-navy focus:border-rr-teal focus:outline-none focus:ring-2 focus:ring-rr-teal"
+        [id]="fieldIds.replyEmail"
+        [attr.maxlength]="maxReplyEmailLength"
+        [value]="draft.replyEmail"
+        (input)="setText('replyEmail', $event)"
+        [attr.aria-invalid]="errorFor('replyEmail') ? 'true' : null"
+        [attr.aria-describedby]="describedBy('replyEmail', 'feedback-reply-email-note')"
+        data-testid="feedback-reply-email"
+      />
+      @if (errorFor('replyEmail'); as error) {
+        <p [id]="fieldIds.replyEmail + '-error'" class="m-0 text-sm font-semibold text-rr-danger-text" data-testid="feedback-error-replyEmail">{{ error }}</p>
+      }
+    </div>
+
+    <!--
+      The honeypot (issue #1425): hidden from people and from assistive technology and skipped by the
+      keyboard, so only a script fills it in. The API accepts such a submission and stores nothing.
+    -->
+    <div class="absolute -left-[10000px] h-px w-px overflow-hidden" aria-hidden="true">
+      <label for="feedback-website">Website</label>
+      <input
+        type="text"
+        id="feedback-website"
+        name="website"
+        tabindex="-1"
+        autocomplete="off"
+        [value]="draft.website"
+        (input)="setText('website', $event)"
+        data-testid="feedback-website"
+      />
+    </div>
+
+    @if (notice) {
+      <p
+        class="m-0 rounded-xl border border-rr-danger-text bg-rr-danger-bg p-3 text-sm font-semibold text-rr-danger-text outline-none"
+        tabindex="-1"
+        role="alert"
+        data-testid="feedback-notice"
+      >{{ notice }}</p>
+    }
+
+    <div>
+      <button type="submit" class="rr-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto" [disabled]="sending" data-testid="feedback-submit">
+        {{ sending ? 'Sending…' : 'Send feedback' }}
+      </button>
+    </div>
+  </form>
+}

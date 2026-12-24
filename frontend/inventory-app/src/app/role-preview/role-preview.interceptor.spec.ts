@@ -113,6 +113,16 @@ describe('rolePreviewInterceptor (issue #721)', () => {
     }
   );
 
+  it.each(['/api/public/feedback/lookup', '/api/public/feedback/submissions'])(
+    'never presents it on the anonymous customer feedback call %s (issue #1412)',
+    (url) => {
+      const harness = configure();
+      harness.setRole('Owner');
+
+      expect(headerOn(harness, url)).toBeNull();
+    }
+  );
+
   it('presents nothing while no preview is active', () => {
     const harness = configure();
 

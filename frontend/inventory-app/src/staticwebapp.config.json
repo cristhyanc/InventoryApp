@@ -3,7 +3,8 @@
     { "route": "/ngsw-worker.js", "headers": { "Cache-Control": "no-cache" } },
     { "route": "/ngsw.json", "headers": { "Cache-Control": "no-cache" } },
     { "route": "/index.html", "headers": { "Cache-Control": "no-cache" } },
-    { "route": "/manifest.webmanifest", "headers": { "Cache-Control": "no-cache" } }
+    { "route": "/manifest.webmanifest", "headers": { "Cache-Control": "no-cache" } },
+    { "route": "/feedback/*", "headers": { "Referrer-Policy": "no-referrer" } }
   ],
   "mimeTypes": {
     ".webmanifest": "application/manifest+json"

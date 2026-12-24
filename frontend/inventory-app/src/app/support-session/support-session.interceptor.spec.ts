@@ -120,6 +120,25 @@ describe('supportSessionInterceptor (issues #553 and #669)', () => {
     request.flush({});
   });
 
+  it.each(['/api/public/feedback/lookup', '/api/public/feedback/submissions'])(
+    'never attaches the header to the anonymous customer feedback call %s (issue #1412)',
+    (url) => {
+      const harness = configure();
+      harness.setSessionId('session-abc');
+
+      let answered = false;
+      harness.http.post(url, {}).subscribe(() => (answered = true));
+      // A change of context while it is in flight must not swallow the answer either: the call
+      // belongs to no business context at all.
+      harness.invalidateContext();
+
+      const request = harness.httpMock.expectOne(url);
+      expect(request.request.headers.has(SUPPORT_SESSION_HEADER)).toBe(false);
+      request.flush({});
+      expect(answered).toBe(true);
+    }
+  );
+
   it('leaves a static asset alone', () => {
     const harness = configure();
     harness.setSessionId('session-abc');

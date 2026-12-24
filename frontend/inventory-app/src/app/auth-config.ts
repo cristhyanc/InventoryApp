@@ -167,6 +167,15 @@ export function loginRequestFor(
 export const loginRequest = loginRequestFor('workforce');
 
 /**
+ * The API's anonymous surface (issue #1412): the two customer feedback routes of issue #1425,
+ * `POST {apiBaseUrl}/public/feedback/lookup` and `.../submissions`, relative to the configured API
+ * base URL. A member of the public calls them from a machine sticker without signing in, and a
+ * signed-in member who happens to scan one must not send their bearer token either - the token
+ * identifies them, and these routes neither need nor read it.
+ */
+export const PUBLIC_API_PATH = 'public';
+
+/**
  * MSAL matches a protectedResourceMap key against the request URL after resolving it
  * relative to the current origin, so a relative apiBaseUrl (the local dev proxy, "/api")
  * and an absolute one (the deployed Azure API) both work: the bearer token attaches to
@@ -176,14 +185,21 @@ export const loginRequest = loginRequestFor('workforce');
  * expose `access_as_user` from two different API app registrations, and each bearer scheme on the
  * API validates only its own audience, so asking for the other one's would acquire a token this API
  * refuses.
+ *
+ * **`{apiBaseUrl}/public/*` is excluded, and the exclusion is the first entry** (issue #1412). A
+ * `null` value is MSAL Angular's documented "unprotected resource" marker, and `MsalInterceptor`
+ * answers a request with the scopes of the **first** key, in insertion order, that matches it - so
+ * the exclusion must be inserted before the catch-all, or the catch-all would match first and attach
+ * the token anyway. `auth/public-api-token-exclusion.spec.ts` runs the real interceptor to prove it.
  */
 export function buildProtectedResourceMap(
   apiBaseUrl: string,
   authority: AuthorityId = 'workforce',
   settings: ExternalIdSettings = externalIdSettings
-): Map<string, Array<string>> {
-  const protectedResourceMap = new Map<string, Array<string>>();
+): Map<string, Array<string> | null> {
+  const protectedResourceMap = new Map<string, Array<string> | null>();
 
+  protectedResourceMap.set(`${apiBaseUrl}/${PUBLIC_API_PATH}/*`, null);
   protectedResourceMap.set(`${apiBaseUrl}/*`, [apiScopeFor(authority, settings)]);
 
   return protectedResourceMap;

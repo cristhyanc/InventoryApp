@@ -40,7 +40,8 @@ describe('auth-config', () => {
     const apiBaseUrl = 'https://example-api.azurewebsites.net/api';
     const map = buildProtectedResourceMap(apiBaseUrl);
 
-    expect([...map.keys()]).toEqual([`${apiBaseUrl}/*`]);
+    expect([...map.keys()]).toEqual([`${apiBaseUrl}/public/*`, `${apiBaseUrl}/*`]);
+    expect(map.get(`${apiBaseUrl}/public/*`)).toBeNull();
 
     // Nothing else is protected, so MSAL has no entry to attach a bearer token to for the
     // application's own origin, the runtime configuration file it loads before the interceptor
@@ -51,7 +52,9 @@ describe('auth-config', () => {
       'assets/config.json',
       'https://example-api.azurewebsites.net/health'
     ]) {
-      expect([...map.keys()].some((key) => unrelated.startsWith(key.replace(/\*$/, '')))).toBe(false);
+      expect(
+        [...map.entries()].some(([key, scopes]) => scopes !== null && unrelated.startsWith(key.replace(/\*$/, '')))
+      ).toBe(false);
     }
   });
 
@@ -63,7 +66,7 @@ describe('auth-config', () => {
   it('buildProtectedResourceMap matches the local dev proxy base URL', () => {
     const map = buildProtectedResourceMap('/api');
 
-    expect([...map.keys()]).toEqual(['/api/*']);
+    expect([...map.keys()]).toEqual(['/api/public/*', '/api/*']);
     expect(map.get('/api/*')).toEqual(loginRequest.scopes);
   });
 
@@ -71,7 +74,7 @@ describe('auth-config', () => {
     const deployedApiBaseUrl = 'https://vm-manager-axhadxh5hjehayh0.australiaeast-01.azurewebsites.net/api';
     const map = buildProtectedResourceMap(deployedApiBaseUrl);
 
-    expect([...map.keys()]).toEqual([`${deployedApiBaseUrl}/*`]);
+    expect([...map.keys()]).toEqual([`${deployedApiBaseUrl}/public/*`, `${deployedApiBaseUrl}/*`]);
     expect(map.get(`${deployedApiBaseUrl}/*`)).toEqual(loginRequest.scopes);
   });
 
@@ -109,7 +112,7 @@ describe('auth-config', () => {
       const resolved = resolveApiBaseUrl(hostname, config);
       const map = buildProtectedResourceMap(resolved);
 
-      expect([...map.keys()]).toEqual([`${resolved}/*`]);
+      expect([...map.keys()]).toEqual([`${resolved}/public/*`, `${resolved}/*`]);
       expect(map.get(`${resolved}/*`)).toEqual(loginRequest.scopes);
     }
   });
