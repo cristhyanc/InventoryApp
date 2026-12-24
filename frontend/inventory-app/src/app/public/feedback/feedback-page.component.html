@@ -22,7 +22,7 @@
 
       @switch (state) {
         @case ('loading') {
-          <p class="m-0 text-sm text-rr-muted" role="status" aria-live="polite" data-testid="feedback-loading">{{ loadingMessage }}</p>
+          <output class="m-0 block text-sm text-rr-muted" aria-live="polite" data-testid="feedback-loading">{{ loadingMessage }}</output>
         }
         @case ('unavailable') {
           <section class="rounded-2xl border border-rr-line bg-white p-5 sm:p-6" role="alert" data-testid="feedback-unavailable">
@@ -37,9 +37,9 @@
           </section>
         }
         @case ('offline') {
-          <p class="m-0 rounded-2xl border border-rr-line bg-white p-5 text-sm text-rr-navy" role="status" aria-live="polite" data-testid="feedback-lookup-offline">
+          <output class="m-0 block rounded-2xl border border-rr-line bg-white p-5 text-sm text-rr-navy" aria-live="polite" data-testid="feedback-lookup-offline">
             {{ offlineMessage }}
-          </p>
+          </output>
         }
         @case ('ready') {
           <app-feedback-form [token]="token" (unavailable)="onUnavailable()" />

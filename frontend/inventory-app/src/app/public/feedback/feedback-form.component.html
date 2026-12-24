@@ -3,7 +3,7 @@
   announces "Sending…" and the success sentence; a region inserted together with its text is often
   not announced at all.
 -->
-<p class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="feedback-status">{{ status }}</p>
+<output class="sr-only" aria-live="polite" aria-atomic="true" data-testid="feedback-status">{{ status }}</output>
 
 @if (sent) {
   <section class="rounded-2xl border border-rr-line bg-white p-5 sm:p-6" data-testid="feedback-success">
@@ -20,10 +20,9 @@
 } @else {
   <form class="flex flex-col gap-6" novalidate (submit)="$event.preventDefault(); submit()" data-testid="feedback-form">
     @if (summaryErrors.length > 0) {
-      <div
+      <section
         class="rounded-xl border border-rr-danger-text bg-rr-danger-bg p-4 outline-none focus-visible:ring-2 focus-visible:ring-rr-danger-text"
         tabindex="-1"
-        role="group"
         aria-labelledby="feedback-error-summary-heading"
         data-testid="feedback-error-summary"
       >
@@ -42,7 +41,7 @@
             </li>
           }
         </ul>
-      </div>
+      </section>
     }
 
     <p

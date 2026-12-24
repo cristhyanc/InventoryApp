@@ -82,11 +82,23 @@ export const REPLY_EMAIL_INVALID = 'Enter a valid email address, like name@examp
 export const RATING_INVALID = 'Choose from 1 to 5 stars, or clear the rating.';
 
 /**
- * A single plain address: something before one `@`, a host with a dot after it, no spaces. The
- * server's own check (`MailAddress` plus "the host has a dot") is the authority; this only catches
- * the obvious typing mistakes before the round trip.
+ * A single plain address: one `@`, something before it, a host with a dot inside it after it, and no
+ * whitespace. The server's own check (`MailAddress` plus "the host has a dot") is the authority; this
+ * only catches the obvious typing mistakes before the round trip. Written without a regular
+ * expression so its cost is linear in the length of what was typed.
  */
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function looksLikeEmail(value: string): boolean {
+  if (/\s/.test(value)) {
+    return false;
+  }
+  const parts = value.split('@');
+  if (parts.length !== 2 || parts[0].length === 0) {
+    return false;
+  }
+  const host = parts[1];
+  const dot = host.indexOf('.');
+  return dot > 0 && dot < host.length - 1 && !host.endsWith('.');
+}
 
 /** Every problem with the draft, one sentence per field; an empty object means it can be sent. */
 export function validateDraft(draft: FeedbackDraft): FeedbackErrors {
@@ -121,7 +133,7 @@ export function validateDraft(draft: FeedbackDraft): FeedbackErrors {
   }
 
   const replyEmail = draft.replyEmail.trim();
-  if (replyEmail.length > 0 && (replyEmail.length > MAX_REPLY_EMAIL_LENGTH || !EMAIL_SHAPE.test(replyEmail))) {
+  if (replyEmail.length > 0 && (replyEmail.length > MAX_REPLY_EMAIL_LENGTH || !looksLikeEmail(replyEmail))) {
     errors.replyEmail = REPLY_EMAIL_INVALID;
   }
 
