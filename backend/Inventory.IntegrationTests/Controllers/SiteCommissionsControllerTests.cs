@@ -137,7 +137,91 @@ public class SiteCommissionsControllerTests
         Assert.Equal(SiteCommissionPartyReportRow.ConfigurationGapWarning, jnv.DataQuality);
     }
 
+    /// <summary>
+    /// Issue #1443: each party's term segments reach the response, so a party whose amount per
+    /// transaction changed during the period is published with the commission owed under each amount
+    /// and the dates each covered - while the party's own type and amount stay null, because no
+    /// single set of terms describes it.
+    /// </summary>
+    [Fact]
+    public async Task Get_publishes_each_partys_term_segments()
+    {
+        using var db = CreateDbContext(1);
+        var report = new Mock<IGetSiteCommissionReport>();
+        report.Setup(x => x.Handle(
+                It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SiteCommissionReport(PeriodStart, PeriodEnd, [SiteWithAChangedParty]));
+        var controller = Controller(db, report.Object);
+
+        var response = await controller.Get(PeriodStart, PeriodEnd, null, CancellationToken.None);
+
+        var jnv = Assert.Single(Assert.Single(response.Rows).Parties, party => party.PaidTo == "JNV Vending");
+        Assert.Null(jnv.CommissionType);
+        Assert.Null(jnv.AmountPerTransaction);
+        Assert.Equal(2.00m, jnv.CommissionDue);
+
+        Assert.Equal(2, jnv.Segments.Count);
+        Assert.Equal(CommissionType.PerTransaction, jnv.Segments[0].CommissionType);
+        Assert.Equal(0.10m, jnv.Segments[0].AmountPerTransaction);
+        Assert.Null(jnv.Segments[0].CommissionRate);
+        Assert.Null(jnv.Segments[0].Basis);
+        Assert.Equal(PeriodStart, jnv.Segments[0].From);
+        Assert.Equal(new DateTime(2026, 12, 15), jnv.Segments[0].To);
+        Assert.Equal(10, jnv.Segments[0].ChargedTransactionCount);
+        Assert.Equal(1.00m, jnv.Segments[0].CommissionDue);
+        Assert.Equal(0.20m, jnv.Segments[1].AmountPerTransaction);
+        Assert.Equal(new DateTime(2026, 12, 16), jnv.Segments[1].From);
+        Assert.Equal(PeriodEnd, jnv.Segments[1].To);
+        Assert.Equal(1.00m, jnv.Segments[1].CommissionDue);
+        Assert.Equal(jnv.CommissionDue, jnv.Segments.Sum(segment => segment.CommissionDue));
+
+        // A party with one set of terms publishes exactly one segment carrying its own figures.
+        var site = Assert.Single(Assert.Single(response.Rows).Parties, party => party.PaidTo == "Site");
+        var only = Assert.Single(site.Segments);
+        Assert.Equal(CommissionType.Percentage, only.CommissionType);
+        Assert.Equal(0.10m, only.CommissionRate);
+        Assert.Equal(CommissionBasis.GrossSales, only.Basis);
+        Assert.Equal(site.CommissionDue, only.CommissionDue);
+    }
+
     private static readonly DateTime Period = new(2026, 10, 5);
+
+    private static readonly DateTime PeriodStart = new(2026, 12, 1);
+
+    private static readonly DateTime PeriodEnd = new(2026, 12, 31);
+
+    /// <summary>
+    /// The site paid an unchanged 10% of gross sales, and JNV Vending $0.10 per transaction to 15
+    /// December and $0.20 after it: $1.00 under each amount (issue #1443).
+    /// </summary>
+    private static SiteCommissionReportRow SiteWithAChangedParty =>
+        new(91, "Rebel", PeriodStart, PeriodEnd, CommissionFrequency.Monthly, CommissionBasis.GrossSales,
+            300m, 300m, 0m, 300m, 0.10m, 32m, [], [])
+        {
+            UsesMultipleRates = true,
+            ChargedTransactionCount = 15,
+            Parties =
+            [
+                new("Site", CommissionType.Percentage, 0.10m, CommissionBasis.GrossSales, null, 300m, 0, 30m)
+                {
+                    Segments =
+                    [
+                        new(CommissionType.Percentage, 0.10m, CommissionBasis.GrossSales, null,
+                            PeriodStart, PeriodEnd, 300m, 0, 30m),
+                    ],
+                },
+                new("JNV Vending", null, null, null, null, 30m, 15, 2.00m)
+                {
+                    Segments =
+                    [
+                        new(CommissionType.PerTransaction, null, null, 0.10m,
+                            PeriodStart, new DateTime(2026, 12, 15), 20m, 10, 1.00m),
+                        new(CommissionType.PerTransaction, null, null, 0.20m,
+                            new DateTime(2026, 12, 16), PeriodEnd, 10m, 5, 1.00m),
+                    ],
+                },
+            ],
+        };
 
     /// <summary>
     /// The site paid $0.20 throughout and JNV Vending $0.10 with one day uncovered: $0.60 complete,

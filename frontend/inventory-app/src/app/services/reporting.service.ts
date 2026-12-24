@@ -54,8 +54,26 @@ export interface SiteCommissionRow {
   parties?: SiteCommissionParty[];
 }
 /**
+ * One stretch of a party's own terms within the period, with what those terms charged (issue #1443).
+ * A party's `commissionDue` is the sum of its segments, and a party with one set of terms has exactly
+ * one segment carrying that party's own figures. `from` and `to` are the dates of the period these
+ * terms covered, clamped to the report's own period.
+ */
+export interface SiteCommissionTermSegment {
+  commissionType: number;
+  commissionRate?: number | null;
+  basis?: number | null;
+  amountPerTransaction?: number | null;
+  from: string;
+  to: string;
+  eligibleSales: number;
+  chargedTransactionCount: number;
+  commissionDue: number;
+}
+/**
  * One party's share of a site's commission for the period (issue #1421). A party whose own terms
- * changed during the period carries no type, rate or amount, because no single one describes it.
+ * changed during the period carries no type, rate or amount, because no single one describes it -
+ * `segments` is where each of its sets of terms and their own commission are read (issue #1443).
  */
 export interface SiteCommissionParty {
   paidTo: string;
@@ -70,6 +88,11 @@ export interface SiteCommissionParty {
   hasConfigurationGap?: boolean;
   hasOverlap?: boolean;
   dataQuality?: string | null;
+  /**
+   * This party's commission split by the terms it was charged on, earliest first (issue #1443);
+   * absent on an older response. `commissionDue` is their sum.
+   */
+  segments?: SiteCommissionTermSegment[];
 }
 /**
  * The site commission report, which carries its own availability answer rather than a coverage

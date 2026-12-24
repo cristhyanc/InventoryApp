@@ -47,6 +47,37 @@ public record SiteCommissionMachineDto(long MachineId, string MachineName, int T
 public record SiteCommissionProductDto(string ProductName, int TotalVends, decimal TotalSales);
 
 /// <summary>
+/// One stretch of a party's own terms within the period, with what those terms charged (issue #1443).
+/// A party's <c>commissionDue</c> is the sum of its segments, and a party with one set of terms has
+/// exactly one segment carrying that party's own figures.
+/// </summary>
+/// <param name="CommissionType">How this segment's terms charge: a percentage or a fixed amount.</param>
+/// <param name="CommissionRate">The rate of a percentage segment; null otherwise.</param>
+/// <param name="Basis">The basis of a percentage segment; null otherwise.</param>
+/// <param name="AmountPerTransaction">
+/// The amount a per-transaction segment is paid for each charged sale; null otherwise.
+/// </param>
+/// <param name="From">
+/// The first date of the period these terms cover, clamped to the report's own period.
+/// </param>
+/// <param name="To">The last date of the period these terms cover, clamped the same way.</param>
+/// <param name="EligibleSales">The sales this segment's commission is measured on.</param>
+/// <param name="ChargedTransactionCount">
+/// How many sales this segment was paid a per-transaction amount for; 0 for a percentage segment.
+/// </param>
+/// <param name="CommissionDue">What these terms owe for the dates they covered.</param>
+public record SiteCommissionTermSegmentDto(
+    CommissionType CommissionType,
+    decimal? CommissionRate,
+    CommissionBasis? Basis,
+    decimal? AmountPerTransaction,
+    DateTime From,
+    DateTime To,
+    decimal EligibleSales,
+    int ChargedTransactionCount,
+    decimal CommissionDue);
+
+/// <summary>
 /// What one party is owed for a site in the period (issue #1421). The site row's
 /// <c>commissionDue</c> is the sum of these, and its own rate, basis, type and amount describe one
 /// representative agreement - so a site paid several parties is read here.
@@ -77,6 +108,15 @@ public record SiteCommissionPartyDto(
 
     /// <summary>Why this party's amount is partial; null when it is complete.</summary>
     public string? DataQuality { get; init; }
+
+    /// <summary>
+    /// This party's commission split by the terms it was charged on (issue #1443), earliest dates
+    /// first: the type, the rate or the amount per transaction, the basis, the dates of the period
+    /// those terms covered, the eligible sales, the charged transactions and the commission due.
+    /// <c>commissionDue</c>, <c>eligibleSales</c> and <c>chargedTransactionCount</c> above are the
+    /// sums of these, and a party with one set of terms has exactly one segment.
+    /// </summary>
+    public IReadOnlyList<SiteCommissionTermSegmentDto> Segments { get; init; } = [];
 }
 public record SiteCommissionRowDto(long SiteId, string SiteName, DateTime PeriodStart, DateTime PeriodEnd, CommissionFrequency Frequency,
     CommissionBasis? Basis, decimal GrossSales, decimal CardSales, decimal CashSales, decimal EligibleSales, decimal? CommissionRate,

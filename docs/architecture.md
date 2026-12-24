@@ -16440,7 +16440,10 @@ bookkeeping, machine profitability and the reports dashboard).
 string being the site itself. A Commission report site row gains `parties`: per party the Paid to as
 it is shown, the commission type, the rate or the amount per transaction, the basis, the eligible
 sales, the charged transactions and the commission due - and the site's `commissionDue` is the sum of
-those rows. **Each party row also says whether that party's own coverage was complete**: `isComplete`,
+those rows. **Each party row also carries its own term segments** (issue #1443, the section below):
+one per set of terms that party was charged on, so a party whose amount changed mid-period is read
+under each amount instead of as one figure with no terms, and its own figures are their sum.
+**Each party row also says whether that party's own coverage was complete**: `isComplete`,
 `hasConfigurationGap`, `hasOverlap` and a `dataQuality` sentence that explains a partial amount, so a
 subtotal measured over sales its party was not covered for is never read as a settled amount, while
 the parties beside it stay complete - a gap for one party never flags another's row. A party whose
@@ -16466,7 +16469,8 @@ capability and plan the report needs - `SiteCommissions.Manage` and `PlanFeature
 not `Reports.View` - and its rows come from the report use case itself, so the file cannot disagree
 with the screen. It writes one `Site total` line per site, carrying the figures the site row always
 had, and one `Party` line per site and party carrying that party's terms, eligible sales, charged
-transactions and commission due; a party line deliberately carries no transaction, gross, card or cash
+transactions and commission due (and, since issue #1443, one `Segment` line per site, party and set of
+terms beside it); a party line deliberately carries no transaction, gross, card or cash
 figure, because those are the site's sales and are counted once. A party line carries the report's own
 per-party warning in its `DataQuality` column, so the file and the screen say the same thing about a
 partial subtotal. **A `Site total` line names a party and states terms only when both come from the
@@ -16523,6 +16527,76 @@ parties accepted, the
 same party refused with the party named, every spelling of the site party, trimming, the 100-character
 limit, and ending one party's agreement), `FinancialAdapterTenancyTests` (a different party is not an
 overlap) and `AddSiteCommissionAgreementPaidToMigrationTests`.
+
+### Each party's commission split by the terms it was charged on (issue #1443)
+
+A party's terms change during a period - JNV Vending paid $0.10 per transaction to 15 December and
+$0.20 from 16 December - and until this issue the report answered that with one combined
+`commissionDue` and a `commissionType`, `commissionRate`, `basis` and `amountPerTransaction` of
+`null`, because no single set of terms described it. The frontend could only list the amounts and
+their dates from the *stored agreements* beside that one total. **Each party row now carries its own
+term segments**, so the report itself says what is owed under each amount.
+
+**A segment is one set of terms, not one agreement.** `SiteCommissionPartyAccumulator` keeps one
+`TermSegmentAccumulator` per `(CommissionType, CommissionRate, Basis, AmountPerTransaction)` it was
+charged on, and each sale charged by one agreement is added to exactly one of them - so
+**`commissionDue`, `eligibleSales` and `chargedTransactionCount` are the sums of the segments by
+construction**, and the subtotal and its breakdown cannot drift apart. It is keyed by the terms rather
+than by the agreement precisely so that *a party with one set of terms has exactly one segment*: the
+party's own type, rate, basis and amount are reportable exactly when there is one segment, which is
+what keeps a site paid one agreement reading as it always did. Two agreements with identical terms -
+the same amount restarted after a break - are therefore one segment spanning both, and the party's own
+gap warning is what says its coverage was not continuous.
+
+**A segment's dates are the agreements' own effective dates clamped to the report's period**, never
+the dates that happened to carry a sale: `From` is the latest of the covering agreement's
+`EffectiveFrom` and the period's first business date, `To` the earliest of its `EffectiveTo` (open
+ended being the period's end) and the period's last business date. So a segment never names a date
+outside the report, and an unchanged agreement that started years ago reports the period itself.
+Nothing about resolution, the gap and overlap rules, agreement editing or the calculator changed: the
+segments are an accumulation of the same `SiteCommissionCalculator` answers that already produced the
+party's total.
+
+**What the responses carry.** Each `parties[]` row gains `segments[]`, earliest dates first: the
+commission type, the rate, the basis, the amount per transaction, `from`, `to`, the eligible sales,
+the charged transactions and the commission due. The party's own fields keep their meaning exactly -
+`null` terms for a party charged on more than one set, and the same `isComplete`,
+`hasConfigurationGap`, `hasOverlap` and `dataQuality` about *coverage*, which is a different question
+from how many sets of terms charged it. A segment carries no warning of its own for the same reason: a
+gap belongs to the party's coverage, not to one of its amounts. The site row and every machine row are
+untouched.
+
+**The CSV/XLSX export gains a third line kind**, `Segment`, one per site, party and set of terms,
+beside the existing `Site total` and `Party` lines. It carries the party's name, that segment's terms,
+eligible sales, charged transactions and commission due, and **its `PeriodStart`/`PeriodEnd` are the
+dates the segment covered** rather than the whole period - which is what lets a file say $0.10 to 15
+December and $0.20 after it. Like a party line it carries no transaction, gross, card or cash figure,
+so a reader totals one `Line` value and never a mixture: the segment lines of a party sum to its party
+line, and the party lines of a site to its site total.
+
+**The Site Commissions page reads the segments and no longer reads the stored agreements.** The
+per-amount lines under "Changed during the period" - "$0.10 per transaction from 01/12/2026 to
+15/12/2026 · $1.00" - are built from `segments[]` in the summary table, in Details and in Print
+details, each carrying **that amount's own commission**, and the `GET api/site-commissions/agreements`
+read issue #1422 made for them is gone from this page (the agreements page still reads it). A party
+charged on one set of terms shows no segment line at all, because its single amount is already beside
+it and its commission is the party's own total. The page still calculates nothing: every figure on a
+segment line is a figure the report published.
+
+**Out of scope here:** how commission is calculated, the gap and overlap rules, agreement editing,
+and payments or balances (issue #1251).
+
+**What proves it.** `SiteCommissionTermSegmentTests` (the use case over mocked ports: $0.10 to $0.20
+mid-period with both segments, their dates and their sum; a percentage moving to a per-transaction
+amount; an unchanged party's single segment clamped to the period; and two parties each segmented on
+their own terms), `MultiPartySiteCommissionTests` (relational SQLite with the Sydney calendar: a
+party's amount change charged by each sale's own business date with the segments and the export's
+`Segment` lines and their dates, a percentage-to-amount change, and a site paid one unchanged
+agreement having exactly one segment), `SiteCommissionsControllerTests` (the response publishes each
+party's segments, and a party with one set of terms exactly one) and the
+`site-commissions-report.component.spec.ts` specs for the page (each amount with its own commission in
+the table, Details and Print, a one-set-of-terms party unchanged, and the stored agreements never
+read).
 
 ### Provider identity on the local row (issues #732, #759, #760 and #735)
 
