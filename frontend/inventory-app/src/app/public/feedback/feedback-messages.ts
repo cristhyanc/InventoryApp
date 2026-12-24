@@ -63,10 +63,28 @@ export const FEEDBACK_ERROR_SUMMARY_HEADING = 'Please check your feedback';
  */
 export function throttledMessage(retryAfterSeconds: number | null): string {
   const lead = 'Too much feedback has been sent from here recently, so this was not sent.';
+  return `${lead} Please try again in ${retryWait(retryAfterSeconds)}. Your feedback is still here.`;
+}
+
+/**
+ * A throttled retry after an uncertain outcome. The retry was refused, but the first send may already
+ * have been saved, so the message must not say it was not sent. The feedback stays locked, and the
+ * customer is told when to send the same feedback again (same `Retry-After` timing and fallback).
+ */
+export function throttledAfterUncertainMessage(retryAfterSeconds: number | null): string {
+  return (
+    "We still couldn't confirm whether your feedback was sent: your first try may already have been saved, " +
+    'but this retry was refused because too much feedback has been sent from here recently. ' +
+    `So that it isn't saved twice or changed after saving, it can't be edited now. ` +
+    `Please send the same feedback again in ${retryWait(retryAfterSeconds)}.`
+  );
+}
+
+/** The wait for a throttled answer: `Retry-After` rounded up to minutes, or an hour without it. */
+function retryWait(retryAfterSeconds: number | null): string {
   if (retryAfterSeconds === null) {
-    return `${lead} Please try again in an hour. Your feedback is still here.`;
+    return 'an hour';
   }
   const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
-  const wait = minutes === 1 ? 'a minute' : `${minutes} minutes`;
-  return `${lead} Please try again in ${wait}. Your feedback is still here.`;
+  return minutes === 1 ? 'a minute' : `${minutes} minutes`;
 }

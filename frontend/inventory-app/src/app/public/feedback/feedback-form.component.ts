@@ -34,6 +34,7 @@ import {
   FEEDBACK_SUBMIT_UNCERTAIN_OFFLINE_MESSAGE,
   FEEDBACK_SUCCESS_HEADING,
   FEEDBACK_SUCCESS_MESSAGE,
+  throttledAfterUncertainMessage,
   throttledMessage
 } from './feedback-messages';
 import { FeedbackSubmitOutcome, PublicFeedbackService } from './public-feedback.service';
@@ -332,10 +333,13 @@ export class FeedbackFormComponent implements OnDestroy {
       case 'throttled':
         // A first attempt that is throttled stored nothing. After an uncertain outcome it proves
         // nothing (the server forgets earlier acceptances when it restarts), so the lock stays.
-        if (!wasUncertain) {
+        // The message says which: "not sent" only when nothing can have been saved.
+        if (wasUncertain) {
+          this.showNotice(throttledAfterUncertainMessage(outcome.retryAfterSeconds));
+        } else {
           this.release();
+          this.showNotice(throttledMessage(outcome.retryAfterSeconds));
         }
-        this.showNotice(throttledMessage(outcome.retryAfterSeconds));
         return;
       default:
         // A dropped connection or a server error after the body left the device: it may have been

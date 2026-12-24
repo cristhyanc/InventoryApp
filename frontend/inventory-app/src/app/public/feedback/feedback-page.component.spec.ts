@@ -19,6 +19,7 @@ import {
   FEEDBACK_SUBMIT_OFFLINE_MESSAGE,
   FEEDBACK_SUCCESS_HEADING,
   FEEDBACK_UNAVAILABLE_MESSAGE,
+  throttledAfterUncertainMessage,
   throttledMessage
 } from './feedback-messages';
 import { FeedbackPageComponent } from './feedback-page.component';
@@ -483,7 +484,10 @@ describe('FeedbackPageComponent (issue #1412)', () => {
       retry.flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
     });
 
-    it('stays locked when a retry after an uncertain outcome is throttled', () => {
+    it.each([
+      { name: 'without a usable Retry-After', headers: {} as Record<string, string>, seconds: null, wait: 'an hour' },
+      { name: 'with Retry-After 600', headers: { 'Retry-After': '600' }, seconds: 600, wait: '10 minutes' }
+    ])('stays locked and says the first try may be saved when a retry after an uncertain outcome is throttled, $name', ({ headers, seconds, wait }) => {
       const harness = loaded();
       fillValid(harness);
 
@@ -491,13 +495,22 @@ describe('FeedbackPageComponent (issue #1412)', () => {
       const firstBody = JSON.parse(JSON.stringify(first.request.body));
       fail(first, 0);
       harness.fixture.detectChanges();
-      sendOnce(harness).flush(null, { status: 429, statusText: 'Too Many Requests' });
+      sendOnce(harness).flush(null, { status: 429, statusText: 'Too Many Requests', headers });
       harness.fixture.detectChanges();
 
-      expect(text(harness, 'feedback-notice')).toBe(throttledMessage(null));
+      const notice = text(harness, 'feedback-notice');
+      expect(notice).toBe(throttledAfterUncertainMessage(seconds));
+      expect(notice).toContain('may already have been saved');
+      expect(notice).toContain("it can't be edited now");
+      expect(notice).toContain(`send the same feedback again in ${wait}`);
+      expect(notice).not.toContain('not sent');
       expect(fieldsLocked(harness)).toBe(true);
+      expect(el<HTMLButtonElement>(harness, 'feedback-submit')!.textContent!.trim()).toBe(FEEDBACK_RETRY_SAME_LABEL);
+
+      type(harness, 'feedback-message', 'A changed message.');
       const retry = sendOnce(harness);
       expect(retry.request.body).toEqual(firstBody);
+      expect(retry.request.body.clientRequestId).toBe(firstBody.clientRequestId);
       retry.flush({ status: 'received' }, { status: 202, statusText: 'Accepted' });
     });
 
