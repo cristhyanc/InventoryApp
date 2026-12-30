@@ -16,9 +16,12 @@ namespace Inventory.Application.Commissions;
 /// and a party or segment line deliberately carries no transaction, gross, card or cash figure: those
 /// belong to the site's sales and are counted once, however many parties are paid for them.</para>
 ///
-/// <para>A segment line's <c>PeriodStart</c> and <c>PeriodEnd</c> are the dates of the period its own
-/// terms covered, so a party whose amount per transaction changed mid-period is read in the file as
-/// $0.10 to 15 December and $0.20 after it, rather than one figure with no terms at all.</para>
+/// <para>A segment line's <c>Coverage</c> column states every stretch of the period its own terms
+/// covered, so a party whose amount per transaction changed mid-period is read in the file as $0.10 to
+/// 15 December and $0.20 after it, rather than one figure with no terms at all. Its
+/// <c>PeriodStart</c>/<c>PeriodEnd</c> repeat that stretch when the terms covered exactly one, and are
+/// blank when they covered several - two dates cannot name two intervals without claiming the days
+/// between them, which belong to another set of terms or to a gap.</para>
 ///
 /// <para><strong>A party line warns when that party's own coverage is incomplete</strong>, and
 /// <strong>a site total names a party and its terms only when both are derived from the one party
@@ -45,9 +48,9 @@ public sealed class GetSiteCommissionExportRows
 
     /// <summary>
     /// The value of the <c>Line</c> column on one party's term segment (issue #1443). Its
-    /// <c>PeriodStart</c> and <c>PeriodEnd</c> are the dates of the period those terms covered rather
-    /// than the whole period, which is what makes a file say that JNV Vending was paid $0.10 to 15
-    /// December and $0.20 after it.
+    /// <c>Coverage</c> column states the dates of the period those terms covered rather than the whole
+    /// period, which is what makes a file say that JNV Vending was paid $0.10 to 15 December and $0.20
+    /// after it.
     /// </summary>
     public const string SegmentLine = "Segment";
 
@@ -55,6 +58,14 @@ public sealed class GetSiteCommissionExportRows
     public const string UnavailableLine = "Unavailable";
 
     private const string DateFormat = "yyyy-MM-dd";
+
+    /// <summary>
+    /// What separates the two dates of one covered stretch in the <c>Coverage</c> column, and what
+    /// separates one stretch from the next: "2026-12-01..2026-12-10; 2026-12-21..2026-12-31".
+    /// </summary>
+    private const string RangeSeparator = "..";
+
+    private const string RangeListSeparator = "; ";
 
     /// <summary>
     /// The file's column headings, named once so that the heading a reader sees and the cell a line
@@ -67,6 +78,14 @@ public sealed class GetSiteCommissionExportRows
         public const string Site = "Site";
         public const string PeriodStart = "PeriodStart";
         public const string PeriodEnd = "PeriodEnd";
+
+        /// <summary>
+        /// Every stretch of the period one segment's terms covered (issue #1443), and blank on every
+        /// other line kind - a site total and a party line already cover the whole period in
+        /// <see cref="PeriodStart"/> and <see cref="PeriodEnd"/>.
+        /// </summary>
+        public const string Coverage = "Coverage";
+
         public const string PaidTo = "PaidTo";
         public const string CommissionType = "CommissionType";
         public const string CommissionRate = "CommissionRate";
@@ -84,8 +103,8 @@ public sealed class GetSiteCommissionExportRows
 
     private static readonly string[] Header =
     [
-        Column.Line, Column.SiteId, Column.Site, Column.PeriodStart, Column.PeriodEnd, Column.PaidTo,
-        Column.CommissionType, Column.CommissionRate, Column.AmountPerTransaction,
+        Column.Line, Column.SiteId, Column.Site, Column.PeriodStart, Column.PeriodEnd, Column.Coverage,
+        Column.PaidTo, Column.CommissionType, Column.CommissionRate, Column.AmountPerTransaction,
         Column.CommissionBasis, Column.Transactions, Column.GrossSales, Column.CardSales,
         Column.CashSales, Column.EligibleSales, Column.ChargedTransactions, Column.CommissionDue,
         Column.DataQuality
@@ -172,10 +191,15 @@ public sealed class GetSiteCommissionExportRows
                     rows.Add(Line(SegmentLine, cells =>
                     {
                         SiteCells(cells, site);
-                        cells[Index(Column.PeriodStart)] =
-                            segment.From.ToString(DateFormat, CultureInfo.InvariantCulture);
-                        cells[Index(Column.PeriodEnd)] =
-                            segment.To.ToString(DateFormat, CultureInfo.InvariantCulture);
+                        // Coverage is the whole answer; PeriodStart/PeriodEnd repeat it only when
+                        // these terms covered one unbroken stretch. A party that returned to an
+                        // earlier amount covered two of them, and a pair of dates could only name
+                        // both by spanning the days between - days another set of terms charged, or
+                        // none did - so they are left blank rather than claiming them.
+                        cells[Index(Column.Coverage)] = Coverage(segment.Ranges);
+                        var one = segment.Ranges.Count == 1 ? segment.Ranges[0] : null;
+                        cells[Index(Column.PeriodStart)] = Date(one?.From);
+                        cells[Index(Column.PeriodEnd)] = Date(one?.To);
                         cells[Index(Column.PaidTo)] = party.PaidTo;
                         cells[Index(Column.CommissionType)] = segment.CommissionType.ToString();
                         cells[Index(Column.CommissionRate)] = Number(segment.CommissionRate);
@@ -214,4 +238,17 @@ public sealed class GetSiteCommissionExportRows
 
     private static string Number(decimal? value) =>
         value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private static string Date(DateTime? value) =>
+        value?.ToString(DateFormat, CultureInfo.InvariantCulture) ?? string.Empty;
+
+    /// <summary>
+    /// Every stretch one segment's terms covered, as the file states them:
+    /// <c>2026-12-01..2026-12-10; 2026-12-21..2026-12-31</c>, both ends of each stretch inclusive and
+    /// in the same date format every other column uses.
+    /// </summary>
+    private static string Coverage(IReadOnlyList<SiteCommissionTermDateRange> ranges) =>
+        string.Join(
+            RangeListSeparator,
+            ranges.Select(range => $"{Date(range.From)}{RangeSeparator}{Date(range.To)}"));
 }

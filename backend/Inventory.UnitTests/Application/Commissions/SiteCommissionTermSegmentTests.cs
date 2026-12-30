@@ -57,16 +57,14 @@ public class SiteCommissionTermSegmentTests
         Assert.Equal(0.10m, first.AmountPerTransaction);
         Assert.Null(first.CommissionRate);
         Assert.Null(first.Basis);
-        Assert.Equal(From, first.From);
-        Assert.Equal(new DateTime(2026, 12, 15), first.To);
+        Assert.Equal([(From, new DateTime(2026, 12, 15))], RangesOf(first));
         Assert.Equal(10, first.ChargedTransactionCount);
         Assert.Equal(20m, first.EligibleSales);
         Assert.Equal(1.00m, first.CommissionDue);
 
         var second = party.Segments[1];
         Assert.Equal(0.20m, second.AmountPerTransaction);
-        Assert.Equal(new DateTime(2026, 12, 16), second.From);
-        Assert.Equal(To, second.To);
+        Assert.Equal([(new DateTime(2026, 12, 16), To)], RangesOf(second));
         Assert.Equal(5, second.ChargedTransactionCount);
         Assert.Equal(10m, second.EligibleSales);
         Assert.Equal(1.00m, second.CommissionDue);
@@ -146,8 +144,7 @@ public class SiteCommissionTermSegmentTests
         Assert.Equal(CommissionBasis.GrossSales, segment.Basis);
         // Clamped to the period: a segment says which of the period's dates it covers, never a date
         // outside the report.
-        Assert.Equal(From, segment.From);
-        Assert.Equal(To, segment.To);
+        Assert.Equal([(From, To)], RangesOf(segment));
         Assert.Equal(party.EligibleSales, segment.EligibleSales);
         Assert.Equal(party.CommissionDue, segment.CommissionDue);
     }
@@ -182,6 +179,119 @@ public class SiteCommissionTermSegmentTests
         Assert.Equal(6.50m, row.CommissionDue);
         Assert.Equal(row.CommissionDue, row.Parties.Sum(party => party.CommissionDue));
     }
+
+    /// <summary>
+    /// The repair's worked example (the repository owner's report of 24 December 2026): one completed
+    /// sale on each of December's 31 days, charged $0.10 on days 1-10, $0.20 on days 11-20 and $0.10
+    /// again on days 21-31. The returning amount is one segment - one set of terms - but it covered two
+    /// separate stretches of the period, and the segment carries both of them rather than one range
+    /// from the 1st to the 31st that would label the $0.20 days as charged $0.10 too.
+    /// </summary>
+    [Fact]
+    public async Task A_party_that_returns_to_an_earlier_amount_carries_each_interval_and_never_the_days_between_them()
+    {
+        var report = await Handle(
+            [
+                PerTransaction(1, 0.10m, Jnv, From, new DateTime(2026, 12, 10)),
+                PerTransaction(2, 0.20m, Jnv, new DateTime(2026, 12, 11), new DateTime(2026, 12, 20)),
+                PerTransaction(3, 0.10m, Jnv, new DateTime(2026, 12, 21), null),
+            ],
+            [.. OneSaleEachDayOfDecember()]);
+
+        var row = Assert.Single(report.Rows);
+        Assert.Equal(4.10m, row.CommissionDue);
+        var party = Assert.Single(row.Parties);
+        Assert.Equal(4.10m, party.CommissionDue);
+        // One segment per set of terms, so the returning $0.10 is one segment and not two.
+        Assert.Equal(2, party.Segments.Count);
+
+        var cheaper = party.Segments[0];
+        Assert.Equal(0.10m, cheaper.AmountPerTransaction);
+        Assert.Equal(
+            [(From, new DateTime(2026, 12, 10)), (new DateTime(2026, 12, 21), To)],
+            RangesOf(cheaper));
+        Assert.Equal(21, cheaper.ChargedTransactionCount);
+        Assert.Equal(2.10m, cheaper.CommissionDue);
+        // The point of the repair: the days the $0.20 charged are covered by no range of the $0.10
+        // segment, so no output can read as "$0.10 from 1 December to 31 December".
+        Assert.DoesNotContain(
+            cheaper.Ranges,
+            range => range.From <= new DateTime(2026, 12, 15) && new DateTime(2026, 12, 15) <= range.To);
+
+        var dearer = party.Segments[1];
+        Assert.Equal(0.20m, dearer.AmountPerTransaction);
+        Assert.Equal([(new DateTime(2026, 12, 11), new DateTime(2026, 12, 20))], RangesOf(dearer));
+        Assert.Equal(10, dearer.ChargedTransactionCount);
+        Assert.Equal(2.00m, dearer.CommissionDue);
+
+        Assert.Equal(party.CommissionDue, party.Segments.Sum(segment => segment.CommissionDue));
+        Assert.Equal(party.ChargedTransactionCount, party.Segments.Sum(segment => segment.ChargedTransactionCount));
+    }
+
+    /// <summary>
+    /// Two agreements with identical terms that meet - $0.10 ended on 15 December and $0.10 restarted
+    /// on the 16th - charged one unbroken stretch, so the one segment they make carries one range over
+    /// the whole of it. Reporting two ranges there would suggest a break in coverage the party never
+    /// had; only contiguous identical terms merge.
+    /// </summary>
+    [Fact]
+    public async Task Adjacent_agreements_with_identical_terms_are_one_segment_over_one_unbroken_range()
+    {
+        var report = await Handle(
+            [
+                PerTransaction(1, 0.10m, Jnv, From, new DateTime(2026, 12, 15)),
+                PerTransaction(2, 0.10m, Jnv, new DateTime(2026, 12, 16), null),
+            ],
+            [.. OneSaleEachDayOfDecember()]);
+
+        var party = Assert.Single(Assert.Single(report.Rows).Parties);
+        Assert.False(party.HasConfigurationGap);
+        // One set of terms charged every sale, so the party reports its own amount exactly as a party
+        // paid one agreement does.
+        Assert.Equal(CommissionType.PerTransaction, party.CommissionType);
+        Assert.Equal(0.10m, party.AmountPerTransaction);
+
+        var segment = Assert.Single(party.Segments);
+        Assert.Equal([(From, To)], RangesOf(segment));
+        Assert.Equal(31, segment.ChargedTransactionCount);
+        Assert.Equal(3.10m, segment.CommissionDue);
+    }
+
+    /// <summary>
+    /// The same $0.10 either side of ten days no agreement of the party covers: the segment carries the
+    /// two intervals it actually charged, the uncovered days belong to neither, and the party's own gap
+    /// warning - not a range - is what says its coverage was not continuous.
+    /// </summary>
+    [Fact]
+    public async Task A_break_in_a_partys_coverage_keeps_the_two_intervals_of_one_set_of_terms_apart()
+    {
+        var report = await Handle(
+            [
+                PerTransaction(1, 0.10m, Jnv, From, new DateTime(2026, 12, 10)),
+                PerTransaction(2, 0.10m, Jnv, new DateTime(2026, 12, 21), null),
+            ],
+            [.. OneSaleEachDayOfDecember()]);
+
+        var party = Assert.Single(Assert.Single(report.Rows).Parties);
+        Assert.True(party.HasConfigurationGap);
+        Assert.Equal(2.10m, party.CommissionDue);
+
+        var segment = Assert.Single(party.Segments);
+        Assert.Equal(
+            [(From, new DateTime(2026, 12, 10)), (new DateTime(2026, 12, 21), To)],
+            RangesOf(segment));
+        Assert.Equal(21, segment.ChargedTransactionCount);
+        Assert.Equal(2.10m, segment.CommissionDue);
+    }
+
+    /// <summary>The dates one segment covered, as pairs, so an assertion reads as the intervals it is.</summary>
+    private static (DateTime From, DateTime To)[] RangesOf(SiteCommissionTermSegmentReportRow segment) =>
+        [.. segment.Ranges.Select(range => (range.From, range.To))];
+
+    /// <summary>One completed $2.00 sale on each of the 31 business dates of the reported December.</summary>
+    private static IEnumerable<SiteCommissionSaleFact> OneSaleEachDayOfDecember() =>
+        Enumerable.Range(1, 31).Select(day => new SiteCommissionSaleFact(
+            MachineId, new DateTime(2026, 12, day, 9, 0, 0, DateTimeKind.Utc), 2m, "Credit Card", "Water"));
 
     private static CommissionAgreement PerTransaction(
         int id, decimal amount, string? paidTo, DateTime from, DateTime? to) =>

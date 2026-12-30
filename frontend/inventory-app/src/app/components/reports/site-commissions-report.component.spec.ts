@@ -215,11 +215,11 @@ function party(overrides: Partial<SiteCommissionParty> = {}): SiteCommissionPart
   };
 }
 
-/** One set of terms a party was charged on, over the dates of the period it covered (issue #1443). */
+/** One set of terms a party was charged on, over every stretch of the period it covered (issue #1443). */
 function segment(overrides: Partial<SiteCommissionTermSegment> = {}): SiteCommissionTermSegment {
   return {
     commissionType: 0, commissionRate: 0.1, basis: 0, amountPerTransaction: null,
-    from: '2026-01-01T00:00:00', to: '2026-01-31T00:00:00',
+    ranges: [{ from: '2026-01-01T00:00:00', to: '2026-01-31T00:00:00' }],
     eligibleSales: 1000, chargedTransactionCount: 0, commissionDue: 100, ...overrides
   };
 }
@@ -314,8 +314,8 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
    * $160.00 eligible sales and $6.00 due - and the 40 must not be lost.
    */
   const changedSegments = () => [
-    segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, from: '2026-01-01T00:00:00', to: '2026-01-15T00:00:00', eligibleSales: 80, chargedTransactionCount: 20, commissionDue: 2 }),
-    segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, from: '2026-01-16T00:00:00', to: '2026-01-31T00:00:00', eligibleSales: 80, chargedTransactionCount: 20, commissionDue: 4 })
+    segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, ranges: [{ from: '2026-01-01T00:00:00', to: '2026-01-15T00:00:00' }], eligibleSales: 80, chargedTransactionCount: 20, commissionDue: 2 }),
+    segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, ranges: [{ from: '2026-01-16T00:00:00', to: '2026-01-31T00:00:00' }], eligibleSales: 80, chargedTransactionCount: 20, commissionDue: 4 })
   ];
   const changedParty = () => party({ paidTo: 'JNV Vending', commissionType: null, commissionRate: null, basis: null, amountPerTransaction: null, eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 6, segments: changedSegments() });
   const changedRow = () => rebelRow({
@@ -413,8 +413,8 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
         paidTo: 'Site', commissionType: null, commissionRate: null, basis: null, amountPerTransaction: null,
         eligibleSales: 180, chargedTransactionCount: 20, commissionDue: 14,
         segments: [
-          segment({ commissionType: 0, commissionRate: 0.1, basis: 0, from: '2026-01-01T00:00:00', to: '2026-01-15T00:00:00', eligibleSales: 100, chargedTransactionCount: 0, commissionDue: 10 }),
-          segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, from: '2026-01-16T00:00:00', to: '2026-01-31T00:00:00', eligibleSales: 80, chargedTransactionCount: 20, commissionDue: 4 })
+          segment({ commissionType: 0, commissionRate: 0.1, basis: 0, ranges: [{ from: '2026-01-01T00:00:00', to: '2026-01-15T00:00:00' }], eligibleSales: 100, chargedTransactionCount: 0, commissionDue: 10 }),
+          segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, ranges: [{ from: '2026-01-16T00:00:00', to: '2026-01-31T00:00:00' }], eligibleSales: 80, chargedTransactionCount: 20, commissionDue: 4 })
         ]
       })]
     });
@@ -425,6 +425,120 @@ describe('SiteCommissionsReportComponent per-party breakdown (issue #1422)', () 
     expect(cells[5]).toContain('Changed during the period');
     expect(cells[5]).toContain('10.00% from 01/01/2026 to 15/01/2026 · $10.00');
     expect(cells[5]).toContain('$0.20 per transaction from 16/01/2026 to 31/01/2026 · $4.00');
+  });
+
+  /**
+   * The repair of issue #1443: $0.10 on 1-10 December, $0.20 on 11-20 and $0.10 again on 21-31, one
+   * sale a day. The returning amount is one set of terms over **two** stretches, and the page names
+   * both of them, so no line reads as covering the days the $0.20 charged.
+   */
+  const returningParty = () => party({
+    paidTo: 'JNV Vending', commissionType: null, commissionRate: null, basis: null, amountPerTransaction: null,
+    eligibleSales: 62, chargedTransactionCount: 31, commissionDue: 4.1,
+    segments: [
+      segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, ranges: [{ from: '2026-12-01T00:00:00', to: '2026-12-10T00:00:00' }, { from: '2026-12-21T00:00:00', to: '2026-12-31T00:00:00' }], eligibleSales: 42, chargedTransactionCount: 21, commissionDue: 2.1 }),
+      segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, ranges: [{ from: '2026-12-11T00:00:00', to: '2026-12-20T00:00:00' }], eligibleSales: 20, chargedTransactionCount: 10, commissionDue: 2 })
+    ]
+  });
+  const returningRow = () => rebelRow({
+    parties: [
+      party({
+        paidTo: 'Site', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2,
+        eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 8,
+        segments: [segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.2, eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 8 })]
+      }),
+      returningParty()
+    ],
+    commissionDue: 12.1
+  });
+  const returningLine = '$0.10 per transaction from 01/12/2026 to 10/12/2026 and from 21/12/2026 to 31/12/2026 · $2.10';
+  const betweenLine = '$0.20 per transaction from 11/12/2026 to 20/12/2026 · $2.00';
+
+  it('names both stretches of a party that returned to an amount it was paid earlier, in the table, Details and Print', async () => {
+    const returning = returningRow();
+    const { fixture, host, component } = await render(undefined, report([returning]));
+
+    const summary = Array.from(host.querySelectorAll('[data-testid="commission-party-row"]')).map(cellsOf)[1];
+    expect(summary[5]).toContain(returningLine);
+    expect(summary[5]).toContain(betweenLine);
+    // The days the $0.20 charged are named by that amount alone, never by the $0.10 line.
+    expect(summary[5]).not.toContain('$0.10 per transaction from 01/12/2026 to 31/12/2026');
+    expect(summary[6]).toBe('$4.10');
+
+    component.selected = returning;
+    fixture.detectChanges();
+    const breakdown = host.querySelector('[data-testid="commission-party-breakdown"]')!;
+    const jnv = cellsOf(breakdown.querySelectorAll('tbody tr')[1]);
+    expect(jnv[1]).toContain(returningLine);
+    expect(jnv[1]).toContain(betweenLine);
+
+    let printed = '';
+    const popup = { document: { write: (html: string) => (printed += html), close: () => undefined }, focus: () => undefined, print: () => undefined };
+    const open = jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+    component.printDetails();
+    open.mockRestore();
+    expect(printed).toContain(returningLine);
+    expect(printed).toContain(betweenLine);
+  });
+
+  /**
+   * Adjacent agreements with identical terms - $0.10 ended on 15 January and $0.10 restarted on the
+   * 16th - are one segment over one unbroken stretch, so the party reads exactly as a party paid one
+   * agreement does: its amount beside it and no date line at all.
+   */
+  it('shows a party whose adjacent identical terms merged into one stretch exactly as a one-agreement party', async () => {
+    const merged = rebelRow({
+      parties: [party({
+        paidTo: 'JNV Vending', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1,
+        eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 4,
+        segments: [segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, ranges: [{ from: '2026-01-01T00:00:00', to: '2026-01-31T00:00:00' }], eligibleSales: 160, chargedTransactionCount: 40, commissionDue: 4 })]
+      })],
+      commissionDue: 4
+    });
+    const { fixture, host, component } = await render(undefined, report([merged]));
+
+    const cells = cellsOf(host.querySelector('tbody tr')!);
+    expect(cells[5]).toBe('$0.10 per transaction');
+    expect(cells[5]).not.toContain('from');
+
+    component.selected = merged;
+    fixture.detectChanges();
+    const breakdown = host.querySelector('[data-testid="commission-party-breakdown"]')!;
+    expect(cellsOf(breakdown.querySelectorAll('tbody tr')[0])[1]).toBe('$0.10 per transaction');
+  });
+
+  /**
+   * One amount either side of ten days no agreement of the party covers: the page names both stretches
+   * even though one set of terms charged them, because the amount beside the party cannot say which
+   * dates it covered, and the API's own reason for the partial subtotal stays beside it.
+   */
+  it('names both stretches of one amount when the party had a break in its coverage, with the reason', async () => {
+    const broken = rebelRow({
+      parties: [party({
+        paidTo: 'JNV Vending', commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1,
+        eligibleSales: 42, chargedTransactionCount: 21, commissionDue: 2.1, isComplete: false,
+        hasConfigurationGap: true, dataQuality: "This party's commission agreements do not cover one or more of the period's sales, so the amount shown for it is partial.",
+        segments: [segment({ commissionType: 1, commissionRate: null, basis: null, amountPerTransaction: 0.1, ranges: [{ from: '2026-12-01T00:00:00', to: '2026-12-10T00:00:00' }, { from: '2026-12-21T00:00:00', to: '2026-12-31T00:00:00' }], eligibleSales: 42, chargedTransactionCount: 21, commissionDue: 2.1 })]
+      })],
+      commissionDue: 2.1
+    });
+    const { fixture, host, component } = await render(undefined, report([broken]));
+
+    expect(cellsOf(host.querySelector('tbody tr')!)[5]).toContain(returningLine);
+
+    component.selected = broken;
+    fixture.detectChanges();
+    const breakdown = host.querySelector('[data-testid="commission-party-breakdown"]')!;
+    const cells = cellsOf(breakdown.querySelectorAll('tbody tr')[0]);
+    expect(cells[1]).toContain(returningLine);
+    expect(cells[3]).toContain('so the amount shown for it is partial.');
+
+    let printed = '';
+    const popup = { document: { write: (html: string) => (printed += html), close: () => undefined }, focus: () => undefined, print: () => undefined };
+    const open = jest.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+    component.printDetails();
+    open.mockRestore();
+    expect(printed).toContain(returningLine);
   });
 
   it('shows only labelled eligible sales for a party whose percentage rate changed', async () => {

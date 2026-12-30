@@ -16608,20 +16608,37 @@ construction**, and the subtotal and its breakdown cannot drift apart. It is key
 than by the agreement precisely so that *a party with one set of terms has exactly one segment*: the
 party's own type, rate, basis and amount are reportable exactly when there is one segment, which is
 what keeps a site paid one agreement reading as it always did. Two agreements with identical terms -
-the same amount restarted after a break - are therefore one segment spanning both, and the party's own
-gap warning is what says its coverage was not continuous.
+the same amount restarted, or the same amount either side of a different one - are therefore one
+segment, and the ranges below are how that segment says which dates each of them covered.
 
 **A segment's dates are the agreements' own effective dates clamped to the report's period**, never
-the dates that happened to carry a sale: `From` is the latest of the covering agreement's
-`EffectiveFrom` and the period's first business date, `To` the earliest of its `EffectiveTo` (open
-ended being the period's end) and the period's last business date. So a segment never names a date
-outside the report, and an unchanged agreement that started years ago reports the period itself.
-Nothing about resolution, the gap and overlap rules, agreement editing or the calculator changed: the
-segments are an accumulation of the same `SiteCommissionCalculator` answers that already produced the
-party's total.
+the dates that happened to carry a sale: each covering agreement contributes one interval, starting at
+the later of its `EffectiveFrom` and the period's first business date and ending at the earlier of its
+`EffectiveTo` (open ended being the period's end) and the period's last business date. So a segment
+never names a date outside the report, and an unchanged agreement that started years ago reports the
+period itself.
+
+**A segment carries every interval its terms covered, not one span across them** (the repair of this
+issue). `Ranges` is a list because one set of terms can cover several stretches of a period: a party
+paid $0.10 per transaction on 1-10 December, $0.20 on 11-20 and $0.10 again on 21-31 is back on terms
+it was already charged on. One `From` and one `To` per segment - the earliest start beside the latest
+end, which is what this issue first published - made that $0.10 segment claim 1 to 31 December: it
+overlapped the $0.20 segment in the response, the file and the page and said the $0.20 days had been
+charged $0.10 as well, and the same span would have swallowed dates no agreement of the party covered
+at all. With one sale a day that party owes $2.10 under $0.10 over its two stretches, $2.00 under
+$0.20, $4.10 in all, and every output now names those stretches exactly.
+**Contiguous and overlapping intervals of identical terms are merged, and only those**: an agreement
+ended on 15 December with the same amount restarting on the 16th charged one unbroken stretch, and two
+intervals there would suggest a break the party did not have, while a date neither interval covers
+keeps them apart. Which party's coverage had such a break is still the party's own gap warning and
+never a property of a range. None of this moves a figure: the ranges describe the terms, and
+`commissionDue`, `eligibleSales` and `chargedTransactionCount` stay the same sums of the same
+`SiteCommissionCalculator` answers. Nothing about resolution, the gap and overlap rules, agreement
+editing or the calculator changed.
 
 **What the responses carry.** Each `parties[]` row gains `segments[]`, earliest dates first: the
-commission type, the rate, the basis, the amount per transaction, `from`, `to`, the eligible sales,
+commission type, the rate, the basis, the amount per transaction, `ranges[]` - each a `from` and a
+`to`, both ends inclusive, earliest first and never empty - the eligible sales,
 the charged transactions and the commission due. The party's own fields keep their meaning exactly -
 `null` terms for a party charged on more than one set, and the same `isComplete`,
 `hasConfigurationGap`, `hasOverlap` and `dataQuality` about *coverage*, which is a different question
@@ -16631,9 +16648,14 @@ untouched.
 
 **The CSV/XLSX export gains a third line kind**, `Segment`, one per site, party and set of terms,
 beside the existing `Site total` and `Party` lines. It carries the party's name, that segment's terms,
-eligible sales, charged transactions and commission due, and **its `PeriodStart`/`PeriodEnd` are the
-dates the segment covered** rather than the whole period - which is what lets a file say $0.10 to 15
-December and $0.20 after it. Like a party line it carries no transaction, gross, card or cash figure,
+eligible sales, charged transactions and commission due, and a **`Coverage`** column - new in the
+repair, and blank on every other line kind - stating every stretch that segment covered as
+`2026-12-01..2026-12-10; 2026-12-21..2026-12-31`, in the same `yyyy-MM-dd` format the rest of the file
+uses. Its `PeriodStart`/`PeriodEnd` **repeat that stretch when the terms covered exactly one and are
+blank when they covered several**, because two dates cannot name two stretches without claiming the
+days between them - days another set of terms charged, or none did. That is what lets a file say $0.10
+to 15 December and $0.20 after it, and say "$0.10 on 1-10 and 21-31 December" without ever saying
+"$0.10 from 1 to 31 December". Like a party line it carries no transaction, gross, card or cash figure,
 so a reader totals one `Line` value and never a mixture: the segment lines of a party sum to its party
 line, and the party lines of a site to its site total.
 
@@ -16641,25 +16663,38 @@ line, and the party lines of a site to its site total.
 per-amount lines under "Changed during the period" - "$0.10 per transaction from 01/12/2026 to
 15/12/2026 · $1.00" - are built from `segments[]` in the summary table, in Details and in Print
 details, each carrying **that amount's own commission**, and the `GET api/site-commissions/agreements`
-read issue #1422 made for them is gone from this page (the agreements page still reads it). A party
-charged on one set of terms shows no segment line at all, because its single amount is already beside
-it and its commission is the party's own total. The page still calculates nothing: every figure on a
-segment line is a figure the report published.
+read issue #1422 made for them is gone from this page (the agreements page still reads it). An amount
+that covered several stretches names every one of them - "$0.10 per transaction from 01/12/2026 to
+10/12/2026 and from 21/12/2026 to 31/12/2026 · $2.10" - so the page can no more claim the days between
+them than the file can. A party charged on one set of terms over **one unbroken stretch** shows no
+segment line at all, because its single amount is already beside it and its commission is the party's
+own total; one set of terms over several stretches does get its line, because the amount beside the
+party cannot say which dates it covered - which is how a party charged one amount either side of a
+break in its coverage reads, with the party's own reason for the partial subtotal still beside it. The
+page still calculates nothing: every figure on a segment line is a figure the report published.
 
 **Out of scope here:** how commission is calculated, the gap and overlap rules, agreement editing,
 and payments or balances (issue #1251).
 
 **What proves it.** `SiteCommissionTermSegmentTests` (the use case over mocked ports: $0.10 to $0.20
 mid-period with both segments, their dates and their sum; a percentage moving to a per-transaction
-amount; an unchanged party's single segment clamped to the period; and two parties each segmented on
-their own terms), `MultiPartySiteCommissionTests` (relational SQLite with the Sydney calendar: a
+amount; an unchanged party's single segment clamped to the period; two parties each segmented on
+their own terms; and, for the repair, December's one sale a day at $0.10, $0.20 and $0.10 again - both
+intervals of the returning amount, $2.10 and $2.00 and $4.10, and no range of the $0.10 segment over
+the $0.20 days - adjacent identical terms merged into one interval with the party's own amount still
+reportable, and the same amount either side of ten uncovered days kept apart under the party's gap
+warning), `MultiPartySiteCommissionTests` (relational SQLite with the Sydney calendar: a
 party's amount change charged by each sale's own business date with the segments and the export's
-`Segment` lines and their dates, a percentage-to-amount change, and a site paid one unchanged
-agreement having exactly one segment), `SiteCommissionsControllerTests` (the response publishes each
-party's segments, and a party with one set of terms exactly one) and the
+`Segment` lines and their dates, a percentage-to-amount change, a site paid one unchanged
+agreement having exactly one segment, and the same three repair cases end to end in the response and
+in the file - the `Coverage` column, the blank period columns of a multi-stretch segment and the party
+line still carrying the whole period and the sum), `SiteCommissionsControllerTests` (the response
+publishes each party's segments, every interval of one set of terms, and a party with one set of terms
+exactly one segment) and the
 `site-commissions-report.component.spec.ts` specs for the page (each amount with its own commission in
-the table, Details and Print, a one-set-of-terms party unchanged, and the stored agreements never
-read).
+the table, Details and Print, both stretches of a returning amount in all three, a merged stretch
+reading as a one-agreement party, a break in coverage named beside its reason, a one-set-of-terms party
+unchanged, and the stored agreements never read).
 
 ### Provider identity on the local row (issues #732, #759, #760 and #735)
 

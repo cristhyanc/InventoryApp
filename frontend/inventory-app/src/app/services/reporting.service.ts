@@ -54,21 +54,26 @@ export interface SiteCommissionRow {
   parties?: SiteCommissionParty[];
 }
 /**
- * One stretch of a party's own terms within the period, with what those terms charged (issue #1443).
+ * One set of a party's own terms within the period, with what those terms charged (issue #1443).
  * A party's `commissionDue` is the sum of its segments, and a party with one set of terms has exactly
- * one segment carrying that party's own figures. `from` and `to` are the dates of the period these
- * terms covered, clamped to the report's own period.
+ * one segment carrying that party's own figures. `ranges` is every stretch of the period these terms
+ * covered, clamped to the report's own period - a party that returned to an amount it was paid earlier
+ * carries two of them under that one amount, so no date another amount charged is ever inside one.
  */
 export interface SiteCommissionTermSegment {
   commissionType: number;
   commissionRate?: number | null;
   basis?: number | null;
   amountPerTransaction?: number | null;
-  from: string;
-  to: string;
+  ranges?: SiteCommissionTermDateRange[];
   eligibleSales: number;
   chargedTransactionCount: number;
   commissionDue: number;
+}
+/** One unbroken stretch of dates one set of terms covered, both ends inclusive (issue #1443). */
+export interface SiteCommissionTermDateRange {
+  from: string;
+  to: string;
 }
 /**
  * One party's share of a site's commission for the period (issue #1421). A party whose own terms

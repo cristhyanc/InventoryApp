@@ -359,9 +359,9 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
         public SiteCommissionPartyReportRow ToRow(PartyCoverageProblems? problems)
         {
             var segments = _segments.Values
-                .OrderBy(segment => segment.From)
-                .ThenBy(segment => segment.To)
                 .Select(segment => segment.ToRow())
+                .OrderBy(segment => segment.Ranges[0].From)
+                .ThenBy(segment => segment.Ranges[0].To)
                 .ToList();
             var isOneSetOfTerms = segments.Count == 1;
             return new SiteCommissionPartyReportRow(
@@ -392,20 +392,30 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
         decimal? Amount);
 
     /// <summary>
-    /// One party's running total for one set of terms (issue #1443), with the dates of the period
-    /// those terms covered - the covering agreements' own effective dates clamped to the report's
+    /// One party's running total for one set of terms (issue #1443), with every stretch of the period
+    /// those terms covered - each covering agreement's own effective dates clamped to the report's
     /// period, so a segment never names a date outside the report and never depends on which of those
     /// dates happened to have a sale.
+    ///
+    /// <para><b>Each covering agreement contributes its own interval</b>, and the earliest start beside
+    /// the latest end is deliberately not what a segment reports: a party paid $0.10 on 1-10 December,
+    /// $0.20 on 11-20 and $0.10 again on 21-31 would have its $0.10 segment claim the whole month and
+    /// say the $0.20 days were charged $0.10 too, and the same span would swallow a gap no agreement
+    /// covered. Only <em>contiguous</em> identical terms are merged, because an agreement ended on 15
+    /// December with the same amount restarting on the 16th charged one unbroken stretch.</para>
     /// </summary>
     private sealed class TermSegmentAccumulator
     {
         private readonly CommissionTerms _terms;
 
+        /// <summary>
+        /// The clamped interval of each agreement that charged these terms, as a set: one agreement
+        /// charging a thousand sales is one interval, so what is published describes the terms and not
+        /// the trading.
+        /// </summary>
+        private readonly HashSet<(DateTime From, DateTime To)> _ranges = [];
+
         public TermSegmentAccumulator(CommissionTerms terms) => _terms = terms;
-
-        public DateTime From { get; private set; } = DateTime.MaxValue;
-
-        public DateTime To { get; private set; } = DateTime.MinValue;
 
         private decimal EligibleSales { get; set; }
 
@@ -422,8 +432,7 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
         {
             var from = agreement.EffectiveFrom.Date > periodFrom ? agreement.EffectiveFrom.Date : periodFrom;
             var to = agreement.EffectiveTo?.Date is { } end && end < periodTo ? end : periodTo;
-            if (from < From) From = from;
-            if (to > To) To = to;
+            _ranges.Add((from, to));
             EligibleSales += SiteCommissionCalculator.EligibleSales(agreement, sale, paymentType);
             CommissionDue += SiteCommissionCalculator.CommissionAmount(agreement, sale, paymentType);
             if (SiteCommissionCalculator.ChargesTransaction(agreement, sale))
@@ -431,8 +440,30 @@ public sealed class GetSiteCommissionReport : IGetSiteCommissionReport
         }
 
         public SiteCommissionTermSegmentReportRow ToRow() =>
-            new(_terms.Type, _terms.Rate, _terms.Basis, _terms.Amount, From, To,
+            new(_terms.Type, _terms.Rate, _terms.Basis, _terms.Amount, CoveredRanges(),
                 EligibleSales, ChargedTransactionCount, CommissionDue);
+
+        /// <summary>
+        /// The intervals these terms covered, earliest first, with contiguous and overlapping ones
+        /// merged - and only those. A date neither interval covers keeps them apart, so a published
+        /// range never claims a date these terms did not charge; which party's coverage had that break
+        /// is the party's own gap warning, exactly as it was.
+        /// </summary>
+        private List<SiteCommissionTermDateRange> CoveredRanges()
+        {
+            var merged = new List<SiteCommissionTermDateRange>();
+            foreach (var (from, to) in _ranges.OrderBy(range => range.From).ThenBy(range => range.To))
+            {
+                if (merged.Count > 0 && from <= merged[^1].To.AddDays(1))
+                {
+                    if (to > merged[^1].To)
+                        merged[^1] = merged[^1] with { To = to };
+                    continue;
+                }
+                merged.Add(new(from, to));
+            }
+            return merged;
+        }
     }
 
     /// <summary>

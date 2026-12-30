@@ -230,17 +230,21 @@ export class SiteCommissionsReportComponent implements OnInit {
   /**
    * Each set of terms a party was charged on, when it was charged on more than one (issue #1443):
    * "$0.10 per transaction from 01/12/2026 to 15/12/2026 · $1.00" - the amount, the dates of the
-   * period it covered and **its own commission**, all from the API's own segments. The page no
-   * longer reads the stored agreements to name them, and calculates nothing: each figure here is a
-   * figure the report published.
+   * period it covered and **its own commission**, all from the API's own segments. A set of terms that
+   * covered more than one stretch - a party back on an amount it was paid earlier - names every one of
+   * them ("from 01/12/2026 to 10/12/2026 and from 21/12/2026 to 31/12/2026"), so no line ever reads as
+   * covering days another amount charged. The page no longer reads the stored agreements to name them,
+   * and calculates nothing: each figure here is a figure the report published.
    *
-   * <para>A party charged on one set of terms returns nothing, because its single amount is already
-   * shown beside it and its commission is the party's own total - so a site paid one agreement reads
-   * exactly as it did.</para>
+   * <para>A party charged on one set of terms over one unbroken stretch returns nothing, because its
+   * single amount is already shown beside it and its commission is the party's own total - so a site
+   * paid one agreement reads exactly as it did. One set of terms over *several* stretches does get its
+   * line, because the amount beside the party cannot say which dates it covered and which it did
+   * not.</para>
    */
   termSegmentLines(party: SiteCommissionParty | undefined): string[] {
     const segments = party?.segments ?? [];
-    if (segments.length < 2) return [];
+    if (segments.length < 2 && (segments[0]?.ranges?.length ?? 0) < 2) return [];
     return segments.map(segment => this.segmentLine(segment));
   }
 
@@ -251,7 +255,10 @@ export class SiteCommissionsReportComponent implements OnInit {
 
   private segmentLine(segment: SiteCommissionTermSegment): string {
     const terms = commissionTermsLabel(segment, 2) ?? '—';
-    return `${terms} from ${displayDate(segment.from)} to ${displayDate(segment.to)} · ${this.money(segment.commissionDue)}`;
+    const covered = (segment.ranges ?? [])
+      .map(range => `from ${displayDate(range.from)} to ${displayDate(range.to)}`)
+      .join(' and ');
+    return `${terms}${covered ? ` ${covered}` : ''} · ${this.money(segment.commissionDue)}`;
   }
 
   money(value: number): string { return new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' }).format(value); }

@@ -62,6 +62,15 @@ public class MultiPartySiteCommissionTests
     /// <summary>00:30 Wednesday 7 October 2026 in Sydney.</summary>
     private static readonly DateTime WednesdayMorningUtc = new(2026, 10, 6, 13, 30, 0, DateTimeKind.Utc);
 
+    private static readonly DateTime Thursday = new(2026, 10, 8);
+    private static readonly DateTime Friday = new(2026, 10, 9);
+
+    /// <summary>00:30 Thursday 8 October 2026 in Sydney.</summary>
+    private static readonly DateTime ThursdayMorningUtc = new(2026, 10, 7, 13, 30, 0, DateTimeKind.Utc);
+
+    /// <summary>00:30 Friday 9 October 2026 in Sydney.</summary>
+    private static readonly DateTime FridayMorningUtc = new(2026, 10, 8, 13, 30, 0, DateTimeKind.Utc);
+
     /// <summary>
     /// The issue's volume case: 1,000 completed sales worth $4,000, JNV Vending at $0.10 and the site
     /// at $0.20 per transaction. The sales are counted once - 1,000 transactions and $4,000 gross,
@@ -722,13 +731,11 @@ public class MultiPartySiteCommissionTests
 
         Assert.Equal(2, jnv.Segments.Count);
         Assert.Equal(0.10m, jnv.Segments[0].AmountPerTransaction);
-        Assert.Equal(Monday, jnv.Segments[0].From);
-        Assert.Equal(Monday, jnv.Segments[0].To);
+        Assert.Equal([(Monday, Monday)], RangesOf(jnv.Segments[0]));
         Assert.Equal(1, jnv.Segments[0].ChargedTransactionCount);
         Assert.Equal(0.10m, jnv.Segments[0].CommissionDue);
         Assert.Equal(0.20m, jnv.Segments[1].AmountPerTransaction);
-        Assert.Equal(Tuesday, jnv.Segments[1].From);
-        Assert.Equal(Wednesday, jnv.Segments[1].To);
+        Assert.Equal([(Tuesday, Wednesday)], RangesOf(jnv.Segments[1]));
         Assert.Equal(2, jnv.Segments[1].ChargedTransactionCount);
         Assert.Equal(0.40m, jnv.Segments[1].CommissionDue);
 
@@ -736,8 +743,7 @@ public class MultiPartySiteCommissionTests
         var site = Party(row, "Site");
         var only = Assert.Single(site.Segments);
         Assert.Equal(0.20m, only.AmountPerTransaction);
-        Assert.Equal(Monday, only.From);
-        Assert.Equal(Wednesday, only.To);
+        Assert.Equal([(Monday, Wednesday)], RangesOf(only));
         Assert.Equal(site.CommissionDue, only.CommissionDue);
 
         // The file carries the same split: one segment line per party and set of terms, each line
@@ -754,10 +760,196 @@ public class MultiPartySiteCommissionTests
         var jnvSegments = segments.Where(exported => Cell(exported, "PaidTo") == Jnv).ToList();
         Assert.Equal(["0.1", "0.2"], jnvSegments.Select(exported => Cell(exported, "AmountPerTransaction")));
         Assert.Equal(["0.1", "0.4"], jnvSegments.Select(exported => Cell(exported, "CommissionDue")));
+        // Each of these sets of terms covered one unbroken stretch, so Coverage states it and the
+        // period columns repeat it.
+        Assert.Equal("2026-10-05..2026-10-05", Cell(jnvSegments[0], "Coverage"));
         Assert.Equal("2026-10-05", Cell(jnvSegments[0], "PeriodStart"));
         Assert.Equal("2026-10-05", Cell(jnvSegments[0], "PeriodEnd"));
+        Assert.Equal("2026-10-06..2026-10-07", Cell(jnvSegments[1], "Coverage"));
         Assert.Equal("2026-10-06", Cell(jnvSegments[1], "PeriodStart"));
         Assert.Equal("2026-10-07", Cell(jnvSegments[1], "PeriodEnd"));
+    }
+
+    /// <summary>
+    /// Issue #1443, as repaired: JNV Vending is paid $0.10 on Monday, $0.20 on Tuesday and Wednesday
+    /// and $0.10 again from Thursday, with one sale each Sydney morning. The returning amount is one
+    /// segment - one set of terms - carrying <strong>both</strong> of the stretches it charged, so
+    /// neither the response nor the file ever says the $0.20 days were charged $0.10; the file states
+    /// them in its <c>Coverage</c> column and leaves the two period columns blank, because a pair of
+    /// dates cannot name two stretches without claiming the days between them.
+    /// </summary>
+    [Fact]
+    public async Task A_party_that_returns_to_an_earlier_amount_carries_both_of_its_intervals()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.AddRange(
+                PerTransaction(0.10m, Jnv, to: Monday),
+                PerTransaction(0.20m, Jnv, from: Tuesday, to: Wednesday),
+                PerTransaction(0.10m, Jnv, from: Thursday));
+            seed.NayaxSales.AddRange(
+                Sale(1, MondayMorningUtc, 2m),
+                Sale(2, TuesdayMorningUtc, 2m),
+                Sale(3, WednesdayMorningUtc, 2m),
+                Sale(4, ThursdayMorningUtc, 2m),
+                Sale(5, FridayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var row = Assert.Single(
+            (await SiteCommissions(db).Handle(Monday, Friday, null, CancellationToken.None)).Rows);
+
+        // $0.10 on three days and $0.20 on two, with nothing unresolved: coverage never broke.
+        Assert.Equal(0.70m, row.CommissionDue);
+        Assert.False(row.HasConfigurationGap);
+        Assert.False(row.HasOverlap);
+
+        var jnv = Party(row, Jnv);
+        Assert.False(jnv.HasConfigurationGap);
+        Assert.Equal(0.70m, jnv.CommissionDue);
+        Assert.Equal(jnv.CommissionDue, jnv.Segments.Sum(segment => segment.CommissionDue));
+        Assert.Equal(2, jnv.Segments.Count);
+
+        var cheaper = jnv.Segments[0];
+        Assert.Equal(0.10m, cheaper.AmountPerTransaction);
+        Assert.Equal([(Monday, Monday), (Thursday, Friday)], RangesOf(cheaper));
+        Assert.Equal(3, cheaper.ChargedTransactionCount);
+        Assert.Equal(0.30m, cheaper.CommissionDue);
+        Assert.DoesNotContain(cheaper.Ranges, range => range.From <= Tuesday && Tuesday <= range.To);
+
+        var dearer = jnv.Segments[1];
+        Assert.Equal(0.20m, dearer.AmountPerTransaction);
+        Assert.Equal([(Tuesday, Wednesday)], RangesOf(dearer));
+        Assert.Equal(0.40m, dearer.CommissionDue);
+
+        var table = await new GetSiteCommissionExportRows(SiteCommissions(db))
+            .Handle(Monday, Friday, null, CancellationToken.None);
+        var header = table.Rows[0].ToList();
+        string Cell(IReadOnlyList<string> exported, string column) => exported[header.IndexOf(column)];
+
+        var segments = table.Rows
+            .Where(exported => Cell(exported, "Line") == GetSiteCommissionExportRows.SegmentLine)
+            .ToList();
+        Assert.Equal(2, segments.Count);
+        // Both stretches of the returning amount, and no claim on the two days between them.
+        Assert.Equal("2026-10-05..2026-10-05; 2026-10-08..2026-10-09", Cell(segments[0], "Coverage"));
+        Assert.Equal(string.Empty, Cell(segments[0], "PeriodStart"));
+        Assert.Equal(string.Empty, Cell(segments[0], "PeriodEnd"));
+        Assert.Equal("0.1", Cell(segments[0], "AmountPerTransaction"));
+        Assert.Equal("0.3", Cell(segments[0], "CommissionDue"));
+        Assert.Equal("2026-10-06..2026-10-07", Cell(segments[1], "Coverage"));
+        Assert.Equal("2026-10-06", Cell(segments[1], "PeriodStart"));
+        Assert.Equal("2026-10-07", Cell(segments[1], "PeriodEnd"));
+        Assert.Equal("0.4", Cell(segments[1], "CommissionDue"));
+        // The party line still carries the whole period and the sum of its segments.
+        var party = Assert.Single(
+            table.Rows.Where(exported => Cell(exported, "Line") == GetSiteCommissionExportRows.PartyLine));
+        Assert.Equal("2026-10-05", Cell(party, "PeriodStart"));
+        Assert.Equal("2026-10-09", Cell(party, "PeriodEnd"));
+        Assert.Equal(string.Empty, Cell(party, "Coverage"));
+        Assert.Equal("0.7", Cell(party, "CommissionDue"));
+    }
+
+    /// <summary>
+    /// Issue #1443, as repaired: $0.10 ended on Tuesday and the same $0.10 restarted on Wednesday
+    /// charged one unbroken stretch, so the party has one segment over one range - and, being charged
+    /// on one set of terms, still reports its own amount exactly as a party paid one agreement does.
+    /// Only contiguous identical terms merge.
+    /// </summary>
+    [Fact]
+    public async Task Adjacent_agreements_with_identical_terms_are_one_segment_over_one_interval()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.AddRange(
+                PerTransaction(0.10m, Jnv, to: Tuesday),
+                PerTransaction(0.10m, Jnv, from: Wednesday));
+            seed.NayaxSales.AddRange(
+                Sale(1, MondayMorningUtc, 2m),
+                Sale(2, TuesdayMorningUtc, 2m),
+                Sale(3, WednesdayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var row = Assert.Single(
+            (await SiteCommissions(db).Handle(Monday, Wednesday, null, CancellationToken.None)).Rows);
+
+        var jnv = Party(row, Jnv);
+        Assert.False(jnv.HasConfigurationGap);
+        Assert.Equal(CommissionType.PerTransaction, jnv.CommissionType);
+        Assert.Equal(0.10m, jnv.AmountPerTransaction);
+        Assert.Equal(0.30m, jnv.CommissionDue);
+
+        var segment = Assert.Single(jnv.Segments);
+        Assert.Equal([(Monday, Wednesday)], RangesOf(segment));
+        Assert.Equal(3, segment.ChargedTransactionCount);
+
+        var table = await new GetSiteCommissionExportRows(SiteCommissions(db))
+            .Handle(Monday, Wednesday, null, CancellationToken.None);
+        var header = table.Rows[0].ToList();
+        string Cell(IReadOnlyList<string> exported, string column) => exported[header.IndexOf(column)];
+
+        var exported = Assert.Single(
+            table.Rows.Where(line => Cell(line, "Line") == GetSiteCommissionExportRows.SegmentLine));
+        Assert.Equal("2026-10-05..2026-10-07", Cell(exported, "Coverage"));
+        Assert.Equal("2026-10-05", Cell(exported, "PeriodStart"));
+        Assert.Equal("2026-10-07", Cell(exported, "PeriodEnd"));
+    }
+
+    /// <summary>
+    /// Issue #1443, as repaired: the same $0.10 either side of a Tuesday no agreement of the party
+    /// covers. The one segment those terms make carries the two stretches they charged and claims
+    /// nothing in between, and the party's own gap warning - in the response and in the file - is what
+    /// says its coverage was not continuous.
+    /// </summary>
+    [Fact]
+    public async Task A_break_in_a_partys_coverage_keeps_the_two_intervals_of_one_set_of_terms_apart()
+    {
+        await using var connection = await CreateSqliteAsync();
+        await using (var seed = Context(connection))
+        {
+            seed.SiteCommissionAgreements.AddRange(
+                PerTransaction(0.10m, Jnv, to: Monday),
+                PerTransaction(0.10m, Jnv, from: Wednesday));
+            seed.NayaxSales.AddRange(
+                Sale(1, MondayMorningUtc, 2m),
+                Sale(2, TuesdayMorningUtc, 2m),
+                Sale(3, WednesdayMorningUtc, 2m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = Context(connection);
+        var row = Assert.Single(
+            (await SiteCommissions(db).Handle(Monday, Wednesday, null, CancellationToken.None)).Rows);
+
+        // Tuesday's sale is charged nothing, and the party - not one of its amounts - says so.
+        var jnv = Party(row, Jnv);
+        Assert.True(jnv.HasConfigurationGap);
+        Assert.Equal(SiteCommissionPartyReportRow.ConfigurationGapWarning, jnv.DataQuality);
+        Assert.Equal(0.20m, jnv.CommissionDue);
+
+        var segment = Assert.Single(jnv.Segments);
+        Assert.Equal([(Monday, Monday), (Wednesday, Wednesday)], RangesOf(segment));
+        Assert.Equal(2, segment.ChargedTransactionCount);
+        Assert.Equal(0.20m, segment.CommissionDue);
+
+        var table = await new GetSiteCommissionExportRows(SiteCommissions(db))
+            .Handle(Monday, Wednesday, null, CancellationToken.None);
+        var header = table.Rows[0].ToList();
+        string Cell(IReadOnlyList<string> exported, string column) => exported[header.IndexOf(column)];
+
+        var exported = Assert.Single(
+            table.Rows.Where(line => Cell(line, "Line") == GetSiteCommissionExportRows.SegmentLine));
+        Assert.Equal("2026-10-05..2026-10-05; 2026-10-07..2026-10-07", Cell(exported, "Coverage"));
+        Assert.Equal(string.Empty, Cell(exported, "PeriodStart"));
+        Assert.Equal(string.Empty, Cell(exported, "PeriodEnd"));
+        var party = Assert.Single(
+            table.Rows.Where(line => Cell(line, "Line") == GetSiteCommissionExportRows.PartyLine));
+        Assert.Equal(SiteCommissionPartyReportRow.ConfigurationGapWarning, Cell(party, "DataQuality"));
     }
 
     /// <summary>
@@ -802,7 +994,7 @@ public class MultiPartySiteCommissionTests
         Assert.Equal(0, percentage.ChargedTransactionCount);
         Assert.Equal(2m, percentage.EligibleSales);
         Assert.Equal(0.20m, percentage.CommissionDue);
-        Assert.Equal(Monday, percentage.To);
+        Assert.Equal([(Monday, Monday)], RangesOf(percentage));
 
         var perTransaction = site.Segments[1];
         Assert.Equal(CommissionType.PerTransaction, perTransaction.CommissionType);
@@ -810,7 +1002,7 @@ public class MultiPartySiteCommissionTests
         Assert.Null(perTransaction.CommissionRate);
         Assert.Equal(2, perTransaction.ChargedTransactionCount);
         Assert.Equal(0.40m, perTransaction.CommissionDue);
-        Assert.Equal(Tuesday, perTransaction.From);
+        Assert.Equal([(Tuesday, Wednesday)], RangesOf(perTransaction));
     }
 
     /// <summary>
@@ -850,10 +1042,9 @@ public class MultiPartySiteCommissionTests
         Assert.Equal(0, segment.ChargedTransactionCount);
         Assert.Equal(site.EligibleSales, segment.EligibleSales);
         Assert.Equal(site.CommissionDue, segment.CommissionDue);
-        // The agreement started long before the period and has not ended, so its segment is the
-        // period itself.
-        Assert.Equal(Monday, segment.From);
-        Assert.Equal(Monday, segment.To);
+        // The agreement started long before the period and has not ended, so its segment covers the
+        // period itself, as one range.
+        Assert.Equal([(Monday, Monday)], RangesOf(segment));
     }
 
     /// <summary>
@@ -882,6 +1073,10 @@ public class MultiPartySiteCommissionTests
 
     private static SiteCommissionPartyReportRow Party(SiteCommissionReportRow row, string paidTo) =>
         Assert.Single(row.Parties, party => party.PaidTo == paidTo);
+
+    /// <summary>The dates one segment covered, as pairs, so an assertion reads as the intervals it is.</summary>
+    private static (DateTime From, DateTime To)[] RangesOf(SiteCommissionTermSegmentReportRow segment) =>
+        [.. segment.Ranges.Select(range => (range.From, range.To))];
 
     private static ReportingFilterDto Filter(DateTime businessDate) => new(From: businessDate, To: businessDate);
 
