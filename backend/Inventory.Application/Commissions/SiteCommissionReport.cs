@@ -47,9 +47,9 @@ public sealed record SiteCommissionProductReportRow(
 ///
 /// <para>Segments are keyed by the <em>terms</em> rather than by the agreement that carried them, so
 /// the party's own type, rate, basis and amount are reportable exactly when there is one segment. Two
-/// agreements with identical terms - the same amount restarted after a break - are therefore one
-/// segment spanning both, and the party's own gap warning is what says its coverage was not
-/// continuous.</para>
+/// agreements with identical terms are therefore one segment - and <see cref="Ranges"/> is how it says
+/// which dates they covered, because those terms may have charged more than one stretch of the period
+/// ($0.10, then $0.20, then $0.10 again, or the same amount restarted after a break).</para>
 /// </summary>
 /// <param name="CommissionType">How this segment's terms charge: a percentage or a fixed amount.</param>
 /// <param name="CommissionRate">The rate of a percentage segment; <see langword="null"/> otherwise.</param>
@@ -58,11 +58,11 @@ public sealed record SiteCommissionProductReportRow(
 /// The amount a per-transaction segment is paid for every charged sale; <see langword="null"/>
 /// otherwise.
 /// </param>
-/// <param name="From">
-/// The first date of the period these terms cover, clamped to the report's own period: a segment never
-/// names a date outside the report.
+/// <param name="Ranges">
+/// Every stretch of the period these terms covered, earliest first and never empty, each clamped to
+/// the report's own period: a segment never names a date outside the report, and never a date another
+/// set of terms charged or none did.
 /// </param>
-/// <param name="To">The last date of the period these terms cover, clamped the same way.</param>
 /// <param name="EligibleSales">The sales this segment's commission is measured on.</param>
 /// <param name="ChargedTransactionCount">
 /// How many sales this segment was paid a per-transaction amount for; <c>0</c> for a percentage
@@ -74,11 +74,27 @@ public sealed record SiteCommissionTermSegmentReportRow(
     decimal? CommissionRate,
     CommissionBasis? Basis,
     decimal? AmountPerTransaction,
-    DateTime From,
-    DateTime To,
+    IReadOnlyList<SiteCommissionTermDateRange> Ranges,
     decimal EligibleSales,
     int ChargedTransactionCount,
     decimal CommissionDue);
+
+/// <summary>
+/// One unbroken stretch of dates that one set of a party's terms covered within the period (issue
+/// #1443), both ends inclusive.
+///
+/// <para>A set of terms can cover several of them, because a party may return to an amount it was paid
+/// earlier - $0.10 on 1-10 December, $0.20 on 11-20 and $0.10 again on 21-31 - or restart the same
+/// amount after a break. One <c>From</c> and one <c>To</c> per segment could only answer that by
+/// spanning the days in between, which would report the $0.20 days as charged $0.10 as well; a list of
+/// the intervals says exactly which dates those terms charged, with no date of another segment or of a
+/// gap inside it. <strong>Contiguous identical terms are one range</strong>: an agreement that ended on
+/// 15 December with the same amount restarting on the 16th charged an unbroken stretch, and two ranges
+/// there would suggest a break the party did not have.</para>
+/// </summary>
+/// <param name="From">The first date of the stretch, clamped to the report's period.</param>
+/// <param name="To">The last date of the stretch, clamped the same way.</param>
+public sealed record SiteCommissionTermDateRange(DateTime From, DateTime To);
 
 /// <summary>
 /// What one party is owed for a site's sales in the period (issue #1421). A site may be paid several

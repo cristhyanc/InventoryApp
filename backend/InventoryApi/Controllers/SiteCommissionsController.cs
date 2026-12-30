@@ -140,8 +140,9 @@ public sealed class SiteCommissionsController : ControllerBase
                         segment.CommissionRate,
                         segment.Basis,
                         segment.AmountPerTransaction,
-                        segment.From,
-                        segment.To,
+                        segment.Ranges
+                            .Select(range => new SiteCommissionTermDateRangeDto(range.From, range.To))
+                            .ToList(),
                         segment.EligibleSales,
                         segment.ChargedTransactionCount,
                         segment.CommissionDue)).ToList()

@@ -165,13 +165,15 @@ public class SiteCommissionsControllerTests
         Assert.Equal(0.10m, jnv.Segments[0].AmountPerTransaction);
         Assert.Null(jnv.Segments[0].CommissionRate);
         Assert.Null(jnv.Segments[0].Basis);
-        Assert.Equal(PeriodStart, jnv.Segments[0].From);
-        Assert.Equal(new DateTime(2026, 12, 15), jnv.Segments[0].To);
+        var first = Assert.Single(jnv.Segments[0].Ranges);
+        Assert.Equal(PeriodStart, first.From);
+        Assert.Equal(new DateTime(2026, 12, 15), first.To);
         Assert.Equal(10, jnv.Segments[0].ChargedTransactionCount);
         Assert.Equal(1.00m, jnv.Segments[0].CommissionDue);
         Assert.Equal(0.20m, jnv.Segments[1].AmountPerTransaction);
-        Assert.Equal(new DateTime(2026, 12, 16), jnv.Segments[1].From);
-        Assert.Equal(PeriodEnd, jnv.Segments[1].To);
+        var second = Assert.Single(jnv.Segments[1].Ranges);
+        Assert.Equal(new DateTime(2026, 12, 16), second.From);
+        Assert.Equal(PeriodEnd, second.To);
         Assert.Equal(1.00m, jnv.Segments[1].CommissionDue);
         Assert.Equal(jnv.CommissionDue, jnv.Segments.Sum(segment => segment.CommissionDue));
 
@@ -182,6 +184,38 @@ public class SiteCommissionsControllerTests
         Assert.Equal(0.10m, only.CommissionRate);
         Assert.Equal(CommissionBasis.GrossSales, only.Basis);
         Assert.Equal(site.CommissionDue, only.CommissionDue);
+    }
+
+    /// <summary>
+    /// Issue #1443, as repaired: a party that returned to an amount it was paid earlier publishes that
+    /// one set of terms with <strong>every</strong> stretch of the period it covered, so a client can
+    /// never read the days another amount charged as covered by this one.
+    /// </summary>
+    [Fact]
+    public async Task Get_publishes_every_interval_one_set_of_terms_covered()
+    {
+        using var db = CreateDbContext(1);
+        var report = new Mock<IGetSiteCommissionReport>();
+        report.Setup(x => x.Handle(
+                It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SiteCommissionReport(PeriodStart, PeriodEnd, [SiteWithAReturningAmount]));
+        var controller = Controller(db, report.Object);
+
+        var response = await controller.Get(PeriodStart, PeriodEnd, null, CancellationToken.None);
+
+        var jnv = Assert.Single(Assert.Single(response.Rows).Parties, party => party.PaidTo == "JNV Vending");
+        Assert.Equal(2, jnv.Segments.Count);
+        var returning = jnv.Segments[0];
+        Assert.Equal(0.10m, returning.AmountPerTransaction);
+        Assert.Equal(
+            [(PeriodStart, new DateTime(2026, 12, 10)), (new DateTime(2026, 12, 21), PeriodEnd)],
+            returning.Ranges.Select(range => (range.From, range.To)));
+        Assert.Equal(2.10m, returning.CommissionDue);
+        var between = Assert.Single(jnv.Segments[1].Ranges);
+        Assert.Equal(new DateTime(2026, 12, 11), between.From);
+        Assert.Equal(new DateTime(2026, 12, 20), between.To);
+        Assert.Equal(4.10m, jnv.CommissionDue);
+        Assert.Equal(jnv.CommissionDue, jnv.Segments.Sum(segment => segment.CommissionDue));
     }
 
     private static readonly DateTime Period = new(2026, 10, 5);
@@ -207,7 +241,7 @@ public class SiteCommissionsControllerTests
                     Segments =
                     [
                         new(CommissionType.Percentage, 0.10m, CommissionBasis.GrossSales, null,
-                            PeriodStart, PeriodEnd, 300m, 0, 30m),
+                            [new(PeriodStart, PeriodEnd)], 300m, 0, 30m),
                     ],
                 },
                 new("JNV Vending", null, null, null, null, 30m, 15, 2.00m)
@@ -215,9 +249,39 @@ public class SiteCommissionsControllerTests
                     Segments =
                     [
                         new(CommissionType.PerTransaction, null, null, 0.10m,
-                            PeriodStart, new DateTime(2026, 12, 15), 20m, 10, 1.00m),
+                            [new(PeriodStart, new DateTime(2026, 12, 15))], 20m, 10, 1.00m),
                         new(CommissionType.PerTransaction, null, null, 0.20m,
-                            new DateTime(2026, 12, 16), PeriodEnd, 10m, 5, 1.00m),
+                            [new(new DateTime(2026, 12, 16), PeriodEnd)], 10m, 5, 1.00m),
+                    ],
+                },
+            ],
+        };
+
+    /// <summary>
+    /// JNV Vending paid $0.10 per transaction on 1-10 December, $0.20 on 11-20 and $0.10 again on
+    /// 21-31, one sale a day: $2.10 under the returning amount over its two stretches and $2.00 under
+    /// the one between them (issue #1443).
+    /// </summary>
+    private static SiteCommissionReportRow SiteWithAReturningAmount =>
+        new(91, "Rebel", PeriodStart, PeriodEnd, CommissionFrequency.Monthly, null,
+            62m, 62m, 0m, 62m, null, 4.10m, [], [])
+        {
+            UsesMultipleRates = true,
+            ChargedTransactionCount = 31,
+            Parties =
+            [
+                new("JNV Vending", null, null, null, null, 62m, 31, 4.10m)
+                {
+                    Segments =
+                    [
+                        new(CommissionType.PerTransaction, null, null, 0.10m,
+                            [
+                                new(PeriodStart, new DateTime(2026, 12, 10)),
+                                new(new DateTime(2026, 12, 21), PeriodEnd),
+                            ],
+                            42m, 21, 2.10m),
+                        new(CommissionType.PerTransaction, null, null, 0.20m,
+                            [new(new DateTime(2026, 12, 11), new DateTime(2026, 12, 20))], 20m, 10, 2.00m),
                     ],
                 },
             ],

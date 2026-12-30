@@ -57,10 +57,11 @@ public record SiteCommissionProductDto(string ProductName, int TotalVends, decim
 /// <param name="AmountPerTransaction">
 /// The amount a per-transaction segment is paid for each charged sale; null otherwise.
 /// </param>
-/// <param name="From">
-/// The first date of the period these terms cover, clamped to the report's own period.
+/// <param name="Ranges">
+/// Every stretch of the period these terms covered, earliest first and never empty, each clamped to
+/// the report's own period. A party that returned to an earlier amount carries two of them under that
+/// one amount, so no range ever names a date the terms did not charge.
 /// </param>
-/// <param name="To">The last date of the period these terms cover, clamped the same way.</param>
 /// <param name="EligibleSales">The sales this segment's commission is measured on.</param>
 /// <param name="ChargedTransactionCount">
 /// How many sales this segment was paid a per-transaction amount for; 0 for a percentage segment.
@@ -71,11 +72,20 @@ public record SiteCommissionTermSegmentDto(
     decimal? CommissionRate,
     CommissionBasis? Basis,
     decimal? AmountPerTransaction,
-    DateTime From,
-    DateTime To,
+    IReadOnlyList<SiteCommissionTermDateRangeDto> Ranges,
     decimal EligibleSales,
     int ChargedTransactionCount,
     decimal CommissionDue);
+
+/// <summary>
+/// One unbroken stretch of dates that one set of a party's terms covered (issue #1443), both ends
+/// inclusive. Several of them under one set of terms are a party that returned to an amount it was paid
+/// earlier, or the same amount restarted after a break in its coverage; contiguous identical terms are
+/// one stretch.
+/// </summary>
+/// <param name="From">The first date of the stretch, clamped to the report's period.</param>
+/// <param name="To">The last date of the stretch, clamped the same way.</param>
+public record SiteCommissionTermDateRangeDto(DateTime From, DateTime To);
 
 /// <summary>
 /// What one party is owed for a site in the period (issue #1421). The site row's
@@ -111,7 +121,7 @@ public record SiteCommissionPartyDto(
 
     /// <summary>
     /// This party's commission split by the terms it was charged on (issue #1443), earliest dates
-    /// first: the type, the rate or the amount per transaction, the basis, the dates of the period
+    /// first: the type, the rate or the amount per transaction, the basis, every stretch of the period
     /// those terms covered, the eligible sales, the charged transactions and the commission due.
     /// <c>commissionDue</c>, <c>eligibleSales</c> and <c>chargedTransactionCount</c> above are the
     /// sums of these, and a party with one set of terms has exactly one segment.
