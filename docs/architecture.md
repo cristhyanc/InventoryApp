@@ -1238,7 +1238,7 @@ Contains:
 - HTTP error/result mapping.
 - The persistence *provider* decision: the `Microsoft.EntityFrameworkCore.Sqlite` reference, the single `options.UseSqlite(ConnectionStrings:DefaultConnection)` call in `Program.cs`, and the `Microsoft.EntityFrameworkCore.Design` reference the `dotnet ef` tooling needs. The model itself is not here (issue #307).
 - The startup schema decision and the human-invoked commands in `InventoryApi/Bootstrap`: `DatabaseSchemaStartup`, `migrate-database`, `bootstrap-business`, `migrate-documents`, `migrate-nayax-connection`, `resolve-nayax-sale-products` (issue #758), `grandfather-business-plans` (issue #966), `reconcile-attachment-storage` (issue #968) and the database backup commands, plus the startup report that says whether plan enforcement can take effect (issue #966).
-- The five hosted background services. `Auth/MemberProfileRefreshWorker` (issue #524) opens a new service scope per queued member display-name and email refresh and invokes the `Inventory.Application` use case in it; see [Member display name and email](#member-display-name-and-email-issue-524). `Adapters/NayaxSqs/NayaxSqsSalesReaderWorker` (issue #1103) is the second, and the first that is not started by a request: it runs `Inventory.Application.NayaxSqs.NayaxSqsSalesReader`'s polling loop over the shared Nayax SQS sales queue, and `Adapters/NayaxSqs/ServiceScopeNayaxSqsReaderScopes` beside it is the one place a business becomes the current business for a queued message. `Adapters/NayaxReconciliation/NayaxSalesReconciliationWorker` (issue #1104) is the third, running `NayaxSalesReconciliationRunner`'s hourly sweep; see [Hourly Nayax sales reconciliation](#hourly-nayax-sales-reconciliation-issue-1104). `Adapters/ReimbursementImport/ReimbursementImportJobWorker` (issue #1149) is the fourth, running `ReimbursementImportJobRunner`'s loop over the uploaded reimbursement report archives, with `ServiceScopeReimbursementImportJobScopes` beside it as the one place a business becomes the current business for a job; see [Reimbursement Report ZIP upload and background import](#reimbursement-report-zip-upload-and-background-import-issue-1149). `Adapters/SalesHistoryImport/NayaxSalesHistoryImportJobWorker` (issue #1304) is the fifth, running `NayaxSalesHistoryImportJobRunner`'s loop over the uploaded Nayax sales histories, with `ServiceScopeNayaxSalesHistoryImportJobScopes` beside it as the one place a business becomes the current business for a job; see [Importing a long sales history in the background](#importing-a-long-sales-history-in-the-background-issue-1304). All five are hosting glue, not use cases — none holds a rule, resolves a `DbContext` or logs anything but an outcome. See [Nayax SQS sales reader](#nayax-sqs-sales-reader-issue-1103).
+- The six hosted background services. `Auth/MemberProfileRefreshWorker` (issue #524) opens a new service scope per queued member display-name and email refresh and invokes the `Inventory.Application` use case in it; see [Member display name and email](#member-display-name-and-email-issue-524). `Adapters/NayaxSqs/NayaxSqsSalesReaderWorker` (issue #1103) is the second, and the first that is not started by a request: it runs `Inventory.Application.NayaxSqs.NayaxSqsSalesReader`'s polling loop over the shared Nayax SQS sales queue, and `Adapters/NayaxSqs/ServiceScopeNayaxSqsReaderScopes` beside it is the one place a business becomes the current business for a queued message. `Adapters/NayaxReconciliation/NayaxSalesReconciliationWorker` (issue #1104) is the third, running `NayaxSalesReconciliationRunner`'s hourly sweep; see [Hourly Nayax sales reconciliation](#hourly-nayax-sales-reconciliation-issue-1104). `Adapters/ReimbursementImport/ReimbursementImportJobWorker` (issue #1149) is the fourth, running `ReimbursementImportJobRunner`'s loop over the uploaded reimbursement report archives, with `ServiceScopeReimbursementImportJobScopes` beside it as the one place a business becomes the current business for a job; see [Reimbursement Report ZIP upload and background import](#reimbursement-report-zip-upload-and-background-import-issue-1149). `Adapters/SalesHistoryImport/NayaxSalesHistoryImportJobWorker` (issue #1304) is the fifth, running `NayaxSalesHistoryImportJobRunner`'s loop over the uploaded Nayax sales histories, with `ServiceScopeNayaxSalesHistoryImportJobScopes` beside it as the one place a business becomes the current business for a job; see [Importing a long sales history in the background](#importing-a-long-sales-history-in-the-background-issue-1304). `Adapters/FeedbackRetention/FeedbackReplyEmailRetentionWorker` (issue #1434) is the sixth, running `FeedbackReplyEmailRetentionRunner`'s daily sweep that erases the customer feedback reply addresses decision D6 has made due, with `ServiceScopeFeedbackRetentionScopes` beside it as the one place a business becomes the current business for an erasure; see [Customer feedback retention](#customer-feedback-retention-issue-1434). All six are hosting glue, not use cases — none holds a rule, resolves a `DbContext` or logs anything but an outcome. See [Nayax SQS sales reader](#nayax-sqs-sales-reader-issue-1103).
 
 Controllers do not implement accounting, inventory, persistence, or filesystem rules.
 
@@ -17272,9 +17272,10 @@ operator inbox) and `ResolvedAtUtc`. No site is stored (decision D2). Indexes
 index. Feedback is history: a machine that received any is deactivated, not deleted
 (`LocalMachineDeletionReferences.CustomerFeedback`), so its links stay too.
 
-**Retention (decision D6).** `ReplyEmail` is to be erased 90 days after `ResolvedAtUtc`; the rest is
-kept as the business's own record. The erasure job belongs with the operator inbox that sets
-`Resolved`; nothing can be resolved yet, so nothing is due yet.
+**Retention (decision D6).** `ReplyEmail` is erased 90 days after `ResolvedAtUtc`; the rest is kept as
+the business's own record. The erasure itself is the scheduled job of issue #1434 — see [Customer
+feedback retention](#customer-feedback-retention-issue-1434) — and the instant it counts from is set
+by the [operator inbox](#feedback-inbox-api-issue-1413)'s status change.
 
 **Migration and rollback.** `AddCustomerFeedback` is additive: one table and its indexes, no backfill.
 Take a manual backup before the release. Rolling back the code is safe (older code ignores the
@@ -17404,9 +17405,10 @@ characters.
 **Status and the retention clock.** The three statuses are `New`, `InProgress` and `Resolved`, and
 any transition between them is allowed — reopening a resolved item included. A status change records
 `StatusChangedAtUtc`. Resolving records `ResolvedAtUtc`, which is the instant decision D6's 90-day
-reply-email erasure counts from (#1434); resolving an item that is *already* resolved keeps the
-instant it has, so re-confirming does not restart that clock, and any other status clears it, so a
-reopened item has nothing due. `CustomerFeedbackInboxPolicy.ResolvedAtFor` is the one rule.
+reply-email erasure counts from ([Customer feedback
+retention](#customer-feedback-retention-issue-1434)); resolving an item that is *already* resolved
+keeps the instant it has, so re-confirming does not restart that clock, and any other status clears
+it, so a reopened item has nothing due. `CustomerFeedbackInboxPolicy.ResolvedAtFor` is the one rule.
 
 **Notes.** `CustomerFeedbackNotes` (`Inventory.Infrastructure.Models.CustomerFeedbackNote`),
 tenant-owned on the ordinary terms — stamped, filtered and enforced centrally, with no lease:
@@ -17449,6 +17451,127 @@ and the revision comparison against the relational schema),
 `America/Los_Angeles` across each one's daylight-saving transitions, and the open upper bound of the
 last representable date in both, over the production `ZonedBusinessCalendar`), `AddFeedbackInboxMigrationTests`, `CustomerFeedbackInboxPolicyTests` and
 `FeedbackInboxTests`.
+
+#### Customer feedback retention (issue #1434)
+
+Fourth child of [Parent] #1424, and the one thing in the feature that nobody starts. Decision D6 (14
+December 2026) and Privacy Policy section 8 say a customer's reply email address is erased
+automatically 90 days after the business marks their feedback Resolved. #1425 stores the address,
+[#1413](#feedback-inbox-api-issue-1413) sets the status and records the instant, and **nothing cleared
+it**: that is what this child is. The promise therefore holds without anyone doing anything — a
+business that never signs in again still keeps it to the people who sent it feedback.
+
+**The rule, in one place.** `Inventory.Domain.Feedback.CustomerFeedbackRetentionPolicy` holds the 90
+days, the cutoff instant that length implies, the three conditions that make one item due, and the row
+bound one erasing step may cover. It reads no clock, no database and no request. An item is due when
+it is `Resolved`, carries a `ResolvedAtUtc` **at or before** `now − 90 days`, and still has an address
+to erase:
+
+| Case | Answer |
+| --- | --- |
+| Resolved 89 days and 23 hours ago | kept — the promise is 90 days, and erasing early takes an address the business was still entitled to reply from |
+| Resolved **exactly** 90 days ago | erased — "90 days or more before now" is an inclusive comparison |
+| Reopened before the 90 days | kept; a reopen clears `ResolvedAtUtc` (`CustomerFeedbackInboxPolicy.ResolvedAtFor`), so there is nothing due |
+| Reopened *after* the erasure | the address does **not** come back: the column is already `NULL` and no status change writes one |
+| Already erased | not due, which is what makes a second run do nothing |
+| Never resolved | not due, however long ago it arrived — the clock counts from resolving, not from receiving |
+
+**Only the one column.** The message, rating, selection code, product name, status, both instants and
+the private notes beside it are all left exactly as they were, and **the revision is deliberately not
+moved**: it is the inbox's optimistic-concurrency token, and an erasure that bumped it would refuse a
+colleague's in-flight note for a change no operator made. Nothing in the inbox writes a reply address,
+so a stale copy of one cannot be saved back.
+
+**Where it runs.** `Inventory.Application.Feedback.Retention`:
+
+| Type | What it is |
+| --- | --- |
+| `EraseResolvedFeedbackReplyEmails` | the use case for **one** business: read the clock once, convert it to the cutoff, and repeat the bounded step until one finds fewer than the bound |
+| `FeedbackReplyEmailRetentionRunner` | the loop: one sweep about three minutes after start-up, then every 24 hours measured from the end of the previous sweep |
+| `IFeedbackRetentionScopes` | the two service scopes, opened by the host |
+| `IFeedbackRetentionBusinessDirectory` | which businesses to sweep |
+| `IFeedbackReplyEmailRetentionStore` | the erasing step |
+| `IFeedbackRetentionLog`, `IFeedbackRetentionSchedule` | the log sink and the waiting, behind ports so the cadence is driveable by a test |
+
+`InventoryApi/Adapters/FeedbackRetention/FeedbackReplyEmailRetentionWorker` is the **sixth hosted
+background service** and is hosting glue with one dependency — the runner — and no rule at all;
+`ServiceScopeFeedbackRetentionScopes` beside it is the one place a business becomes current for an
+erasure. `Inventory.Infrastructure` holds `EfFeedbackReplyEmailRetentionStore`,
+`EfFeedbackRetentionBusinessDirectory`, `SystemFeedbackRetentionSchedule` and
+`LoggingFeedbackRetentionLog`. It is in-process for the reasons the workers above it are — one writer
+on one SQLite file, no second identity or configuration surface (see [Azure Functions and background
+workloads](#azure-functions-and-background-workloads-decision-criteria-issue-68)) — and App Service
+**Always On** is the same human prerequisite. It has **no setting to switch it on**, because the
+Privacy Policy's promise is not optional, and it needs **no credential of any kind**: it calls nothing
+external and sends no email.
+
+**Tenancy: an ordinary tenant-owned write, and nothing new.** This change adds **no**
+`IgnoreQueryFilters` path, **no** write lease and **no** way for a request to resolve a business — the
+three things the issue said to stop and ask about. It does not need them:
+
+- **Which businesses** is answered in a scope that has resolved **no** business, from `Businesses`,
+  which is one of the structurally non-tenant-owned tables and carries no tenant query filter at all
+  (see [Tenant ownership](#tenant-ownership-issue-64)). That scope reaches not one tenant-owned row — the
+  feedback the sweep is about is invisible to it — which is exactly why no filter has to be ignored.
+  It is the shape [`ConnectedMachineSnapshotJob`](#counting-connected-machines-issue-978) already uses
+  for the same question. **Every** business is swept, not only the `Active` ones: the promise is to the
+  person who sent the feedback and does not depend on the lifecycle of the business that received it,
+  and the erasure writes nothing a business's status guards.
+- **Each business's erasure** happens in its own service scope, published once with
+  `BusinessScope.ResolveForHostedWork` — the same `Resolved` state a member's request carries as far
+  as the context, the query filters and the ownership stamp are concerned, with `IsHostedWork` only so
+  `CurrentBusinessProvider` can answer a scope that has no membership behind it (the lesson issue
+  #1104's first production sweeps taught). The business id comes from the enumeration's answer and
+  `BusinessScope` refuses a second resolution, so nothing later can repoint it.
+- **The statement carries no business predicate**, because the central filter is what confines it, and
+  the write goes through `SaveChanges` and therefore through `BusinessOwnershipEnforcer` — rather than
+  as a bulk `ExecuteUpdate`, which would bypass it. The seventh denied-scope write window
+  (`BeginCustomerFeedbackWrite`) and the reviewed link read of [the anonymous
+  routes](#public-customer-feedback-endpoints-issue-1425) are not reached from here at all.
+
+**The read and the write are one operation.** Each step runs inside `SqliteWriteLockTransaction` —
+the same `BEGIN IMMEDIATE` lock the inbox's own write takes — so an operator reopening an item cannot
+land between this statement reading it as due and clearing its address. Without that lock the
+dangerous interleaving is real and unrecoverable: an erased address cannot be put back.
+`FeedbackReplyEmailRetentionConcurrencyTests` releases a reopen and an erasure together on two
+connections and pins the two consistent outcomes — a sweep that reports nothing erased leaves the
+address in place, and one that reports an erasure has cleared it.
+
+**Bounded, idempotent and restartable.** A step erases at most
+`CustomerFeedbackRetentionPolicy.EraseBatchRows` (500) rows, oldest resolved first, and commits on its
+own, so a business holding a long backlog is erased in steps that each release the one write lock
+rather than holding it for the whole of it; the use case repeats until a step does not fill its bound,
+always against the **one** cutoff the run started with. A second run erases nothing, because an item
+with no address is not due — so a restart mid-sweep, a delayed day and a rerun all cost nothing but
+the delay. One business's failure is logged and the sweep continues; the next day is that business's
+retry, and the only thing that ends the loop is cancellation.
+
+**Logs carry counts and business ids, and nothing else — structurally.** `IFeedbackRetentionLog` has
+**no parameter anywhere** that could carry an address, a message, a product name, a selection code, a
+machine or a feedback id, so none of them can reach a sink by anybody forgetting to withhold one. A run
+whose purpose is to stop holding an address would be undone exactly by writing it into a log on the way
+out. A business gets its own line only when it had something to erase, so an ordinary day is the
+sweep's two lines.
+
+**No migration.** `ResolvedAtUtc` already exists — `AddCustomerFeedback` (issue #1425) created it with
+the table, and issue #1413 is what sets it — so this change adds no column, no index and no migration
+at all, and a manual backup before the release is the ordinary precaution rather than a schema one.
+Rolling the code back stops the erasing and leaves every address that was already erased erased;
+nothing is recoverable by rolling back, which is the point.
+
+**Tests.** `CustomerFeedbackRetentionPolicyTests` (the boundary from both sides, reopened, already
+erased, never resolved), `FeedbackReplyEmailRetentionTests` (one cutoff per business however many
+steps, the exact-multiple step that finds nothing, a second run that erases nothing, a sweep over every
+business, one business's failure not stopping the others, a failed enumeration sweeping nobody, and
+the start-up-then-daily cadence), `EfFeedbackReplyEmailRetentionStoreTests` (the boundary, reopened,
+never resolved, everything-but-the-address kept including the revision and the notes, two businesses
+each erased only in their own scope, a denied scope erasing nothing, the idempotent second sweep, the
+oldest-first bound and a bound of zero), `EfFeedbackRetentionBusinessDirectoryTests` (every business in
+key order from a denied scope that reaches no tenant-owned row, a business that is not `Active` swept
+too, and no businesses at all), `FeedbackReplyEmailRetentionConcurrencyTests` (the reopen race on two
+connections) and `FeedbackRetentionCompositionTests` (the registrations, the denied enumeration scope,
+a run scope resolved to one business, one real sweep over two businesses and the idempotent second
+one), plus `FeedbackRetentionLoggingTests` for the log lines and the port's own shape.
 
 ### Expense machine references (issue #780)
 
@@ -23468,6 +23591,7 @@ This is the inventory the decision was made against. "Request-driven" means a si
 | Nayax product catalogue import — `Inventory.Application.CatalogueReview` (`ImportNayaxProductCatalog` until issue #739 replaced it) | Request-driven: `CatalogueReviewController`, over the decisions the operator took on the review screen (#739) | Implemented, request-driven | No. Less schedulable than before, not more: the apply exists to carry out one person's decisions. |
 | Pending reimbursement XML import — `Inventory.Application.Imports.ImportPendingReimbursementXmlFiles` | Request-driven: `ImportsController`, over files left in a folder on the server | Retired (#1237); the uploaded reimbursement report import below replaces it | No. |
 | Uploaded reimbursement report import — `Inventory.Application.Imports.ProcessReimbursementImportJob` | In-process, in a hosted loop: an operator uploads the ZIP Nayax emails and the endpoint stores it as a queued job; the worker takes the oldest job that is **due**, one at a time, in a service scope resolved to that job's own business, and commits each XML's rows, its coverage and its per-file outcome in one transaction | Implemented (#1149); App Service **Always On** is the same outstanding human prerequisite as the reader's — see [Reimbursement Report ZIP upload and background import](#reimbursement-report-zip-upload-and-background-import-issue-1149) | No, and a Function is the thing it must not be. It writes the `/home` SQLite file for its whole duration, so an out-of-process importer is outside the single-writer envelope; it needs no credential at all; and it is **not scheduled** — it is work an operator started, moved off the request so a 1.3 MB archive is acknowledged in seconds and a database problem becomes a bounded retry instead of a failed upload. It is assessed explicitly under each criterion below. |
+| Customer feedback reply-email erasure — `Inventory.Application.Feedback.Retention.EraseResolvedFeedbackReplyEmails` | In-process, in a hosted loop: about three minutes after startup and then every 24 hours it sweeps every business, one at a time, in a service scope resolved to that business, and clears the reply address of each feedback item that is Resolved and was resolved 90 days or more ago | Implemented (#1434); App Service **Always On** is the same outstanding human prerequisite as the reader's — see [Customer feedback retention](#customer-feedback-retention-issue-1434) | No. It writes the `/home` SQLite file, so an out-of-process job is outside the single-writer envelope, and it needs **no credential at all** — it clears one column of the business's own rows and calls nothing external. It is the **fourth** scheduled workload and the second scheduled in-process (after the hourly reconciliation), because the obligation is a privacy promise rather than an operator's request: it must hold for a business that never signs in again, which is exactly what no request-driven path can give it. It is **bounded and idempotent**: 500 rows per committed step, oldest first, nothing due on a second run, and a missed day costs only the delay. |
 | Historical inventory cost rebuild — `Inventory.Application.Costing.IRebuildProductCost` | In-process, invoked by the use case whose write invalidated a product's costs (for example an imported completed sale) | Implemented | No. |
 | Member display name and email refresh — `Inventory.Application.Tenancy.RefreshMemberProfile` | In-process, in a hosted drain of its own: a request schedules it after its response is decided and the drain writes it in a new service scope, at most once an hour per membership | Implemented (#524); see [Member display name and email](#member-display-name-and-email-issue-524) | No, and nothing else could host it: it is triggered by a request, it is two display columns of that caller's own membership row, and it is worth nothing once stale (self-healing — the member's next request schedules another). An out-of-process writer is also outside the single-writer SQLite envelope. |
 | Connected-machine counts — `snapshot-connected-machines` | `InventoryApi` CLI mode dispatched before the web host is built, invoking `Inventory.Application.ConnectedMachines.RecordConnectedMachineSnapshot` once per counted business; runnable by hand and intended for the same App Service WebJob mechanism as the backup (#333) | Implemented (#978); scheduling it in the App Service is outstanding human work — see [Counting connected machines](#counting-connected-machines-issue-978) | No. The published executable already is the job, it reaches the same `/home` database file and the same per-business credentials, and it is the single SQLite writer while it runs. It is the second workload that genuinely cannot stay request-driven — a day nobody signs in is still a day the account held machines — but it is **bounded and self-healing**: at most 100 fleet reads per run, one per business per day, and a missed run leaves the last complete count as a stale figure rather than a wrong one. |
