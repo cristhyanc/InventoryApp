@@ -6,6 +6,7 @@ using Inventory.Application.ConnectedMachines;
 using Inventory.Application.Imports;
 using Inventory.Application.Maintenance;
 using Inventory.Application.Feedback.Public;
+using Inventory.Application.Feedback.Retention;
 using Inventory.Application.Machines.FeedbackLinks;
 using Inventory.Application.Members;
 using Inventory.Application.Nayax;
@@ -16,6 +17,7 @@ using Inventory.Application.Tenancy;
 using Inventory.Application.Time;
 using Inventory.Infrastructure;
 using Inventory.Infrastructure.Documents;
+using Inventory.Infrastructure.Feedback;
 using Inventory.Infrastructure.Imports;
 using Inventory.Infrastructure.Nayax;
 using Inventory.Infrastructure.NayaxReconciliation;
@@ -26,6 +28,7 @@ using Inventory.Application.Products;
 using InventoryApi.Adapters.Businesses;
 using InventoryApi.Adapters.Commissions;
 using InventoryApi.Adapters.Feedback;
+using InventoryApi.Adapters.FeedbackRetention;
 using InventoryApi.Adapters.Machines;
 using InventoryApi.Adapters.Mapping;
 using InventoryApi.Adapters.Members;
@@ -624,6 +627,25 @@ builder.Services.AddSingleton<INayaxSalesHistoryImportJobLog, LoggingNayaxSalesH
 builder.Services.AddSingleton<INayaxSalesHistoryImportJobScopes, ServiceScopeNayaxSalesHistoryImportJobScopes>();
 builder.Services.AddSingleton<NayaxSalesHistoryImportJobRunner>();
 builder.Services.AddHostedService<NayaxSalesHistoryImportJobWorker>();
+
+// The sixth hosted background service (issue #1434): decision D6's reply-email erasure. About three
+// minutes after startup - after the four workers above have had their own first look, so a restart is
+// not several of them competing for the one write lock - and then every 24 hours, it clears the reply
+// address of every feedback item that is Resolved and was resolved 90 days or more ago. Each business
+// is swept in its own service scope resolved to that business, so the erasure is an ordinary
+// tenant-owned write with no lease and no filter-ignoring read; the businesses themselves are
+// enumerated in a scope that resolves none, from the structurally non-tenant-owned Businesses table.
+//
+// It is in-process for the reasons the workers above are - one writer on one SQLite file, no second
+// identity or configuration surface - and App Service Always On is the same human prerequisite:
+// without it an idled process erases nothing until somebody's next request wakes it. It has no setting
+// to switch it on, because the Privacy Policy's promise is not optional, and an environment where
+// nothing has been resolved for 90 days finds nothing due and writes nothing.
+builder.Services.AddSingleton<IFeedbackRetentionSchedule, SystemFeedbackRetentionSchedule>();
+builder.Services.AddSingleton<IFeedbackRetentionLog, LoggingFeedbackRetentionLog>();
+builder.Services.AddSingleton<IFeedbackRetentionScopes, ServiceScopeFeedbackRetentionScopes>();
+builder.Services.AddSingleton<FeedbackReplyEmailRetentionRunner>();
+builder.Services.AddHostedService<FeedbackReplyEmailRetentionWorker>();
 
 // The per-request current business, published by BusinessScopeMiddleware and read by
 // AppDbContext's query filters and SaveChanges enforcement. Registered as the concrete type as
