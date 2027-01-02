@@ -194,7 +194,8 @@ public class FeedbackReplyEmailRetentionTests
     /// <summary>
     /// The loop runs a sweep on start-up - after the start-up delay - and then once a day, and ends
     /// only on cancellation. The delays are the runner's published ones, so a change to the cadence
-    /// changes this assertion too rather than passing quietly.
+    /// changes this assertion too rather than passing quietly. This is the instantaneous sweep; the
+    /// two tests below it are the ones that take time.
     /// </summary>
     [Fact]
     public async Task The_loop_sweeps_after_the_startup_delay_and_then_daily()
@@ -213,6 +214,107 @@ public class FeedbackReplyEmailRetentionTests
         Assert.Equal([1], scopes.Swept);
         Assert.Equal(1, log.Started);
         Assert.Equal(1, log.Stopped);
+    }
+
+    /// <summary>
+    /// A sweep that took a quarter of an hour waits the <strong>rest</strong> of the day, not another
+    /// whole one. Waiting the full interval after each sweep would put every sweep later than the last
+    /// by however long it took, and that drift accumulates until "at least once a day" is no longer
+    /// true - which is exactly the requirement this cadence exists to keep.
+    /// </summary>
+    [Fact]
+    public async Task A_sweep_that_took_a_quarter_of_an_hour_waits_the_rest_of_the_day()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var schedule = new FakeSchedule(cancellation);
+        var scopes = new FakeScopes([1]);
+        scopes.OnSwept = _ => schedule.Advance(TimeSpan.FromMinutes(15));
+
+        await new FeedbackReplyEmailRetentionRunner(scopes, schedule, new FakeLog()).RunAsync(
+            cancellation.Token);
+
+        Assert.Equal(
+            [
+                FeedbackReplyEmailRetentionRunner.FirstSweepDelay,
+                TimeSpan.FromHours(23) + TimeSpan.FromMinutes(45),
+            ],
+            schedule.Delays);
+        Assert.Equal([1], scopes.Swept);
+    }
+
+    /// <summary>
+    /// A sweep that took the whole interval or longer is followed by the next one at once, and the
+    /// interval it overran is <strong>not</strong> replayed as a queue of missed sweeps: there is
+    /// nothing to catch up on, because each sweep erases everything that is due by then. Sweeps stay
+    /// serial - the next one starts when the last one has finished, never beside it.
+    /// </summary>
+    [Fact]
+    public async Task A_sweep_that_overran_the_interval_starts_the_next_one_at_once()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var schedule = new FakeSchedule();
+        var scopes = new FakeScopes([1]);
+        var sweeps = 0;
+        scopes.OnSwept = _ =>
+        {
+            schedule.Advance(TimeSpan.FromHours(25));
+            if (++sweeps == 2) cancellation.Cancel();
+        };
+
+        await new FeedbackReplyEmailRetentionRunner(scopes, schedule, new FakeLog()).RunAsync(
+            cancellation.Token);
+
+        // The start-up delay is the only wait there ever was, and the hour of overrun bought one more
+        // sweep rather than two.
+        Assert.Equal([FeedbackReplyEmailRetentionRunner.FirstSweepDelay], schedule.Delays);
+        Assert.Equal([1, 1], scopes.Swept);
+    }
+
+    /// <summary>
+    /// Cancellation still ends the loop when an overrunning sweep leaves nothing to wait for, which is
+    /// the one path where shutdown is not observed by a delay. A host that asked to stop is not owed
+    /// another sweep first.
+    /// </summary>
+    [Fact]
+    public async Task Cancellation_ends_an_overrunning_loop_that_never_waits()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var schedule = new FakeSchedule();
+        var scopes = new FakeScopes([1]);
+        var log = new FakeLog();
+        scopes.OnSwept = _ =>
+        {
+            schedule.Advance(FeedbackReplyEmailRetentionRunner.SweepInterval);
+            cancellation.Cancel();
+        };
+
+        await new FeedbackReplyEmailRetentionRunner(scopes, schedule, log).RunAsync(cancellation.Token);
+
+        Assert.Equal([1], scopes.Swept);
+        Assert.Equal([FeedbackReplyEmailRetentionRunner.FirstSweepDelay], schedule.Delays);
+        Assert.Equal(1, log.Stopped);
+    }
+
+    /// <summary>
+    /// The wait after a sweep is the rest of the interval measured from when that sweep
+    /// <em>started</em>, and never a negative one.
+    /// </summary>
+    [Fact]
+    public void The_wait_after_a_sweep_is_the_rest_of_the_interval()
+    {
+        Assert.Equal(
+            FeedbackReplyEmailRetentionRunner.SweepInterval,
+            FeedbackReplyEmailRetentionRunner.WaitAfterSweep(TimeSpan.Zero));
+        Assert.Equal(
+            TimeSpan.FromHours(23) + TimeSpan.FromMinutes(45),
+            FeedbackReplyEmailRetentionRunner.WaitAfterSweep(TimeSpan.FromMinutes(15)));
+        Assert.Equal(
+            TimeSpan.Zero,
+            FeedbackReplyEmailRetentionRunner.WaitAfterSweep(
+                FeedbackReplyEmailRetentionRunner.SweepInterval));
+        Assert.Equal(
+            TimeSpan.Zero,
+            FeedbackReplyEmailRetentionRunner.WaitAfterSweep(TimeSpan.FromHours(30)));
     }
 
     /// <summary>
@@ -325,8 +427,10 @@ public class FeedbackReplyEmailRetentionTests
     }
 
     /// <summary>
-    /// A schedule that records what it was asked to wait and never waits. Given a token source it
-    /// cancels on the second delay, which is how the loop is driven through exactly one sweep.
+    /// A schedule that records what it was asked to wait and never waits, and whose monotonic reading
+    /// the test moves by hand: a delay moves it by the delay, and <see cref="Advance"/> is how a test
+    /// gives a sweep a duration. Given a token source it cancels on the second delay, which is how the
+    /// loop is driven through exactly one sweep.
     /// </summary>
     private sealed class FakeSchedule : IFeedbackRetentionSchedule
     {
@@ -339,9 +443,14 @@ public class FeedbackReplyEmailRetentionTests
 
         public List<TimeSpan> Delays { get; } = [];
 
+        public TimeSpan Elapsed { get; private set; }
+
+        public void Advance(TimeSpan by) => Elapsed += by;
+
         public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
         {
             Delays.Add(delay);
+            Advance(delay);
 
             if (_cancelAfterFirstSweep is not null && Delays.Count > 1)
             {

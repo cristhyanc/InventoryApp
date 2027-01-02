@@ -17487,7 +17487,7 @@ so a stale copy of one cannot be saved back.
 | Type | What it is |
 | --- | --- |
 | `EraseResolvedFeedbackReplyEmails` | the use case for **one** business: read the clock once, convert it to the cutoff, and repeat the bounded step until one finds fewer than the bound |
-| `FeedbackReplyEmailRetentionRunner` | the loop: one sweep about three minutes after start-up, then every 24 hours measured from the end of the previous sweep |
+| `FeedbackReplyEmailRetentionRunner` | the loop: one sweep about three minutes after start-up, then one every 24 hours measured from when the previous sweep *started* |
 | `IFeedbackRetentionScopes` | the two service scopes, opened by the host |
 | `IFeedbackRetentionBusinessDirectory` | which businesses to sweep |
 | `IFeedbackReplyEmailRetentionStore` | the erasing step |
@@ -17504,6 +17504,27 @@ workloads](#azure-functions-and-background-workloads-decision-criteria-issue-68)
 **Always On** is the same human prerequisite. It has **no setting to switch it on**, because the
 Privacy Policy's promise is not optional, and it needs **no credential of any kind**: it calls nothing
 external and sends no email.
+
+**The cadence is fixed, measured from when a sweep starts.** "At least once a day" is an acceptance
+criterion, so the 24 hours is the distance between two sweeps' **starts**: after a sweep the runner
+waits the *rest* of the interval it began in (`FeedbackReplyEmailRetentionRunner.WaitAfterSweep`), so a
+sweep that began at 09:00 and took fifteen minutes waits 23 hours 45 minutes and the next one begins at
+09:00 too. Waiting a whole interval after each sweep *finished* would instead move every sweep later
+than the last by however long it took, and that drift accumulates — fifteen minutes a day is a sweep
+lost roughly every three months — until the criterion is no longer true. The duration is read from
+`IFeedbackRetentionSchedule.Elapsed`, a **monotonic** reading (`Stopwatch` ticks in
+`SystemFeedbackRetentionSchedule`, driven by hand in a test) rather than the wall clock, so an NTP
+correction or a daylight-saving change cannot move a sweep; it is on that port rather than a second one
+because it answers the same question the port exists for. Sweeps stay **serial and unreplayed**: a
+sweep that took the whole interval or longer is followed by the next one as soon as it finishes, never
+beside it, and the intervals it overran do not become a queue of catch-up sweeps — each sweep erases
+everything due by the time it runs, so one is all there is to do. On that path the loop's own
+cancellation check is what notices shutdown, because there is no delay to cancel.
+`FeedbackReplyEmailRetentionTests` pins all four cases — an instantaneous sweep, a fifteen-minute one
+leaving 23 h 45 min, an overrun starting the next sweep at once without replaying a second, and
+cancellation ending an overrunning loop that never waits — and
+`SystemFeedbackRetentionScheduleTests` pins the adapter's reading as forward-only and its waiting as
+cancellable.
 
 **Tenancy: an ordinary tenant-owned write, and nothing new.** This change adds **no**
 `IgnoreQueryFilters` path, **no** write lease and **no** way for a request to resolve a business — the
@@ -17563,7 +17584,9 @@ nothing is recoverable by rolling back, which is the point.
 erased, never resolved), `FeedbackReplyEmailRetentionTests` (one cutoff per business however many
 steps, the exact-multiple step that finds nothing, a second run that erases nothing, a sweep over every
 business, one business's failure not stopping the others, a failed enumeration sweeping nobody, and
-the start-up-then-daily cadence), `EfFeedbackReplyEmailRetentionStoreTests` (the boundary, reopened,
+the fixed start-up-then-daily cadence with its overrun and cancellation cases),
+`SystemFeedbackRetentionScheduleTests` (the monotonic reading and the cancellable wait),
+`EfFeedbackReplyEmailRetentionStoreTests` (the boundary, reopened,
 never resolved, everything-but-the-address kept including the revision and the notes, two businesses
 each erased only in their own scope, a denied scope erasing nothing, the idempotent second sweep, the
 oldest-first bound and a bound of zero), `EfFeedbackRetentionBusinessDirectoryTests` (every business in
@@ -23591,7 +23614,7 @@ This is the inventory the decision was made against. "Request-driven" means a si
 | Nayax product catalogue import — `Inventory.Application.CatalogueReview` (`ImportNayaxProductCatalog` until issue #739 replaced it) | Request-driven: `CatalogueReviewController`, over the decisions the operator took on the review screen (#739) | Implemented, request-driven | No. Less schedulable than before, not more: the apply exists to carry out one person's decisions. |
 | Pending reimbursement XML import — `Inventory.Application.Imports.ImportPendingReimbursementXmlFiles` | Request-driven: `ImportsController`, over files left in a folder on the server | Retired (#1237); the uploaded reimbursement report import below replaces it | No. |
 | Uploaded reimbursement report import — `Inventory.Application.Imports.ProcessReimbursementImportJob` | In-process, in a hosted loop: an operator uploads the ZIP Nayax emails and the endpoint stores it as a queued job; the worker takes the oldest job that is **due**, one at a time, in a service scope resolved to that job's own business, and commits each XML's rows, its coverage and its per-file outcome in one transaction | Implemented (#1149); App Service **Always On** is the same outstanding human prerequisite as the reader's — see [Reimbursement Report ZIP upload and background import](#reimbursement-report-zip-upload-and-background-import-issue-1149) | No, and a Function is the thing it must not be. It writes the `/home` SQLite file for its whole duration, so an out-of-process importer is outside the single-writer envelope; it needs no credential at all; and it is **not scheduled** — it is work an operator started, moved off the request so a 1.3 MB archive is acknowledged in seconds and a database problem becomes a bounded retry instead of a failed upload. It is assessed explicitly under each criterion below. |
-| Customer feedback reply-email erasure — `Inventory.Application.Feedback.Retention.EraseResolvedFeedbackReplyEmails` | In-process, in a hosted loop: about three minutes after startup and then every 24 hours it sweeps every business, one at a time, in a service scope resolved to that business, and clears the reply address of each feedback item that is Resolved and was resolved 90 days or more ago | Implemented (#1434); App Service **Always On** is the same outstanding human prerequisite as the reader's — see [Customer feedback retention](#customer-feedback-retention-issue-1434) | No. It writes the `/home` SQLite file, so an out-of-process job is outside the single-writer envelope, and it needs **no credential at all** — it clears one column of the business's own rows and calls nothing external. It is the **fourth** scheduled workload and the second scheduled in-process (after the hourly reconciliation), because the obligation is a privacy promise rather than an operator's request: it must hold for a business that never signs in again, which is exactly what no request-driven path can give it. It is **bounded and idempotent**: 500 rows per committed step, oldest first, nothing due on a second run, and a missed day costs only the delay. |
+| Customer feedback reply-email erasure — `Inventory.Application.Feedback.Retention.EraseResolvedFeedbackReplyEmails` | In-process, in a hosted loop: about three minutes after startup and then every 24 hours measured from when the previous sweep *started*, it sweeps every business, one at a time, in a service scope resolved to that business, and clears the reply address of each feedback item that is Resolved and was resolved 90 days or more ago | Implemented (#1434); App Service **Always On** is the same outstanding human prerequisite as the reader's — see [Customer feedback retention](#customer-feedback-retention-issue-1434) | No. It writes the `/home` SQLite file, so an out-of-process job is outside the single-writer envelope, and it needs **no credential at all** — it clears one column of the business's own rows and calls nothing external. It is the **fourth** scheduled workload and the second scheduled in-process (after the hourly reconciliation), because the obligation is a privacy promise rather than an operator's request: it must hold for a business that never signs in again, which is exactly what no request-driven path can give it. It is **bounded and idempotent**: 500 rows per committed step, oldest first, nothing due on a second run, and a missed day costs only the delay. |
 | Historical inventory cost rebuild — `Inventory.Application.Costing.IRebuildProductCost` | In-process, invoked by the use case whose write invalidated a product's costs (for example an imported completed sale) | Implemented | No. |
 | Member display name and email refresh — `Inventory.Application.Tenancy.RefreshMemberProfile` | In-process, in a hosted drain of its own: a request schedules it after its response is decided and the drain writes it in a new service scope, at most once an hour per membership | Implemented (#524); see [Member display name and email](#member-display-name-and-email-issue-524) | No, and nothing else could host it: it is triggered by a request, it is two display columns of that caller's own membership row, and it is worth nothing once stale (self-healing — the member's next request schedules another). An out-of-process writer is also outside the single-writer SQLite envelope. |
 | Connected-machine counts — `snapshot-connected-machines` | `InventoryApi` CLI mode dispatched before the web host is built, invoking `Inventory.Application.ConnectedMachines.RecordConnectedMachineSnapshot` once per counted business; runnable by hand and intended for the same App Service WebJob mechanism as the backup (#333) | Implemented (#978); scheduling it in the App Service is outstanding human work — see [Counting connected machines](#counting-connected-machines-issue-978) | No. The published executable already is the job, it reaches the same `/home` database file and the same per-business credentials, and it is the single SQLite writer while it runs. It is the second workload that genuinely cannot stay request-driven — a day nobody signs in is still a day the account held machines — but it is **bounded and self-healing**: at most 100 fleet reads per run, one per business per day, and a missed run leaves the last complete count as a stale figure rather than a wrong one. |

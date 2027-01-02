@@ -8,6 +8,19 @@ public interface IFeedbackRetentionSchedule
 {
     /// <summary>Waits <paramref name="delay"/>, or until the host stops.</summary>
     Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// How long this schedule has been running, from an arbitrary origin: a <strong>monotonic</strong>
+    /// reading, whose only guarantee - and the only one the runner needs - is that it never goes
+    /// backwards and never jumps.
+    ///
+    /// <para>It is deliberately not a wall clock. The runner subtracts two readings to find out how
+    /// long a sweep took, and a wall clock that is corrected by NTP or moved by a daylight-saving
+    /// change would make that difference negative or absurd and put the next sweep a day out of place.
+    /// It is on this port rather than on a second one because it answers the same question the port
+    /// already exists for - when the next sweep is due - and a test drives both by hand.</para>
+    /// </summary>
+    TimeSpan Elapsed { get; }
 }
 
 /// <summary>What one sweep over every business did (issue #1434).</summary>
@@ -50,10 +63,21 @@ public sealed record FeedbackRetentionSweep(int Businesses, int Erased, int Fail
 ///
 /// <para><strong>The first sweep is shortly after start-up</strong> rather than immediately: a
 /// deployment restart is exactly when the API is busiest serving the requests that were waiting for
-/// it, and an erasure that is due today is not due this minute. After that it is every 24 hours,
-/// measured from the end of the previous sweep - so a long sweep delays the next one rather than
-/// overlapping it, which a fixed wall-clock schedule would allow. Each sweep erases everything that is
-/// due, so a missed or delayed day costs nothing but the delay itself.</para>
+/// it, and an erasure that is due today is not due this minute.</para>
+///
+/// <para><strong>After that it is every 24 hours measured from when a sweep <em>starts</em></strong>,
+/// not from when it ends: the wait afterwards is the rest of the interval, so a sweep that began at
+/// 09:00 and took fifteen minutes waits 23 hours 45 minutes and the next one also begins at 09:00.
+/// Waiting the whole interval after each sweep instead would move every sweep later than the last by
+/// however long it took, and that drift accumulates until "at least once a day" - the thing issue
+/// #1434 asks for - is no longer true. The duration is measured with the schedule's monotonic reading
+/// rather than a wall clock, so a clock correction cannot move a sweep.</para>
+///
+/// <para><strong>Sweeps stay serial, and nothing is replayed.</strong> A sweep that took the whole
+/// interval or longer is followed by the next one as soon as it finishes - never beside it - and the
+/// intervals it overran are not replayed as a queue of missed sweeps. There is nothing to catch up on:
+/// each sweep erases everything that is due by the time it runs, so a missed or delayed day costs
+/// nothing but the delay itself.</para>
 /// </summary>
 public sealed class FeedbackReplyEmailRetentionRunner
 {
@@ -65,7 +89,8 @@ public sealed class FeedbackReplyEmailRetentionRunner
     public static readonly TimeSpan FirstSweepDelay = TimeSpan.FromMinutes(3);
 
     /// <summary>
-    /// How long between sweeps: 24 hours, which is the "at least once a day" the issue asks for.
+    /// How long between the <em>starts</em> of two sweeps: 24 hours, which is the "at least once a
+    /// day" the issue asks for.
     /// </summary>
     public static readonly TimeSpan SweepInterval = TimeSpan.FromHours(24);
 
@@ -101,8 +126,18 @@ public sealed class FeedbackReplyEmailRetentionRunner
 
             while (!stoppingToken.IsCancellationRequested)
             {
+                var startedAt = _schedule.Elapsed;
+
                 await SweepOnceAsync(stoppingToken).ConfigureAwait(false);
-                await _schedule.DelayAsync(SweepInterval, stoppingToken).ConfigureAwait(false);
+
+                // The rest of the interval the sweep started in, so the next one starts a day after
+                // this one started rather than a day after it finished. An overrunning sweep leaves
+                // nothing to wait for and the next one begins at once - the loop's own condition is
+                // what notices shutdown then, since there is no delay to cancel.
+                var wait = WaitAfterSweep(_schedule.Elapsed - startedAt);
+
+                if (wait > TimeSpan.Zero)
+                    await _schedule.DelayAsync(wait, stoppingToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -115,6 +150,20 @@ public sealed class FeedbackReplyEmailRetentionRunner
         {
             _log.RetentionStopped();
         }
+    }
+
+    /// <summary>
+    /// How long to wait after a sweep that took <paramref name="sweepDuration"/>: the rest of
+    /// <see cref="SweepInterval"/>, or nothing at all when the sweep has already spent it.
+    ///
+    /// <para>Never negative, and never more than one interval however long the sweep overran: the next
+    /// sweep is one sweep, not one for each interval that passed while the last was running.</para>
+    /// </summary>
+    public static TimeSpan WaitAfterSweep(TimeSpan sweepDuration)
+    {
+        var remaining = SweepInterval - sweepDuration;
+
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
 
     /// <summary>One sweep: every business, in turn. Public so a test can drive exactly one.</summary>
