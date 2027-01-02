@@ -17,6 +17,7 @@ using Inventory.Application.MachineStockSync;
 using Inventory.Application.Machines;
 using Inventory.Application.Feedback.Inbox;
 using Inventory.Application.Feedback.Public;
+using Inventory.Application.Feedback.Retention;
 using Inventory.Application.Machines.FeedbackLinks;
 using Inventory.Application.Members;
 using Inventory.Application.Nayax;
@@ -402,6 +403,11 @@ public static class ApplicationServiceCollectionExtensions
         // The operator's feedback inbox beside it (issue #1413): the signed-in side of the same
         // table, in the caller's own resolved business scope.
         services.AddScoped<FeedbackInbox>();
+        // Decision D6's reply-email erasure (issue #1434). Scoped because the host opens one service
+        // scope per business and resolves it in there, which is what makes its write an ordinary
+        // tenant-owned one; the loop that drives it is registered in the composition root beside the
+        // other hosted workers.
+        services.AddScoped<EraseResolvedFeedbackReplyEmails>();
         // Provider machine linking (issue #742): the one place a provider machine becomes - or waits
         // to become - one of those records. It reads the live fleet, so unlike the five above it
         // needs a working provider connection.

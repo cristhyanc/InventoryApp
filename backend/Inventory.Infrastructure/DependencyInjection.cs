@@ -20,6 +20,7 @@ using Inventory.Application.MachineStockSync;
 using Inventory.Application.Machines;
 using Inventory.Application.Feedback.Inbox;
 using Inventory.Application.Feedback.Public;
+using Inventory.Application.Feedback.Retention;
 using Inventory.Application.Machines.FeedbackLinks;
 using Inventory.Application.Maintenance;
 using Inventory.Application.Members;
@@ -405,6 +406,13 @@ public static class InfrastructureServiceCollectionExtensions
         // carry, which is one fleet read per request and degrades to no site at all.
         services.AddScoped<IFeedbackInboxStore, EfFeedbackInboxStore>();
         services.AddScoped<IFeedbackSiteNameResolver, Feedback.NayaxFeedbackSiteNameResolver>();
+        // Decision D6's reply-email erasure (issue #1434): the erasing store over the one business's
+        // own scope, and the enumeration of the businesses to sweep, which reads only the
+        // structurally non-tenant-owned Businesses table and therefore ignores no query filter. Both
+        // scoped, because the host opens a service scope for each - a denied one to enumerate and one
+        // resolved to each business to erase in.
+        services.AddScoped<IFeedbackReplyEmailRetentionStore, EfFeedbackReplyEmailRetentionStore>();
+        services.AddScoped<IFeedbackRetentionBusinessDirectory, EfFeedbackRetentionBusinessDirectory>();
         // Provider machine linking (issue #742): the one adapter that writes
         // LocalMachine.ExternalMachineId, and the only reason the port above never does. Scoped like
         // every other adapter here: its authoritative read and its write are one transaction on the

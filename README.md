@@ -4670,7 +4670,13 @@ of the live Nayax fleet — so a business with no provider had no machines.
   customer and 500 an hour overall; sending the same message again (a retry) is accepted without
   counting against those limits (one exception right after a restart is described in
   docs/architecture.md). **No email is sent** to anybody; a reply email address is only
-  stored so the operator can reply by hand. Before the public form goes live, set the App Service's
+  stored so the operator can reply by hand, and it is **erased automatically 90 days after the
+  feedback is marked Resolved** (issue #1434), which is what the Privacy Policy promises — the rest of
+  the feedback is kept as your own record. Nobody has to do anything for that to happen and there is
+  nothing to configure; **Always On** is the one prerequisite, the same as for the background workers
+  above, because an idled process erases nothing until somebody's next request wakes it. Reopening an
+  item before those 90 days keeps the address; reopening it afterwards does not bring it back. Before
+  the public form goes live, set the App Service's
   trusted proxy address (`ForwardedHeaders__KnownProxies__0`) as described in docs/architecture.md
   § Public customer feedback endpoints, so the per-customer limit counts each customer separately.
 - **Customer feedback from a machine sticker** (issue #1412). Scanning a machine's sticker opens

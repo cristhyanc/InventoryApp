@@ -103,15 +103,16 @@ public sealed class NayaxSqsReaderCompositionTests
     }
 
     /// <summary>
-    /// The reader is started by a hosted service, and it is the second of the five this application
+    /// The reader is started by a hosted service, and it is the second of the six this application
     /// runs - beside the member display-details drain of issue #524, the hourly Nayax sales
-    /// reconciliation of issue #1104, the uploaded reimbursement report import of issue #1149 and the
-    /// uploaded sales history import of issue #1304. Asserted as a set, because "what background work
-    /// does this application run?" has to be answerable from the composition root and a sixth one
-    /// appearing is a decision rather than a detail.
+    /// reconciliation of issue #1104, the uploaded reimbursement report import of issue #1149, the
+    /// uploaded sales history import of issue #1304 and the customer feedback reply-email erasure of
+    /// issue #1434. Asserted as a set, because "what background work does this application run?" has
+    /// to be answerable from the composition root and a seventh one appearing is a decision rather
+    /// than a detail.
     /// </summary>
     [Fact]
-    public void The_application_runs_exactly_five_hosted_background_services()
+    public void The_application_runs_exactly_six_hosted_background_services()
     {
         var hosted = _factory.Services.GetServices<IHostedService>()
             .Select(service => service.GetType().Name)
@@ -121,6 +122,7 @@ public sealed class NayaxSqsReaderCompositionTests
 
         Assert.Equal(
             [
+                "FeedbackReplyEmailRetentionWorker",
                 "MemberProfileRefreshWorker",
                 "NayaxSalesHistoryImportJobWorker",
                 "NayaxSalesReconciliationWorker",
